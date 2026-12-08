@@ -4,6 +4,7 @@ import { Events } from "@wailsio/runtime";
 import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
 import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
 import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
+import * as ImportSvc from "../bindings/github.com/suberahq/rida/cmd/app/importservice";
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
@@ -11,8 +12,17 @@ import type {
   ActivityEntry,
   ConnectForm,
   ConnectResult,
+  ImportCheckView,
+  ImportFile,
+  ImportPreview,
+  ImportRequest,
+  ImportResultView,
   ServerLogResult,
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  Options as ImportOptions,
+  TextOptions,
+} from "../bindings/github.com/suberahq/rida/internal/importer/models";
 import type { Progress, SessionInfo } from "../bindings/github.com/suberahq/rida/internal/core/models";
 import type {
   Grant,
@@ -55,7 +65,7 @@ import type {
   SavedQuery,
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import { Environment } from "../bindings/github.com/suberahq/rida/internal/store/models";
-import { HistoryAdded, QueryProgress } from "../bindings/events";
+import { HistoryAdded, ImportDropped, QueryProgress } from "../bindings/events";
 
 export type {
   Grant,
@@ -248,6 +258,39 @@ export const api = {
       Queries.SaveMigration(table, summary, statements),
   },
   /** Row edits from the table browser. */
+  /** Importing rows from a file into a table. Files are read in Go, on this computer. */
+  imports: {
+    /** Asks for a file and reads it; null when cancelled. */
+    choose: async () => importFile(await ImportSvc.Choose()),
+    /** Reads rows pasted from a spreadsheet, or typed as CSV. */
+    paste: async (text: string) => importFile(await ImportSvc.Paste(text)),
+    /** Reads a text file again with another delimiter, quote or encoding. */
+    reread: async (id: string, opts: TextOptions) => importFile(await ImportSvc.Reread(id, opts)),
+    /** Where the data is in a sheet, and the sheet's first rows as they are. */
+    preview: async (id: string, o: ImportOptions): Promise<ImportPreviewData> => {
+      const p = (await ImportSvc.Preview(id, o))!;
+      return {
+        ...p,
+        headers: p.headers ?? [],
+        raw: (p.raw ?? []).map((r) => ({ ...r, cells: r.cells ?? [] })),
+        rawColumns: p.rawColumns ?? [],
+        samples: (p.samples ?? []).map((s) => s ?? []),
+      };
+    },
+    /** What importing would do; changes nothing. */
+    check: async (sessionId: string, id: string, o: DbObject, req: ImportRequest) =>
+      importCheck((await ImportSvc.Check(sessionId, id, o, req))!),
+    /** Imports the rows; refused on production. */
+    run: async (sessionId: string, id: string, o: DbObject, req: ImportRequest): Promise<ImportResultData> => {
+      const r = (await ImportSvc.Run(sessionId, id, o, req))!;
+      return { ...r, skipped: r.skipped ?? [], skippedHeaders: r.skippedHeaders ?? [], check: importCheck(r.check) };
+    },
+    /** Asks where to save the last import's undo script; "" when cancelled. */
+    saveUndo: (id: string) => ImportSvc.SaveUndo(id),
+    /** Asks where to save the rows the last import left out, as CSV; "" when cancelled. */
+    saveSkipped: (id: string) => ImportSvc.SaveSkipped(id),
+    close: (id: string) => ImportSvc.Close(id),
+  },
   edits: {
     /** What committing the changes would run and set off, and what would fail; changes nothing. */
     check: async (sessionId: string, o: DbObject, changes: RowChange[]) =>
@@ -339,6 +382,54 @@ export type PlanData = Omit<StructurePlan, "statements" | "warnings"> & { statem
 
 function planData(p: StructurePlan): PlanData {
   return { ...p, statements: p.statements ?? [], warnings: p.warnings ?? [] };
+}
+
+export type { ImportRequest, ImportOptions, TextOptions };
+export type ImportFileData = Omit<ImportFile, "sheets"> & { sheets: NonNullable<ImportFile["sheets"]> };
+export type ImportPreviewData = Omit<ImportPreview, "headers" | "raw" | "rawColumns" | "samples"> & {
+  headers: string[];
+  raw: { line: number; cells: string[]; hidden: boolean }[];
+  rawColumns: string[];
+  samples: string[][];
+};
+export type ImportCheckData = Omit<
+  ImportCheckView,
+  "columns" | "unmapped" | "problems" | "missing" | "match" | "triggers" | "preview"
+> & {
+  columns: string[];
+  unmapped: string[];
+  problems: NonNullable<ImportCheckView["problems"]>;
+  missing: string[];
+  match: string[];
+  triggers: string[];
+  preview: (string | null)[][];
+};
+export type ImportResultData = Omit<ImportResultView, "check" | "skipped" | "skippedHeaders"> & {
+  skipped: NonNullable<ImportResultView["skipped"]>;
+  skippedHeaders: string[];
+  check: ImportCheckData;
+};
+
+function importFile(f: ImportFile | null): ImportFileData | null {
+  return f && { ...f, sheets: f.sheets ?? [] };
+}
+
+function importCheck(c: ImportCheckView): ImportCheckData {
+  return {
+    ...c,
+    columns: c.columns ?? [],
+    unmapped: c.unmapped ?? [],
+    problems: c.problems ?? [],
+    missing: c.missing ?? [],
+    match: c.match ?? [],
+    triggers: c.triggers ?? [],
+    preview: (c.preview ?? []).map((r) => r ?? []),
+  };
+}
+
+/** Calls l with each file dropped on the import page, read, or with why it could not be. */
+export function onImportDropped(l: (file: ImportFileData | null, error: string) => void): () => void {
+  return Events.On(ImportDropped, (ev) => l(importFile(ev.data.file), ev.data.error));
 }
 
 /** Calls l with each statement as history records it. */

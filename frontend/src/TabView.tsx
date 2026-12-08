@@ -154,6 +154,8 @@ interface Props {
   /** The connection's environment: production only shows what would run. */
   environment: string;
   onToast: (text: string) => void;
+  /** Starts importing rows from a file into this tab's table. */
+  onImport?: () => void;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -980,6 +982,17 @@ export const TabView = forwardRef<TabHandle, Props>(
                   meta={
                     <>
                       {meta}
+                      {table.kind === ObjectKind.KindTable &&
+                        session.capabilities.EditRows &&
+                        props.onImport && (
+                          <button
+                            className="btn small"
+                            onClick={props.onImport}
+                            title={`Add rows to ${table.name} from a CSV or Excel file`}
+                          >
+                            Import
+                          </button>
+                        )}
                       {editable && (
                         <button className="btn small" onClick={addRow}>
                           Add row

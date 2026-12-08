@@ -25,6 +25,7 @@ import { isRoutine, sameObject } from "./objects";
 import type { RefLink } from "./referencedBy";
 import { SchemaView } from "./SchemaView";
 import { StructureView } from "./StructureView";
+import { ImportView } from "./ImportView";
 import { MOD, TabView, tabTitle, type SavedTabRef, type TabHandle, type TabSpec } from "./TabView";
 
 interface Props {
@@ -83,6 +84,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   } | null>(null);
   // The table the structure editor shows, over the schema page.
   const [structure, setStructure] = useState<DbObject | null>(null);
+  // The table rows are being imported into, and whether its page shows
+  // over the tabs. It stays open while other tabs are shown.
+  const [importing, setImporting] = useState<DbObject | null>(null);
+  const [showImport, setShowImport] = useState(false);
   const [saved, setSaved] = useState<SavedQueries | null>(null);
   const [savedError, setSavedError] = useState("");
   const [savedSelect, setSavedSelect] = useState<{
@@ -98,6 +103,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const commandBar = useRef<CommandBarHandle>(null);
 
   const active = tabs.find((t) => t.id === activeId) ?? null;
+  // Another tab shown, or a new one opened, hides the import page.
+  useEffect(() => setShowImport(false), [activeId, tabs.length]);
   const activeObject = active?.kind === "object" ? active.object : null;
   const onTabs = section === "tables" || section === "query";
 
@@ -418,7 +425,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               <div className="tabs" role="tablist" aria-label="Open tabs">
                 {tabs.map((t) => {
                   const title = tabTitle(t);
-                  const isActive = t.id === activeId;
+                  const isActive = t.id === activeId && !showImport;
                   return (
                     <div key={t.id} className={`tab-item${isActive ? " active" : ""}`}>
                       <button
@@ -428,7 +435,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                         aria-controls={`tabpanel-${t.id}`}
                         className={`tab-button${t.kind === "object" && isRoutine(t.object) ? " m" : ""}`}
                         title={t.kind === "object" ? `${t.object.schema}.${title}` : title}
-                        onClick={() => setActiveId(t.id)}
+                        onClick={() => {
+                          setActiveId(t.id);
+                          setShowImport(false);
+                        }}
                         onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
                       >
                         {runningId === t.id && <span className="tab-running" aria-label="running" />}
@@ -445,6 +455,30 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     </div>
                   );
                 })}
+                {importing && (
+                  <div className={`tab-item import-tab${showImport ? " active" : ""}`}>
+                    <button
+                      role="tab"
+                      aria-selected={showImport}
+                      className="tab-button"
+                      title={`Import into ${importing.schema}.${importing.name}`}
+                      onClick={() => setShowImport(true)}
+                    >
+                      Import · {importing.name}
+                    </button>
+                    <button
+                      className="tab-close"
+                      aria-label="Close the import"
+                      title="Close the import"
+                      onClick={() => {
+                        setImporting(null);
+                        setShowImport(false);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
                 <button className="tab-new" aria-label="New query" title="New query" onClick={() => newQuery()}>
                   +
                 </button>
@@ -458,7 +492,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     }}
                     tab={t}
                     session={session}
-                    active={onTabs && t.id === activeId}
+                    active={onTabs && t.id === activeId && !showImport}
                     busyElsewhere={runningId !== null && runningId !== t.id}
                     objectsKey={objectsKey}
                     statusTarget={statusEl}
@@ -482,8 +516,38 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     onSave={(sql) => saveTab(t.id, sql)}
                     environment={environment}
                     onToast={setToast}
+                    onImport={
+                      t.kind === "object"
+                        ? () => {
+                            setImporting(t.object);
+                            setShowImport(true);
+                          }
+                        : undefined
+                    }
                   />
                 ))}
+                {importing && (
+                  <ImportView
+                    key={`${importing.schema}.${importing.name}`}
+                    session={session}
+                    table={importing}
+                    active={onTabs && showImport}
+                    environment={environment}
+                    busyElsewhere={busy}
+                    onClose={() => {
+                      setImporting(null);
+                      setShowImport(false);
+                    }}
+                    onOpenTable={() => {
+                      const t = importing;
+                      setImporting(null);
+                      setShowImport(false);
+                      openObject(t, []);
+                      setSection("tables");
+                    }}
+                    onToast={setToast}
+                  />
+                )}
                 {tabs.length === 0 && (
                   <div className="empty">
                     <div>

@@ -508,6 +508,92 @@ func (m *Manager) ApplyRows(ctx context.Context, sessionID string, o driver.Obje
 	return res, err
 }
 
+// MaxImportRows bounds one import.
+const MaxImportRows = 200_000
+
+// ErrNoImport is returned for an engine that cannot import rows.
+var ErrNoImport = errors.New("this database cannot import rows in Rida yet")
+
+func importOK(o driver.Object, in driver.ImportRows) error {
+	switch {
+	case o.Kind != driver.KindTable:
+		return errors.New("import: not a table")
+	case len(in.Rows) == 0:
+		return errors.New("import: no rows")
+	case len(in.Rows) > MaxImportRows:
+		return fmt.Errorf("import: at most %d rows at once", MaxImportRows)
+	}
+	switch in.OnMatch {
+	case driver.ImportSkip, driver.ImportUpdate, driver.ImportStop:
+	default:
+		return fmt.Errorf("import: unknown choice %q for rows already in the table", in.OnMatch)
+	}
+	return nil
+}
+
+// CheckImport checks rows to import into a table without changing
+// anything.
+func (m *Manager) CheckImport(ctx context.Context, sessionID string, o driver.Object, in driver.ImportRows) (driver.ImportCheck, error) {
+	if err := importOK(o, in); err != nil {
+		return driver.ImportCheck{}, err
+	}
+	var p driver.ImportCheck
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		ic, ok := c.(driver.ImportConn)
+		if !ok {
+			return ErrNoImport
+		}
+		p, err = ic.CheckImport(ctx, o, in)
+		return err
+	})
+	return p, err
+}
+
+// ApplyImport imports rows into a table and records it in history, as one
+// write.
+func (m *Manager) ApplyImport(ctx context.Context, sessionID string, o driver.Object, in driver.ImportRows, oneTransaction bool) (driver.ImportResult, error) {
+	if err := importOK(o, in); err != nil {
+		return driver.ImportResult{}, err
+	}
+	var res driver.ImportResult
+	started := time.Now()
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		ic, ok := c.(driver.ImportConn)
+		if !ok {
+			return ErrNoImport
+		}
+		res, err = ic.ApplyImport(ctx, o, in, driver.ImportOptions{OneTransaction: oneTransaction, LockWait: RowLockWait})
+		return err
+	})
+	// An import that wrote, or tried to, is history.
+	if res.Statement != "" {
+		pr := Progress{QueryID: newID(), State: StateDone, Tag: importTag(res),
+			ElapsedMs: float64(time.Since(started).Microseconds()) / 1000}
+		if err != nil {
+			pr.State, pr.Error = StateFailed, err.Error()
+			if len(res.Added)+len(res.Updated) == 0 {
+				pr.Tag = ""
+			}
+		}
+		m.opts.OnQueryEnd(QueryEnd{SessionID: sessionID, SQL: res.Statement, Started: started, Progress: pr})
+	}
+	return res, err
+}
+
+// importTag names an import for history: "INSERT 2383", or "INSERT,
+// UPDATE 2386" when it also updated rows.
+func importTag(res driver.ImportResult) string {
+	n := len(res.Added) + len(res.Updated)
+	switch {
+	case len(res.Updated) == 0:
+		return fmt.Sprintf("INSERT %d", n)
+	case len(res.Added) == 0:
+		return fmt.Sprintf("UPDATE %d", n)
+	default:
+		return fmt.Sprintf("INSERT, UPDATE %d", n)
+	}
+}
+
 func rowChangesOK(o driver.Object, changes []driver.RowChange) error {
 	switch {
 	case o.Kind != driver.KindTable:

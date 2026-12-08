@@ -26,6 +26,9 @@ milliseconds, streams large results without freezing, and keeps your
 passwords in the system keychain. Queries you want to keep are plain `.sql`
 files you can put in git.
 
+The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
+national animal.
+
 Rida is early. It works with **PostgreSQL** today. The AI features it is
 designed around (asking about your schema, agents with guarded access,
 reviewed writes) come next; see [What's next](#whats-next).
@@ -122,6 +125,20 @@ Edits wait as pending changes, marked in the grid, until you review them and
 commit them in one transaction. A commit saves nothing if someone else
 changed one of the rows since you read it, and it can save an undo script.
 On a production connection Rida shows the SQL but does not commit it.
+
+### Import from CSV and Excel
+
+<img src="docs/screenshots/import.png" alt="Importing a workbook into customers: columns matched to the table, with checks on every row" width="900">
+
+Press **Import** on a table, then choose, drop or paste a file: CSV, TSV or
+text in any common delimiter and encoding, or an `.xlsx` workbook. Rida
+finds the header below title lines, reads dates such as `01.12.2026` and
+numbers such as `1,204.10`, and matches the file's columns to the table's.
+Before anything is written it checks every row: types, required values,
+check constraints, foreign keys, keys repeated in the file and keys already
+in the table, which you can skip, update or stop on. The rows go in one
+transaction, and afterwards you can save an undo script and the skipped rows
+with the reason for each. Files are read on your computer.
 
 ### Every statement, remembered
 

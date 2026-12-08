@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/suberahq/rida/frontend"
 	"github.com/suberahq/rida/internal/core"
@@ -19,7 +20,20 @@ const EventQueryProgress = "query:progress"
 func init() {
 	application.RegisterEvent[core.Progress](EventQueryProgress)
 	application.RegisterEvent[store.HistoryEntry](EventHistoryAdded)
+	application.RegisterEvent[ImportDropped](EventImportDropped)
 }
+
+// EventImportDropped carries a file dropped on the import page, read.
+const EventImportDropped = "import:dropped"
+
+// ImportDropped is a file dropped on the import page: read, or why not.
+type ImportDropped struct {
+	File  *ImportFile `json:"file"`
+	Error string      `json:"error"`
+}
+
+// importDropTarget is the id of the import page's drop area.
+const importDropTarget = "import-drop"
 
 func main() {
 	// Logs carry IDs, states and timings only: never SQL text, parameters,
@@ -60,6 +74,7 @@ func main() {
 		Logger:     log,
 	})
 	bench := newBenchService(mgr, func() { app.Quit() })
+	imports := &ImportService{mgr: mgr, history: recorder}
 
 	app = application.New(application.Options{
 		Name:        "rida",
@@ -70,6 +85,7 @@ func main() {
 			application.NewService(&HistoryService{h: history}),
 			application.NewService(&SavedService{s: saved}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),
+			application.NewService(imports),
 			application.NewService(bench),
 		},
 		Assets: application.AssetOptions{
@@ -80,14 +96,31 @@ func main() {
 		},
 	})
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "Rida",
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: "Rida",
+		// Files can be dropped only on elements marked as drop targets: the
+		// import page's.
+		EnableFileDrop:   true,
 		Width:            1280,
 		Height:           800,
 		MinWidth:         720,
 		MinHeight:        480,
 		BackgroundColour: application.NewRGB(24, 24, 27),
 		URL:              "/",
+	})
+	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		files := e.Context().DroppedFiles()
+		target := e.Context().DropTargetDetails()
+		if len(files) == 0 || target == nil || target.ElementID != importDropTarget {
+			return
+		}
+		var out ImportDropped
+		f, err := imports.Open(files[0])
+		if err != nil {
+			out.Error = err.Error()
+		}
+		out.File = f
+		app.Event.Emit(EventImportDropped, out)
 	})
 
 	if err := app.Run(); err != nil {
