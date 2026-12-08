@@ -5282,3 +5282,300 @@ button.ask-step-head:hover {
 .sent-head > .muted {
   text-align: right;
 }
+
+/* The plan view, as in the design: steps with their share of the time,
+   and beside them what stands out. */
+.results-switch {
+  display: flex;
+  gap: 2px;
+}
+.results-switch button {
+  padding: 4px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.results-switch button.on {
+  color: inherit;
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.plan-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.plan-waiting {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.plan-main {
+  flex: 999 1 480px;
+  min-width: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plan-note {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-tint);
+  color: var(--warn-text);
+  line-height: 1.45;
+}
+.plan-tree,
+.plan-children {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plan-children {
+  padding: 12px 0 0 18px;
+  border-left: 1px solid var(--border-cell);
+  margin-left: 4px;
+}
+.plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 5px;
+  align-items: center;
+}
+.plan-label {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.plan-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--neutral-soft);
+  color: var(--text-2);
+  font-size: 11px;
+}
+.plan-share {
+  text-align: right;
+  white-space: nowrap;
+}
+.plan-bar {
+  grid-column: span 2;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--neutral-soft);
+  display: flex;
+}
+.plan-bar > span {
+  border-radius: 4px;
+  background: var(--accent);
+}
+.plan-bar > span.hot {
+  background: var(--danger-fill);
+}
+.plan-raw {
+  margin: 0;
+  padding: 10px;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chrome-2);
+}
+.plan-check {
+  flex: 1 1 290px;
+  min-width: 0;
+  padding: 14px;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plan-check h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.plan-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 8px;
+  column-gap: 10px;
+}
+.plan-facts > :nth-child(even) {
+  text-align: right;
+}
+.plan-slowest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-finding {
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+}
+.plan-finding.warn-card {
+  border-color: var(--warn-line);
+  background: var(--warn-tint);
+}
+.plan-finding.warn-card > .strong {
+  color: var(--warn-text);
+}
+.plan-finding.info-card {
+  border-color: var(--accent-line);
+  background: var(--accent-tint);
+}
+.plan-finding.ok-card {
+  border-color: var(--ok-line);
+  background: var(--ok-soft);
+}
+.plan-finding pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.plan-finding .btn {
+  text-align: center;
+}
+
+/* A narrow window, as in the design: the tables list opens over the tabs,
+   the top bar keeps what matters, row details become a bottom sheet and
+   Ask Rida opens over the data. */
+.narrow-only {
+  display: none;
+}
+@media (max-width: 900px) {
+  .narrow-only {
+    display: inline-flex;
+  }
+  span.narrow-only {
+    display: inline;
+  }
+  .wide-only {
+    display: none;
+  }
+  .topbar {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .topbar .btn.icon {
+    width: 34px;
+    min-height: 32px;
+    align-items: center;
+  }
+  .topbar .kbd,
+  .conn-pill > .muted,
+  .search-box > .m {
+    display: none;
+  }
+  .conn-pill > span:nth-child(2) {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .command-bar {
+    flex: 0 0 40px;
+    min-width: 40px;
+    margin-right: auto;
+  }
+  .command-bar .search-box {
+    padding: 6px 11px;
+    min-height: 32px;
+    box-sizing: border-box;
+  }
+  .command-bar .search-box > svg {
+    flex: 0 0 auto;
+  }
+  .command-bar:not(:focus-within) .search-box > input {
+    flex: 0 0 0;
+    width: 0;
+    min-width: 0;
+    padding: 0;
+  }
+  .command-bar:focus-within {
+    flex: 1 1 240px;
+  }
+  .tab-view.section > .objects {
+    display: none;
+  }
+  .tab-view.section.list-open > .objects {
+    display: flex;
+    position: absolute;
+    z-index: 20;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, 85%);
+    box-shadow:
+      var(--shadow),
+      8px 0 24px rgba(16, 24, 40, 0.12);
+  }
+  .tab-view:has(> .row-panel) {
+    flex-direction: column;
+  }
+  .tab-view:has(> .row-panel) > .tab-main {
+    min-height: 0;
+  }
+  .tab-view > .row-panel {
+    flex: 0 1 auto;
+    max-height: 46%;
+    border-left: 0;
+    border-top: 1px solid var(--control-border);
+    box-shadow: 0 -8px 24px rgba(16, 24, 40, 0.08);
+  }
+  .tab-view > .row-panel::before {
+    content: "";
+    align-self: center;
+    flex: 0 0 auto;
+    width: 40px;
+    height: 4px;
+    margin-top: 8px;
+    border-radius: 2px;
+    background: var(--control-border);
+  }
+  .sections-row {
+    position: relative;
+  }
+  .ask-panel {
+    position: absolute;
+    z-index: 25;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(440px, 100%);
+    max-width: none;
+    box-shadow: -8px 0 24px rgba(16, 24, 40, 0.12);
+  }
+  .settings-nav {
+    flex-basis: 150px;
+  }
+  .settings-main {
+    padding: 16px 18px;
+  }
+  .settings-row,
+  .ai-rule {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+}

@@ -84,6 +84,22 @@ Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>. A
 `:name` in a query becomes an input above the results and is sent as a bound
 value, never pasted into the SQL.
 
+### See why a query is slow
+
+<img src="docs/screenshots/plan.png" alt="A query's plan: the scan of orders takes 72% of the time and discards 97.6% of the rows it reads, with an index suggested" width="900">
+
+Press **Explain** to see how the database runs the statement. Each step is
+nested under the step that reads its rows, with its share of the time as a
+bar, the rows it read and kept, and anything that spilled to disk. The plan
+check beside it names the slowest step and what stands out: a full scan
+that discards most of what it reads, with the index that would help, or a
+row estimate far off, with the `ANALYZE` that fixes it. Fixes open in a
+query tab for you to review and run.
+
+A statement that only reads runs, in a read-only transaction, to measure
+each step. One that writes is planned without running, and its plan shows
+estimates.
+
 ### Keep queries you run again
 
 <img src="docs/screenshots/saved.png" alt="Saved queries: folders, tags and a query with its parameters" width="900">
@@ -256,6 +272,15 @@ turn that off. Changes apply at once and are kept in `settings.json` beside
 your connections. Rida sends no usage data; there is nothing to turn off.
 
 <img src="docs/screenshots/dark.png" alt="The table browser in the dark theme, with a row's details beside the grid" width="900">
+
+### Fits a narrow window
+
+<img src="docs/screenshots/narrow.png" alt="Rida in a narrow window: the tables list folded behind a menu button, and a row's details as a sheet under the grid" width="450">
+
+Beside an editor or on a small screen, Rida keeps what matters. The tables
+list folds behind ☰ and opens over the tabs, search becomes an icon that
+widens when used, a row's details become a sheet under the grid, and Ask
+Rida opens over the data.
 
 ### When there is nothing to show, or something goes wrong
 

@@ -315,3 +315,80 @@ func TestQueryReadOnlyFromPostgres(t *testing.T) {
 		t.Errorf("after: %v", err)
 	}
 }
+
+// TestExplainFromPostgres: a read is measured, with each step's share and a
+// full scan that wants an index; a write is planned without running.
+func TestExplainFromPostgres(t *testing.T) {
+	cfg := pgConfig(t)
+	ended := make(chan core.Progress, 8)
+	m := core.NewManager(core.Options{SpoolDir: t.TempDir(), OnProgress: func(p core.Progress) {
+		if p.State != core.StateRunning {
+			ended <- p
+		}
+	}})
+	t.Cleanup(func() { m.Shutdown(context.Background()) })
+	ctx := context.Background()
+	s, err := m.Connect(ctx, "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := m.Run(s.ID, sql); err != nil {
+			t.Fatal(err)
+		}
+		if p := <-ended; p.State != core.StateDone {
+			t.Fatalf("%s: %s", sql, p.Error)
+		}
+	}
+	exec("CREATE TABLE explain_t (id int PRIMARY KEY, status text, created_at timestamptz)")
+	t.Cleanup(func() { exec("DROP TABLE explain_t") })
+	exec("INSERT INTO explain_t SELECT g, CASE WHEN g % 100 = 0 THEN 'paid' ELSE 'open' END, now() - g * interval '1 minute' FROM generate_series(1, 30000) g")
+	exec("ANALYZE explain_t")
+
+	p, err := m.Explain(ctx, s.ID, "SELECT status, count(*) FROM explain_t t WHERE status = :st AND created_at > now() - interval '30 days' GROUP BY 1",
+		map[string]*string{"st": ptr("paid")}, nil, true, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Analyzed || p.ExecutionMs <= 0 || p.RowsRead < 30000 || p.Slowest == "" {
+		t.Errorf("plan %+v", p)
+	}
+	var sum float64
+	var scan *driver.PlanNode
+	var walk func(n *driver.PlanNode)
+	walk = func(n *driver.PlanNode) {
+		sum += n.Share
+		if n.Op == "Seq Scan" {
+			scan = n
+		}
+		for i := range n.Children {
+			walk(&n.Children[i])
+		}
+	}
+	walk(&p.Root)
+	if sum < 0.99 || sum > 1.01 {
+		t.Errorf("shares add to %v", sum)
+	}
+	if scan == nil || scan.Label != "Seq Scan on explain_t t" || !strings.Contains(scan.Detail, "30,000 rows read, 300 kept") {
+		t.Errorf("scan %+v", scan)
+	}
+	if len(p.Findings) == 0 || p.Findings[0].Title != "Full table scan on explain_t" ||
+		p.Findings[0].SQL != "CREATE INDEX CONCURRENTLY explain_t_status_created_at_idx\nON public.explain_t (status, created_at);" {
+		t.Errorf("findings %+v", p.Findings)
+	}
+
+	w, err := m.Explain(ctx, s.ID, "DELETE FROM explain_t WHERE id = 1", nil, nil, true, 10*time.Second)
+	if err != nil || w.Analyzed || w.NotRun == "" || w.Root.Op != "Delete" {
+		t.Fatalf("write: %+v, %v", w, err)
+	}
+	_, rows, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT count(*) FROM explain_t", 1, time.Second)
+	if err != nil || *rows[0][0] != "30000" {
+		t.Errorf("rows after: %v %v", rows, err)
+	}
+	if _, err := m.Explain(ctx, s.ID, "EXPLAIN SELECT 1", nil, nil, true, time.Second); err == nil {
+		t.Error("explained an EXPLAIN")
+	}
+}
+
+func ptr(s string) *string { return &s }

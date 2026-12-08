@@ -106,6 +106,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const [toast, setToast] = useState("");
   // Ask Rida beside the sections, and a nudge for settings to show AI.
   const [asking, setAsking] = useState(false);
+  // In a narrow window the tables list hides, and opens over the tabs.
+  const [listOpen, setListOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<{ page: "ai"; n: number } | null>(null);
 
   // Pending changes in each tab, summed for the app so closing can ask first.
@@ -332,6 +334,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       scroller: () => h().scroller(),
       cache: () => h().cache(),
       progress: () => h().progress(),
+      explain: () => h().explain(),
     };
   });
 
@@ -375,6 +378,17 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       <Rail current={section} onSelect={show} />
       <div className="workspace">
         <header className="topbar">
+          {showObjects && onTabs && (
+            <button
+              className="btn icon narrow-only"
+              aria-label={listOpen ? "Hide tables" : "Show tables"}
+              aria-expanded={listOpen}
+              title="Tables and views"
+              onClick={() => setListOpen((o) => !o)}
+            >
+              ☰
+            </button>
+          )}
           <ConnectionMenu
             label={label}
             environment={environment}
@@ -396,12 +410,12 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
             }}
             onSection={show}
           />
-          <button className="btn" onClick={() => newQuery()}>
+          <button className="btn wide-only" onClick={() => newQuery()}>
             New query
           </button>
           {showObjects && (
             <button
-              className="btn"
+              className="btn wide-only"
               onClick={showStructure}
               title={
                 activeObject && !isRoutine(activeObject)
@@ -418,11 +432,22 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
             onClick={() => setAsking((a) => !a)}
             title="Ask about your data, or describe a change"
           >
-            Ask Rida
+            <span className="wide-only">Ask Rida</span>
+            <span className="narrow-only">Ask</span>
           </button>
           {busy && (
             <button className="btn danger" onClick={() => runningHandle()?.cancel()} title="Cancel (Esc)">
               Cancel <span className="kbd">Esc</span>
+            </button>
+          )}
+          {onTabs && active?.kind === "query" && (
+            <button
+              className="btn"
+              onClick={() => activeHandle()?.explain()}
+              disabled={!canRun}
+              title="Show how the database runs this statement, and what slows it"
+            >
+              Explain
             </button>
           )}
           {onTabs && active?.kind === "query" && (
@@ -442,7 +467,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
 
         <div className="sections-row">
           <div className="sections">
-            <div className={`tab-view section${onTabs ? "" : " inactive"}`} inert={!onTabs}>
+            <div
+              className={`tab-view section${onTabs ? "" : " inactive"}${listOpen ? " list-open" : ""}`}
+              inert={!onTabs}
+            >
               {showObjects && (
                 <ObjectsSidebar
                   sessionId={session.id}
@@ -450,7 +478,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   idleKey={idleKey}
                   selected={activeObject}
                   columns={activeObject ? (columnsByTab[activeId] ?? null) : null}
-                  onSelect={(o) => openObject(o)}
+                  onSelect={(o) => {
+                    openObject(o);
+                    setListOpen(false);
+                  }}
                   saved={saved?.queries ?? []}
                   onOpenSaved={(q) => {
                     setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
@@ -468,7 +499,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   }}
                 />
               )}
-              <div className="workspace-main">
+              <div className="workspace-main" onMouseDown={() => listOpen && setListOpen(false)}>
                 <div className="tabs" role="tablist" aria-label="Open tabs">
                   {tabs.map((t) => {
                     const title = tabTitle(t);
@@ -561,6 +592,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                       findTable={findTable}
                       connectionName={label.includes(" · ") ? label.slice(0, label.lastIndexOf(" · ")) : label}
                       onOpenStructure={showStructure}
+                      onOpenSql={(q) => newQuery(q)}
                       onPendingCount={pendingFor(t.id)}
                       onOpenReferencing={openReferencing}
                       onOpenRef={openRef}

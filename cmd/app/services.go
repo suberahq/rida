@@ -273,6 +273,24 @@ func (s *QueryService) RunParams(sessionID, sql string, values map[string]*strin
 	return s.mgr.RunParams(sessionID, sql, values, types)
 }
 
+// explainTimeout bounds how long Explain lets a statement run to measure it.
+const explainTimeout = 60 * time.Second
+
+// Explain shows how the database runs sql, step by step. A statement that
+// only reads runs, read-only, to measure each step; one that writes is
+// planned only. values bind :names as in RunParams; nil when there are
+// none. Cancelling the call stops it on the server.
+func (s *QueryService) Explain(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string) (driver.Plan, error) {
+	p, err := s.mgr.Explain(ctx, sessionID, sql, values, types, true, explainTimeout)
+	if err != nil {
+		return driver.Plan{}, err
+	}
+	if s.history != nil {
+		s.history.recordRun(sessionID, "you", "EXPLAIN "+sql, time.Now().Add(-time.Duration(p.PlanningMs+p.ExecutionMs)*time.Millisecond), 0, nil)
+	}
+	return p, nil
+}
+
 // Cancel stops a running query on the server.
 func (s *QueryService) Cancel(queryID string) error { return s.mgr.Cancel(queryID) }
 

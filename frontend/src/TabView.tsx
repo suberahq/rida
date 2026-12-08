@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { PlanView, type PlanState } from "./PlanView";
 import {
   api,
   forgetProgress,
@@ -137,6 +138,8 @@ export interface TabHandle {
   scroller(): HTMLDivElement | null;
   cache(): RowCache | null;
   progress(): Progress | null;
+  /** Shows how the database runs the editor's statement, in the Plan view. */
+  explain(): void;
 }
 
 interface Props {
@@ -172,6 +175,8 @@ interface Props {
   onOpenStructure?: () => void;
   /** The connection's name, for messages about it. */
   connectionName: string;
+  /** Opens SQL in a new query tab, such as an index a plan suggests. */
+  onOpenSql?: (sql: string) => void;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -343,6 +348,7 @@ export const TabView = forwardRef<TabHandle, Props>(
     ): Promise<{ queryId: string; firstRows: Promise<number> }> {
       openSeq.current++;
       pickFirstRef.current = false;
+      setView("results");
       const statement = text ?? sql;
       const names = paramNames(statement);
       if (names.length === 0)
@@ -507,7 +513,50 @@ export const TabView = forwardRef<TabHandle, Props>(
       return new Promise((resolve) => endWaiters.current.push(resolve));
     }
 
+    // The query tab's plan, and whether it shows instead of the results.
+    const [plan, setPlan] = useState<PlanState | null>(null);
+    const [view, setView] = useState<"results" | "plan">("results");
+    const explainCall = useRef<{ cancel: () => void } | null>(null);
+
+    function explain() {
+      const statement = sql;
+      if (!statement.trim()) return;
+      explainCall.current?.cancel();
+      const names = paramNames(statement);
+      const values =
+        names.length === 0
+          ? null
+          : Object.fromEntries(
+              names.map((n) => [n, paramValuesRef.current[n] || null]),
+            );
+      setView("plan");
+      setPlan({ state: "running" });
+      const call = api.explain(
+        session.id,
+        statement,
+        values,
+        paramTypes(savedParams),
+      );
+      explainCall.current = call;
+      call.then(
+        (p) => {
+          if (explainCall.current === call) setPlan({ state: "done", plan: p });
+        },
+        (e) => {
+          if (explainCall.current !== call) return;
+          const msg = String(e instanceof Error ? e.message : e);
+          setPlan(
+            /cancel/i.test(msg) && !/canceling statement/i.test(msg)
+              ? { state: "cancelled" }
+              : { state: "error", error: msg },
+          );
+        },
+      );
+    }
+    useEffect(() => () => explainCall.current?.cancel(), []);
+
     useImperativeHandle(handle, () => ({
+      explain,
       run,
       waitEnd,
       cancel,
@@ -1148,7 +1197,32 @@ export const TabView = forwardRef<TabHandle, Props>(
                     </div>
                   )}
                   <div className="results-bar">
-                    <span className="results-title">Results</span>
+                    {plan ? (
+                      <div
+                        className="results-switch"
+                        role="tablist"
+                        aria-label="Results or plan"
+                      >
+                        <button
+                          role="tab"
+                          aria-selected={view === "results"}
+                          className={view === "results" ? "on" : ""}
+                          onClick={() => setView("results")}
+                        >
+                          Results
+                        </button>
+                        <button
+                          role="tab"
+                          aria-selected={view === "plan"}
+                          className={view === "plan" ? "on" : ""}
+                          onClick={() => setView("plan")}
+                        >
+                          Plan
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="results-title">Results</span>
+                    )}
                     <button
                       className="btn small"
                       onClick={() => props.onSave(sql)}
@@ -1209,30 +1283,39 @@ export const TabView = forwardRef<TabHandle, Props>(
                   }
                 />
               )}
-              <div
-                className="results"
-                onKeyDown={(e) => {
-                  if (editable && onShortcut(e)) return;
-                  // E edits the picked row, as in the design.
-                  if (
-                    e.key === "e" &&
-                    !e.metaKey &&
-                    !e.ctrlKey &&
-                    !e.altKey &&
-                    editable &&
-                    shownPick &&
-                    !(
-                      e.target instanceof HTMLInputElement ||
-                      e.target instanceof HTMLTextAreaElement
-                    )
-                  ) {
-                    e.preventDefault();
-                    editRow(shownPick.index);
-                  }
-                }}
-              >
-                {body}
-              </div>
+              {tab.kind === "query" && view === "plan" && plan ? (
+                <PlanView
+                  plan={plan}
+                  onCancel={() => explainCall.current?.cancel()}
+                  onRetry={explain}
+                  onOpenSql={(q) => props.onOpenSql?.(q)}
+                />
+              ) : (
+                <div
+                  className="results"
+                  onKeyDown={(e) => {
+                    if (editable && onShortcut(e)) return;
+                    // E edits the picked row, as in the design.
+                    if (
+                      e.key === "e" &&
+                      !e.metaKey &&
+                      !e.ctrlKey &&
+                      !e.altKey &&
+                      editable &&
+                      shownPick &&
+                      !(
+                        e.target instanceof HTMLInputElement ||
+                        e.target instanceof HTMLTextAreaElement
+                      )
+                    ) {
+                      e.preventDefault();
+                      editRow(shownPick.index);
+                    }
+                  }}
+                >
+                  {body}
+                </div>
+              )}
               {selection.size > 1 && (
                 <div
                   className="selection-bar"

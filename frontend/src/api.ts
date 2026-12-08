@@ -62,6 +62,9 @@ import type {
   SchemaInfo,
   Select,
   SortKey,
+  Plan,
+  PlanFinding,
+  PlanNode,
   TableColumn,
   TableInfo,
   ColumnChange,
@@ -230,6 +233,20 @@ export const api = {
   disconnect: (sessionId: string) => Connections.Disconnect(sessionId),
 
   run: (sessionId: string, sql: string) => Queries.Run(sessionId, sql),
+  /**
+   * How the database runs sql, step by step: measured when it only reads,
+   * planned otherwise. values bind :names; null when there are none. The
+   * promise's cancel() stops it on the server.
+   */
+  explain: (
+    sessionId: string,
+    sql: string,
+    values: Record<string, string | null> | null,
+    types: Record<string, string>,
+  ) => {
+    const call = Queries.Explain(sessionId, sql, values, types);
+    return Object.assign(call.then(queryPlan), { cancel: () => call.cancel() });
+  },
   cancel: (queryId: string) => Queries.Cancel(queryId),
   close: (queryId: string) => Queries.Close(queryId),
   /**
@@ -615,6 +632,18 @@ function chatState(c: ChatState): ChatStateData {
 /** Calls l with a chat each time it changes. */
 export function onAskChat(l: (c: ChatStateData) => void): () => void {
   return Events.On(AskChat, (ev) => l(chatState(ev.data)));
+}
+
+export type QueryPlanNode = Omit<PlanNode, "notes" | "children"> & { notes: string[]; children: QueryPlanNode[] };
+export type QueryPlan = Omit<Plan, "root" | "findings"> & { root: QueryPlanNode; findings: PlanFinding[] };
+export type { PlanFinding };
+
+function queryPlanNode(n: PlanNode): QueryPlanNode {
+  return { ...n, notes: n.notes ?? [], children: (n.children ?? []).map(queryPlanNode) };
+}
+
+function queryPlan(p: Plan): QueryPlan {
+  return { ...p, root: queryPlanNode(p.root), findings: p.findings ?? [] };
 }
 
 /** Calls l with each statement as history records it. */

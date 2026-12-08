@@ -1114,3 +1114,38 @@ func (m *Manager) QueryReadOnly(ctx context.Context, sessionID, sql string, maxR
 	})
 	return cols, rows, truncated, err
 }
+
+// ErrNoExplain is returned by Explain for a driver that cannot show plans.
+var ErrNoExplain = errors.New("this database cannot show plans from Rida")
+
+// Explain shows how the database runs sql. With values, each :name in sql
+// is bound as RunParams binds it. With analyze, a statement that only
+// reads also runs, read-only and limited to timeout, to measure each step.
+// It waits for no running query: it returns ErrBusy instead.
+func (m *Manager) Explain(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string, analyze bool, timeout time.Duration) (driver.Plan, error) {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return driver.Plan{}, ErrNoSession
+	}
+	var args []any
+	if values != nil {
+		bound, a, err := BindParams(sql, values, types, s.drv.Dialect())
+		if err != nil {
+			return driver.Plan{}, err
+		}
+		sql, args = bound, a
+	}
+	var plan driver.Plan
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) error {
+		ec, ok := c.(driver.ExplainConn)
+		if !ok {
+			return ErrNoExplain
+		}
+		var err error
+		plan, err = ec.Explain(ctx, sql, args, analyze, timeout)
+		return err
+	})
+	return plan, err
+}
