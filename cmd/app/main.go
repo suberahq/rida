@@ -97,7 +97,7 @@ func main() {
 	})
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "Rida",
+		Title: "Rida — the database client that is safe to hand to an agent",
 		// Files can be dropped only on elements marked as drop targets: the
 		// import page's.
 		EnableFileDrop:   true,
