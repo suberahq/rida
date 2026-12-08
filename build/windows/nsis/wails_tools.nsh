@@ -8,7 +8,7 @@
     !define INFO_PROJECTNAME "rida"
 !endif
 !ifndef INFO_COMPANYNAME
-    !define INFO_COMPANYNAME "suberahq"
+    !define INFO_COMPANYNAME "Subera OÜ"
 !endif
 !ifndef INFO_PRODUCTNAME
     !define INFO_PRODUCTNAME "Rida"
@@ -17,7 +17,7 @@
     !define INFO_PRODUCTVERSION "0.1.0"
 !endif
 !ifndef INFO_COPYRIGHT
-    !define INFO_COPYRIGHT "Copyright the Rida authors"
+    !define INFO_COPYRIGHT "Copyright 2026 Subera OÜ"
 !endif
 !ifndef PRODUCT_EXECUTABLE
     !define PRODUCT_EXECUTABLE "${INFO_PROJECTNAME}.exe"

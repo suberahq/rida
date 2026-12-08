@@ -5,11 +5,11 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "The Rida authors" # The name of the company
+  companyName: "Subera OÜ" # The name of the company
   productName: "Rida" # The name of the application
   productIdentifier: "io.github.suberahq.rida" # The unique product identifier
   description: "AI-native database client" # The application description
-  copyright: "Copyright the Rida authors" # Copyright text
+  copyright: "Copyright 2026 Subera OÜ" # Copyright text
   comments: "" # Comments
   version: "0.1.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
