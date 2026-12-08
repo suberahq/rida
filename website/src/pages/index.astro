@@ -51,15 +51,21 @@ const year = new Date().getFullYear();
           model you choose, and checks every change against the database before anything runs. Nothing writes unless you
           saw it and said yes.
         </p>
-        <div class="cta">
-          <a class="btn primary" href="#download" id="hero-download">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
-            <span>Download Rida</span>
-          </a>
-          <a class="btn" href={repo}>View the code on GitHub</a>
+        <div class="cta hero-downloads" aria-label="Download Rida">
+          {
+            downloads.map((d) => (
+              <a class="btn" href={d.primary.href} data-platform={d.platform}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+                </svg>
+                <span>Download for {d.name}</span>
+              </a>
+            ))
+          }
         </div>
         <p class="fine">
-          Version {version} for macOS, Windows and Linux. Free under the Apache 2.0 license. No account, no telemetry.
+          Version {version} · <a href="#download">.deb, .rpm and Arch packages</a> ·{" "}
+          <a href={repo}>the code on GitHub</a>. Free under the Apache 2.0 license. No account, no telemetry.
         </p>
       </div>
       <div class="wrap">
@@ -449,8 +455,8 @@ const year = new Date().getFullYear();
 </Layout>
 
 <script>
-  // Offers this computer's download first. Without the script the button
-  // goes to the download section, which lists them all.
+  // Marks this computer's download. Without the script all three buttons
+  // look the same and still work.
   const ua = navigator.userAgent;
   const platform = /Mac/.test(ua) && !/iPhone|iPad/.test(ua)
     ? "macos"
@@ -462,12 +468,6 @@ const year = new Date().getFullYear();
   const card = platform && document.querySelector<HTMLElement>(`.download-card[data-platform="${platform}"]`);
   if (card) {
     card.classList.add("mine");
-    const link = card.querySelector<HTMLAnchorElement>("a.btn.primary");
-    const hero = document.getElementById("hero-download");
-    const label = hero?.querySelector("span");
-    if (link && hero && label) {
-      hero.setAttribute("href", link.href);
-      label.textContent = `Download for ${card.querySelector("h3")?.textContent}`;
-    }
+    document.querySelector(`.hero-downloads [data-platform="${platform}"]`)?.classList.add("primary");
   }
 </script>

@@ -850,3 +850,13 @@ h1 {
     scroll-behavior: auto;
   }
 }
+
+@media (max-width: 560px) {
+  .hero-downloads {
+    flex-direction: column;
+    align-self: stretch;
+    max-width: 320px;
+    margin-inline: auto;
+    width: 100%;
+  }
+}
