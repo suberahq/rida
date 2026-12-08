@@ -4626,3 +4626,116 @@ textarea.re-input {
   justify-content: flex-end;
   margin-top: 6px;
 }
+
+/* Empty, loading and error states. */
+.state-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  text-align: center;
+}
+.state-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+.state-text {
+  max-width: 380px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.state-details {
+  max-width: 520px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chrome-2);
+  color: var(--text);
+  white-space: pre-wrap;
+  text-align: left;
+}
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.loading-rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.skeleton-row {
+  display: grid;
+  grid-template-columns: 80px 1fr 1fr 100px;
+  column-gap: 16px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #edeff1;
+}
+.skeleton-row.head {
+  background: #f6f7f8;
+}
+.skeleton-row > span {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: #e9ebee;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row > span {
+    animation: none;
+  }
+}
+.loading-foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.objects-nomatch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.objects-nomatch .strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.objects-nomatch .row-gap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.prod-confirm {
+  padding: 10px;
+  border: 1px solid #f1c9c4;
+  border-radius: 6px;
+  background: #fdf3f2;
+  line-height: 1.45;
+}
+.prod-confirm input[aria-invalid="true"] {
+  border-color: var(--danger);
+}

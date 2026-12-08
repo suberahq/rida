@@ -10,15 +10,20 @@ import (
 	"github.com/suberahq/rida/internal/store"
 )
 
-func TestApplyRowsRefusesProduction(t *testing.T) {
+func TestApplyRowsOnProductionNeedsTheName(t *testing.T) {
 	r := newHistoryRecorder(nil, nil, nil)
 	r.track("prod", store.Connection{Name: "shop", Environment: store.EnvProduction})
 	s := &QueryService{history: r}
 	table := driver.Object{Schema: "public", Name: "orders", Kind: driver.KindTable}
-	for _, sid := range []string{"prod", "untracked"} {
-		if _, err := s.ApplyRows(context.Background(), sid, table, nil); !errors.Is(err, ErrProductionRows) {
-			t.Errorf("%s: err = %v", sid, err)
+	ctx := context.Background()
+	for _, confirm := range []string{"", "Shop", "shop-prod"} {
+		if _, err := s.ApplyRows(ctx, "prod", table, nil, confirm); !errors.Is(err, ErrConfirmProduction) {
+			t.Errorf("confirm %q: err = %v", confirm, err)
 		}
+	}
+	// A session Rida cannot tie to a connection is refused, whatever is typed.
+	if _, err := s.ApplyRows(ctx, "untracked", table, nil, "shop"); !errors.Is(err, ErrProductionRows) {
+		t.Errorf("untracked: err = %v", err)
 	}
 }
 

@@ -216,6 +216,8 @@ export const api = {
   /** The statement browsing with these filters and sort runs, with the values written in, for reading. */
   previewSelect: (sessionId: string, o: DbObject, view: BrowseView) =>
     Queries.PreviewSelect(sessionId, { schema: o.schema, name: o.name, ...view, orderBy: [], limit: 1 }),
+  /** Opens a new connection for a session that lost its own. */
+  reconnect: (sessionId: string) => Queries.Reconnect(sessionId),
   /** A few rows matching sel at once, for searching a foreign key's table. */
   lookup: async (sessionId: string, sel: Select): Promise<{ columns: Column[]; rows: Row[] }> => {
     const r = await Queries.Lookup(sessionId, sel);
@@ -391,9 +393,9 @@ export const api = {
     /** What committing the changes would run and set off, and what would fail; changes nothing. */
     check: async (sessionId: string, o: DbObject, changes: RowChange[]) =>
       rowsPlanData(await Queries.CheckRows(sessionId, o, changes)),
-    /** Commits the changes in one transaction; refused on production. */
-    apply: async (sessionId: string, o: DbObject, changes: RowChange[]) => {
-      const r = await Queries.ApplyRows(sessionId, o, changes);
+    /** Commits the changes in one transaction; on production, confirm is the connection's name, typed. */
+    apply: async (sessionId: string, o: DbObject, changes: RowChange[], confirm = "") => {
+      const r = await Queries.ApplyRows(sessionId, o, changes, confirm);
       return { plan: rowsPlanData(r.plan), undo: r.undo ?? [] };
     },
     /** Asks where to save an undo script; "" when cancelled. */

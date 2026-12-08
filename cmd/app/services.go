@@ -319,6 +319,14 @@ func (s *QueryService) RoleAccess(ctx context.Context, sessionID, schema, role s
 	return s.mgr.RoleAccess(ctx, sessionID, schema, role)
 }
 
+// Reconnect opens a new connection for a session that lost its own, within
+// ten seconds.
+func (s *QueryService) Reconnect(ctx context.Context, sessionID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return s.mgr.Reconnect(ctx, sessionID)
+}
+
 // LookupResult is a few rows read at once.
 type LookupResult struct {
 	Columns []driver.Column `json:"columns"`

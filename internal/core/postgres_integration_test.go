@@ -234,3 +234,52 @@ func TestCatalogFromPostgres(t *testing.T) {
 		t.Error("a lookup over the limit")
 	}
 }
+
+// TestLostConnectionFromPostgres ends a session's backend from another
+// session: the next statement fails as lost, and Reconnect brings it back.
+func TestLostConnectionFromPostgres(t *testing.T) {
+	cfg := pgConfig(t)
+	ev := events{ch: make(chan core.Progress, 256)}
+	m := core.NewManager(core.Options{OnProgress: ev.on, SpoolDir: t.TempDir()})
+	defer m.Shutdown(context.Background())
+	ctx := context.Background()
+	a, err := m.Connect(ctx, "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.User != cfg.User {
+		t.Errorf("session user %q", a.User)
+	}
+	run := func(sid, sql string) core.Progress {
+		t.Helper()
+		qid, err := m.Run(sid, sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev.await(t, qid, ended)
+	}
+
+	// A plain failure keeps the connection, and says which error it is.
+	p := run(a.ID, "SELECT * FROM rida_no_such_table")
+	if p.State != core.StateFailed || p.Code != "42P01" || p.Lost {
+		t.Errorf("missing table: %+v", p)
+	}
+
+	b, err := m.Connect(ctx, "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := run(b.ID, fmt.Sprintf("SELECT pg_terminate_backend(%d)", a.ProcessID)); p.State != core.StateDone {
+		t.Fatalf("terminate: %+v", p)
+	}
+	p = run(a.ID, "SELECT 1")
+	if p.State != core.StateFailed || !p.Lost {
+		t.Fatalf("after the backend ended: %+v", p)
+	}
+	if err := m.Reconnect(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p := run(a.ID, "SELECT 1"); p.State != core.StateDone || p.Lost {
+		t.Errorf("after Reconnect: %+v", p)
+	}
+}

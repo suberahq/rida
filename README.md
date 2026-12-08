@@ -154,7 +154,10 @@ queries, not a few per row.
 Edits wait as pending changes, marked in the grid, until you review them and
 commit them in one transaction. A commit saves nothing if someone else
 changed one of the rows since you read it, and it can save an undo script.
-On a production connection Rida shows the SQL but does not commit it.
+On a production connection the review asks you to type the connection's name
+before it commits.
+
+<img src="docs/screenshots/production-commit.png" alt="Reviewing a delete on a production connection: the commit waits for the connection's name to be typed" width="900">
 
 ### Open a cell in the viewer that fits it
 
@@ -217,6 +220,23 @@ the grid. Closing Rida with row changes not committed asks first, unless you
 turn that off. Changes apply at once and are kept in `settings.json` beside
 your connections. Rida sends no usage data; there is nothing to turn off.
 
+### When there is nothing to show, or something goes wrong
+
+<img src="docs/screenshots/states.png" alt="A table tab after the connection was lost: Rida counts down to its next attempt to reconnect" width="900">
+
+Each empty or failed screen says what happened and what you can do next:
+
+- **Lost connection.** Rida tries to reconnect on its own, waiting a little
+  longer each time, and keeps the tab's pending changes. Reconnect now does
+  not wait.
+- **No read right.** When the database refuses to let your role read a table,
+  Rida says so, and copies the `GRANT` to ask for.
+- **Empty table.** Add a row, import a file or open its structure.
+- **Rows on their way.** Placeholder rows show how long it has taken, with
+  Cancel.
+- **No search results.** The objects filter suggests the closest name when you
+  made a typo.
+
 ### Also
 
 - **Welcome screen.** Paste a `postgres://` URL or pick up a recent
@@ -243,8 +263,8 @@ code:
 - **Structure changes show their SQL and cost first,** run all-or-nothing, and
   do not run on production from the app.
 - **Row edits are checked before they are sent,** commit all-or-nothing, never
-  overwrite a row someone else changed, and are not committed on production
-  from the app.
+  overwrite a row someone else changed, and commit on production only once
+  you type the connection's name.
 
 Found a security problem? Please report it privately; see
 [SECURITY.md](SECURITY.md).

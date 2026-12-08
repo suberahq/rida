@@ -31,6 +31,13 @@ import { BulkEdit, MAX_BULK } from "./BulkEdit";
 import { CellViewer } from "./CellViewer";
 import { useSettings } from "./settings";
 import {
+  isLostError,
+  LoadingRows,
+  LostPanel,
+  PermissionPanel,
+  StatePanel,
+} from "./States";
+import {
   changeId,
   duplicateOf,
   fieldInfo,
@@ -161,6 +168,10 @@ interface Props {
   onToast: (text: string) => void;
   /** Starts importing rows from a file into this tab's table. */
   onImport?: () => void;
+  /** Opens this tab's table in the structure editor. */
+  onOpenStructure?: () => void;
+  /** The connection's name, for messages about it. */
+  connectionName: string;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -599,6 +610,14 @@ export const TabView = forwardRef<TabHandle, Props>(
     );
     useEffect(() => () => onPendingCount?.(0), [onPendingCount]);
 
+    // Queries that failed for a lost connection, since reconnected.
+    const [recovered, setRecovered] = useState<Set<string>>(new Set());
+    /** Once a lost connection is back, a table reads its rows again; a query waits to be run. */
+    function reconnected(queryId: string) {
+      if (table) open(viewRef.current.filters);
+      else setRecovered((r) => new Set(r).add(queryId));
+    }
+
     // New rows: an open cell would point at another row.
     useEffect(() => setViewing(null), [current?.id]);
 
@@ -810,6 +829,7 @@ export const TabView = forwardRef<TabHandle, Props>(
     async function commitEdits(
       chosen: PendingChange[],
       saveUndo: boolean,
+      confirm = "",
     ): Promise<string> {
       if (!table || chosen.length === 0) return "";
       try {
@@ -817,6 +837,7 @@ export const TabView = forwardRef<TabHandle, Props>(
           session.id,
           table,
           chosen.map((c) => c.change),
+          confirm,
         );
         const ids = new Set(chosen.map((c) => c.id));
         setEdits((es) => es.filter((e) => !ids.has(e.id)));
@@ -865,6 +886,21 @@ export const TabView = forwardRef<TabHandle, Props>(
         <div className="empty">
           Waiting for the running query to finish. Esc cancels it.
         </div>
+      );
+    } else if (
+      current &&
+      progress?.queryId === current.id &&
+      progress.state === "running" &&
+      progress.rows === 0
+    ) {
+      // The column names come before the rows; until rows arrive there
+      // is nothing for a grid to show.
+      body = (
+        <LoadingRows
+          key={current.id}
+          label={table ? "Loading rows…" : "Running…"}
+          onCancel={() => void cancel()}
+        />
       );
     } else if (current && columns.length > 0) {
       body = (
@@ -926,13 +962,81 @@ export const TabView = forwardRef<TabHandle, Props>(
           }}
         />
       );
-      if (
-        filters.length > 0 &&
-        progress?.state === "done" &&
-        progress.rows === 0
-      ) {
-        body = <div className="message">No rows match these filters.</div>;
+      if (progress?.state === "done" && progress.rows === 0 && table) {
+        body =
+          filters.length > 0 ? (
+            <StatePanel
+              icon="filter"
+              title="No rows match these filters"
+              actions={
+                <button className="btn" onClick={() => open([])}>
+                  Clear filters
+                </button>
+              }
+            >
+              {table.name} has rows; none of them pass every filter.
+            </StatePanel>
+          ) : (
+            <StatePanel
+              icon="table"
+              title={`${table.name} has no rows`}
+              actions={
+                table.kind === ObjectKind.KindTable && (
+                  <>
+                    {editable && (
+                      <button className="btn primary" onClick={addRow}>
+                        Add a row
+                      </button>
+                    )}
+                    {props.onImport && session.capabilities.EditRows && (
+                      <button className="btn" onClick={props.onImport}>
+                        Import a file
+                      </button>
+                    )}
+                    {props.onOpenStructure && (
+                      <button className="btn" onClick={props.onOpenStructure}>
+                        Open structure
+                      </button>
+                    )}
+                  </>
+                )
+              }
+            >
+              {table.kind === ObjectKind.KindTable
+                ? `The table exists and has ${plural(tableColumns?.length ?? columns.length, "column")}.`
+                : `The ${table.kind === ObjectKind.KindView ? "view" : "relation"} returns no rows now.`}
+            </StatePanel>
+          );
       }
+    } else if (progress?.state === "failed" && progress.lost) {
+      body = recovered.has(progress.queryId) ? (
+        <div className="message">
+          Reconnected. Run the query again with {MOD} Enter.
+        </div>
+      ) : (
+        <LostPanel
+          key={progress.queryId}
+          sessionId={session.id}
+          name={props.connectionName}
+          pending={edits.length}
+          error={progress.error}
+          onReconnected={() => reconnected(progress.queryId)}
+        />
+      );
+    } else if (
+      progress?.state === "failed" &&
+      progress.code === "42501" &&
+      table
+    ) {
+      body = (
+        <PermissionPanel
+          schema={table.schema}
+          name={table.name}
+          role={session.user}
+          error={progress.error}
+          onToast={props.onToast}
+        />
+      );
     } else if (progress?.state === "failed") {
       body = <div className="message failed">{progress.error}</div>;
     } else if (progress && ended(progress)) {
@@ -943,14 +1047,38 @@ export const TabView = forwardRef<TabHandle, Props>(
             : progress.tag || "Done."}
         </div>
       );
+    } else if (error && table && isLostError(error)) {
+      body = (
+        <LostPanel
+          key={error}
+          sessionId={session.id}
+          name={props.connectionName}
+          pending={edits.length}
+          error={error}
+          onReconnected={() => open(viewRef.current.filters)}
+        />
+      );
+    } else if (error && table && /permission denied/i.test(error)) {
+      body = (
+        <PermissionPanel
+          schema={table.schema}
+          name={table.name}
+          role={session.user}
+          error={error}
+          onToast={props.onToast}
+        />
+      );
     } else if (error && table) {
       body = <div className="message failed">{error}</div>;
-    } else {
+    } else if (running || table) {
       body = (
-        <div className="empty">
-          {running || table ? "Running…" : `Run a query with ${MOD} Enter.`}
-        </div>
+        <LoadingRows
+          label={table ? "Loading rows…" : "Running…"}
+          onCancel={running ? () => void cancel() : undefined}
+        />
       );
+    } else {
+      body = <div className="empty">Run a query with {MOD} Enter.</div>;
     }
 
     const meta = current && !pending && (
@@ -1290,10 +1418,12 @@ export const TabView = forwardRef<TabHandle, Props>(
                   setReviewing(false);
                 }}
                 onEdit={editPending}
-                onCommit={(ids, saveUndo) =>
+                connectionName={props.connectionName}
+                onCommit={(ids, saveUndo, confirm) =>
                   commitEdits(
                     edits.filter((e) => ids.includes(e.id)),
                     saveUndo,
+                    confirm,
                   )
                 }
                 onClose={() => setReviewing(false)}

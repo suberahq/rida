@@ -180,7 +180,6 @@ export function RowEditor(props: Props) {
   const dirty = !!change && !deleting && (insert || !waiting || JSON.stringify(waiting.change) !== changeKey);
   const toCommit = others.length + (current && !deleting ? 1 : 0) + (deleting ? 1 : 0);
   const canCommit =
-    !production &&
     toCommit > 0 &&
     problems.length === 0 &&
     !planError &&
@@ -247,6 +246,12 @@ export function RowEditor(props: Props) {
 
   async function commit() {
     if (!canCommit) return;
+    // Production commits go through the review, which asks for the name.
+    if (production) {
+      if (!deleting) keep();
+      props.onReview();
+      return;
+    }
     setCommitting(true);
     setCommitError("");
     const err = await props.onCommit(deleting ? null : current);
@@ -510,7 +515,7 @@ export function RowEditor(props: Props) {
           {commitError && <div className="message failed">{commitError}</div>}
           <p className="muted re-note">
             {production
-              ? "This is a production connection. Rida shows the change but does not commit it here: copy the SQL for your usual review."
+              ? "This is a production connection: Commit opens the review, where you type the connection's name to commit."
               : "Commits run in one transaction: all of them, or none. If someone else changed the row since it was read, nothing is saved."}
           </p>
         </aside>
@@ -552,13 +557,14 @@ export function RowEditor(props: Props) {
             <button className="btn" onClick={keep} disabled={!dirty}>
               Add to pending changes
             </button>
-            <button
-              className="btn primary"
-              onClick={commit}
-              disabled={!canCommit}
-              title={production ? "Row changes are not committed on production from Rida" : undefined}
-            >
-              {committing ? "Committing…" : toCommit > 1 ? `Commit ${toCommit} changes` : "Commit"}{" "}
+            <button className="btn primary" onClick={commit} disabled={!canCommit}>
+              {committing
+                ? "Committing…"
+                : production
+                  ? "Review and commit…"
+                  : toCommit > 1
+                    ? `Commit ${toCommit} changes`
+                    : "Commit"}{" "}
               <span className="kbd">{MOD} S</span>
             </button>
           </>

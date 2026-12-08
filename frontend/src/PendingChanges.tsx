@@ -17,8 +17,10 @@ interface Props {
   onDiscardAll: () => void;
   /** Opens a change in the row editor. */
   onEdit: (p: PendingChange) => void;
+  /** The connection's name, typed to commit on production. */
+  connectionName: string;
   /** Commits these changes; resolves with an error, or "" when committed. */
-  onCommit: (ids: string[], saveUndo: boolean) => Promise<string>;
+  onCommit: (ids: string[], saveUndo: boolean, confirm: string) => Promise<string>;
   onClose: () => void;
   onToast: (text: string) => void;
 }
@@ -47,6 +49,9 @@ export function PendingChanges(props: Props) {
   const included = pending.filter((p) => !left.has(p.id));
   const includedKey = JSON.stringify(included.map((p) => p.change));
   const production = environment === "production";
+  // On production the connection's name, typed, unlocks the commit.
+  const [typed, setTyped] = useState("");
+  const confirmed = !production || typed.trim() === props.connectionName.trim();
 
   useEffect(() => {
     setCommitError("");
@@ -89,7 +94,7 @@ export function PendingChanges(props: Props) {
   const problemCount = fresh?.problems.length ?? 0;
   const tables = new Set([table.name]);
   const canCommit =
-    !production && included.length > 0 && !!fresh && problemCount === 0 && !committing && !props.busyElsewhere;
+    confirmed && included.length > 0 && !!fresh && problemCount === 0 && !committing && !props.busyElsewhere;
 
   async function commit() {
     if (!canCommit) return;
@@ -98,6 +103,7 @@ export function PendingChanges(props: Props) {
     const err = await props.onCommit(
       included.map((p) => p.id),
       saveUndo,
+      typed,
     );
     setCommitting(false);
     if (err) setCommitError(err);
@@ -307,11 +313,24 @@ export function PendingChanges(props: Props) {
           </label>
           <div className="spacer" />
           {commitError && <div className="message failed">{commitError}</div>}
-          <p className="muted re-note">
-            {production
-              ? "This is a production connection. Rida does not commit here: copy the SQL for your usual review."
-              : "If any statement fails, nothing is saved and your edits stay here."}
-          </p>
+          {production && (
+            <label className="field prod-confirm">
+              <span>
+                This is a production connection. Type <span className="m strong">{props.connectionName}</span> to
+                commit.
+              </span>
+              <input
+                className="input m"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={props.connectionName}
+                aria-invalid={typed !== "" && !confirmed}
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </label>
+          )}
+          <p className="muted re-note">If any statement fails, nothing is saved and your edits stay here.</p>
         </aside>
       </div>
       <footer className="re-foot">
@@ -327,9 +346,11 @@ export function PendingChanges(props: Props) {
           className="btn primary"
           onClick={commit}
           disabled={!canCommit}
-          title={production ? "Row changes are not committed on production from Rida" : undefined}
+          title={production && !confirmed ? `Type ${props.connectionName} to commit on production` : undefined}
         >
-          {committing ? "Committing…" : `Commit ${plural(included.length, "change")}`}{" "}
+          {committing
+            ? "Committing…"
+            : `Commit ${plural(included.length, "change")}${production ? " to production" : ""}`}{" "}
           <span className="kbd">{MOD} S</span>
         </button>
       </footer>

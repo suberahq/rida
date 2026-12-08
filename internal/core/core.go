@@ -37,9 +37,15 @@ type Progress struct {
 	Rows int64 `json:"rows"`
 	// Truncated is true when the result hit the spool limit and the rest of
 	// the rows were not read.
-	Truncated bool    `json:"truncated"`
-	Tag       string  `json:"tag"`
-	Error     string  `json:"error"`
+	Truncated bool   `json:"truncated"`
+	Tag       string `json:"tag"`
+	Error     string `json:"error"`
+	// Code is the engine's code for the error, such as PostgreSQL's
+	// SQLSTATE "42501" for a missing privilege; empty when it has none.
+	Code string `json:"code"`
+	// Lost is set when the failure left the session without a connection,
+	// so the next statement, or Reconnect, opens a new one.
+	Lost      bool    `json:"lost"`
 	ElapsedMs float64 `json:"elapsedMs"`
 }
 
@@ -59,6 +65,9 @@ type SessionInfo struct {
 	ServerVersion string              `json:"serverVersion"`
 	ProcessID     uint32              `json:"processId"`
 	Capabilities  driver.Capabilities `json:"capabilities"`
+	// User is the role the session logs in as; empty for the engine's
+	// default.
+	User string `json:"user"`
 }
 
 // Options configures a Manager.
@@ -153,6 +162,7 @@ func (m *Manager) Connect(ctx context.Context, driverName string, cfg driver.Con
 		ServerVersion: conn.ServerVersion(),
 		ProcessID:     conn.ProcessID(),
 		Capabilities:  drv.Capabilities(),
+		User:          cfg.User,
 	}, nil
 }
 
@@ -201,6 +211,8 @@ type query struct {
 	truncated bool
 	tag       string
 	err       string
+	code      string
+	lost      bool
 	elapsed   time.Duration
 	closed    bool
 }
@@ -690,10 +702,18 @@ func (m *Manager) withIdleConn(ctx context.Context, sessionID string, f func(dri
 		return ErrNoSession
 	}
 	if err := m.ensureConn(ctx, s); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrConnLost, err)
 	}
-	return f(s.conn)
+	err := f(s.conn)
+	if err != nil && s.conn.IsClosed() {
+		return fmt.Errorf("%w: %w", ErrConnLost, err)
+	}
+	return err
 }
+
+// ErrConnLost is returned when the session's connection is gone and could
+// not be opened again. Reconnect tries again.
+var ErrConnLost = errors.New("lost the connection to the server")
 
 // Progress returns a query's current state.
 func (m *Manager) Progress(queryID string) (Progress, error) {
@@ -764,6 +784,8 @@ func (q *query) progress() Progress {
 		Truncated: q.truncated,
 		Tag:       q.tag,
 		Error:     q.err,
+		Code:      q.code,
+		Lost:      q.lost,
 		ElapsedMs: float64(time.Since(q.started).Microseconds()) / 1000,
 	}
 	if q.state != StateRunning {
@@ -812,6 +834,8 @@ func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) 
 		q.state, q.tag, q.elapsed = state, tag, time.Since(q.started)
 		if err != nil && state == StateFailed {
 			q.err = err.Error()
+			q.code = errorCode(err)
+			q.lost = s.conn == nil || s.conn.IsClosed()
 		}
 		closeSpool := q.closed && q.spool != nil
 		q.mu.Unlock()
@@ -898,6 +922,22 @@ func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) 
 		tag = fmt.Sprintf("%s (truncated after %d rows)", tag, rows)
 	}
 	finish(StateDone, tag, nil)
+}
+
+// errorCode is an error's engine code, for errors that carry one.
+func errorCode(err error) string {
+	var c interface{ SQLState() string }
+	if errors.As(err, &c) {
+		return c.SQLState()
+	}
+	return ""
+}
+
+// Reconnect opens a new connection for the session if it lost its own,
+// and does nothing if it has one. It waits for no statement: a session
+// running one has a connection.
+func (m *Manager) Reconnect(ctx context.Context, sessionID string) error {
+	return m.withIdleConn(ctx, sessionID, func(driver.Conn) error { return nil })
 }
 
 // ensureConn reopens the session's connection if it was lost, for example

@@ -16,6 +16,7 @@ import {
   type SavedSort,
 } from "./saved";
 import { fmtMs, MOD } from "./TabView";
+import { StatePanel } from "./States";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -140,14 +141,23 @@ export function SavedView(props: Props) {
   else if (!saved) list = <div className="empty">Reading saved queries…</div>;
   else if (queries.length === 0)
     list = (
-      <div className="empty">
-        <div>
-          No saved queries yet. Save one from a query tab, or{" "}
-          <button className="btn small" onClick={() => setEditing("")}>
-            write a new one
-          </button>
-        </div>
-      </div>
+      <StatePanel
+        icon="saved"
+        title="Save a query to reuse it"
+        actions={
+          <>
+            <button className="btn primary" onClick={() => setEditing("")}>
+              New saved query
+            </button>
+            <button className="btn" onClick={() => fileRef.current?.click()}>
+              Import .sql files
+            </button>
+          </>
+        }
+      >
+        Saved queries can take parameters, and are plain .sql files in a folder that works with git. Or save one from a
+        query tab with its Save query button.
+      </StatePanel>
     );
   else if (shown.length === 0) list = <div className="empty">No saved query matches.</div>;
   else

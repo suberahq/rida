@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ObjectKind, type DbObject, type SavedQueryData, type TableColumn } from "./api";
+import { didYouMean } from "./States";
 import { displayName, fmtEstimate, groupObjects, isRoutine, sameObject } from "./objects";
 
 interface Props {
@@ -89,7 +90,26 @@ export function ObjectsSidebar({
   } else if (load.objects.length === 0) {
     body = <div className="objects-note">No tables, views or functions in this database.</div>;
   } else if (groups.length === 0) {
-    body = <div className="objects-note">Nothing matches “{filter}”.</div>;
+    const guess = didYouMean(
+      filter,
+      load.objects.map((o) => o.name),
+    );
+    body = (
+      <div className="objects-note objects-nomatch" role="status">
+        <span className="strong">Nothing matches “{filter.trim()}”</span>
+        {guess && <span className="muted">Did you mean {guess}?</span>}
+        <div className="row-gap">
+          {guess && (
+            <button className="btn small primary" onClick={() => setFilter(guess)}>
+              Search {guess}
+            </button>
+          )}
+          <button className="btn small" onClick={() => setFilter("")}>
+            Clear search
+          </button>
+        </div>
+      </div>
+    );
   } else {
     body = groups.map((g) => (
       <section key={g.label} className="objects-group" aria-label={g.label}>

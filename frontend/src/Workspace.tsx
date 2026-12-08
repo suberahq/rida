@@ -544,6 +544,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
                     onFollow={followRef}
                     findTable={findTable}
+                    connectionName={label.includes(" · ") ? label.slice(0, label.lastIndexOf(" · ")) : label}
+                    onOpenStructure={showStructure}
                     onPendingCount={pendingFor(t.id)}
                     onOpenReferencing={openReferencing}
                     onOpenRef={openRef}

@@ -12,9 +12,13 @@ import (
 )
 
 // ErrProductionRows is returned when row changes would be committed on a
-// production connection. Rida has no guarded review for production yet, so
-// it shows the change to copy instead.
-var ErrProductionRows = errors.New("row changes are not committed on production from Rida yet; copy the SQL to run it yourself")
+// session Rida cannot tie to a saved connection, so it does not know the
+// environment.
+var ErrProductionRows = errors.New("row changes are not committed on a connection Rida does not know; copy the SQL to run it yourself")
+
+// ErrConfirmProduction is returned when row changes would be committed on
+// production without the connection's name typed to confirm.
+var ErrConfirmProduction = errors.New("type the connection's name to commit on production")
 
 // CheckRows says what committing row changes would run and set off, and
 // what would fail, without changing anything.
@@ -22,13 +26,16 @@ func (s *QueryService) CheckRows(ctx context.Context, sessionID string, o driver
 	return s.mgr.CheckRows(ctx, sessionID, o, changes)
 }
 
-// ApplyRows commits row changes in one transaction. It refuses on a
-// production connection, and on a session not opened from a saved
-// connection, whose environment is not known.
-func (s *QueryService) ApplyRows(ctx context.Context, sessionID string, o driver.Object, changes []driver.RowChange) (driver.RowsResult, error) {
+// ApplyRows commits row changes in one transaction. On production, confirm
+// must be the connection's name, typed. It refuses on a session not opened
+// from a saved connection, whose environment is not known.
+func (s *QueryService) ApplyRows(ctx context.Context, sessionID string, o driver.Object, changes []driver.RowChange, confirm string) (driver.RowsResult, error) {
 	c, ok := s.history.connection(sessionID)
-	if !ok || c.Environment == store.EnvProduction {
+	if !ok {
 		return driver.RowsResult{}, ErrProductionRows
+	}
+	if c.Environment == store.EnvProduction && strings.TrimSpace(confirm) != strings.TrimSpace(c.Name) {
+		return driver.RowsResult{}, ErrConfirmProduction
 	}
 	return s.mgr.ApplyRows(ctx, sessionID, o, changes)
 }
