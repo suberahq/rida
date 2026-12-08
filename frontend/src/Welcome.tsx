@@ -1,6 +1,6 @@
 import { Browser } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
-import { api, Environment, type Connection, type ConnectResult } from "./api";
+import { api, Environment, TLSMode, type Connection, type ConnectResult } from "./api";
 import { fmtLastRun } from "./saved";
 import { MOD } from "./TabView";
 
@@ -12,7 +12,19 @@ export interface Prefill {
   user: string;
   password: string;
   name: string;
+  /** From sslmode in a URL; the default when absent. */
+  tls?: TLSMode;
 }
+
+/** TLS modes by libpq's sslmode names. */
+const SSLMODES: Record<string, TLSMode> = {
+  disable: TLSMode.TLSOff,
+  allow: TLSMode.TLSPrefer,
+  prefer: TLSMode.TLSPrefer,
+  require: TLSMode.TLSRequire,
+  "verify-ca": TLSMode.TLSVerify,
+  "verify-full": TLSMode.TLSVerify,
+};
 
 interface Props {
   onConnected: (r: ConnectResult, label: string, environment: Environment) => void;
@@ -57,6 +69,7 @@ export function parseURL(text: string): Prefill | null {
     user,
     password: decodeURIComponent(u.password),
     name: database ? `${database} on ${host}` : host,
+    tls: SSLMODES[u.searchParams.get("sslmode") ?? ""] ?? TLSMode.TLSPrefer,
   };
 }
 
@@ -113,6 +126,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
         name: c.name,
         driver: c.driver || driver,
         environment: c.environment,
+        tls: (c.tls ?? "") as TLSMode,
         host: c.host,
         port: c.port,
         database: c.database,
@@ -159,6 +173,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
         name,
         driver,
         environment: Environment.EnvLocal,
+        tls: p.tls ?? TLSMode.TLSPrefer,
         host: p.host,
         port: Number(p.port) || 5432,
         database: p.database,

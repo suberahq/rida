@@ -31,6 +31,9 @@ type Connection struct {
 	// from it, so the app asks for one; connections saved before it existed
 	// have none.
 	Environment Environment `json:"environment"`
+	// TLS is the driver's TLS mode: "" (when the server offers it),
+	// "require", "verify" or "off".
+	TLS string `json:"tls,omitempty"`
 	// LastUsed is when Rida last connected with it; zero if never.
 	LastUsed time.Time `json:"lastUsed,omitzero"`
 }

@@ -47,6 +47,23 @@ reviewed writes) come next; see [What's next](#whats-next).
 
 ## Features
 
+### Connect, and see which step fails
+
+<img src="docs/screenshots/connection-test.png" alt="A connection test: the port timed out, and the address is on a private network" width="900">
+
+**Test connection** checks each step on its own: looking up the host name,
+opening the port, the TLS handshake and logging in. A failure names the step
+and says what to try in plain words, not just "connection refused": a host
+on a private network that needs a VPN, a port nothing listens on, a server
+that does not offer TLS, a certificate this computer does not trust, a wrong
+password, a database that does not exist. Where one setting would fix it,
+such as the TLS mode, a button changes it and tests again. If Connect fails,
+the test runs by itself.
+
+Choose how a connection uses TLS: when the server offers it (the default),
+always, always with the certificate checked, or never. **Paste a URL** fills
+in the form from a `postgres://` URL, its `sslmode` included.
+
 ### Browse tables without waiting
 
 Open any table, view or function from the sidebar or with <kbd>⌘ K</kbd>.
@@ -317,8 +334,9 @@ The design covers more than is built. Planned next:
 - **Ask Rida:** questions about your schema and data, answered with SQL you
   can read before it runs.
 - **Agents with guarded access,** and approvals for writes on production.
-- **Import and export** of CSV and JSON.
-- **Health:** activity, locks and slow queries.
+- **SSH tunnels,** for databases only reachable through a bastion host.
+- **Export** of results to CSV and JSON files.
+- **Health:** slow queries and table bloat, beside the activity monitor.
 - **More engines,** starting with SQLite.
 
 ## Contributing

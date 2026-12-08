@@ -191,6 +191,9 @@ func connConfig(cfg driver.ConnConfig) (*pgx.ConnConfig, error) {
 	}
 	kv("dbname", cfg.Database)
 	kv("user", cfg.User)
+	if _, ok := cfg.Options["sslmode"]; !ok && cfg.TLS != driver.TLSPrefer {
+		kv("sslmode", sslmode(cfg.TLS))
+	}
 	for k, v := range cfg.Options {
 		if k == "password" {
 			continue

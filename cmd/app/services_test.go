@@ -172,9 +172,19 @@ func TestDuplicateCopiesPassword(t *testing.T) {
 
 func TestTestConnection(t *testing.T) {
 	s, conns, _ := newTestService(t)
-	// Port 1 refuses: an error, and nothing saved.
-	if _, err := s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "127.0.0.1", Port: 1, User: "x"}); err == nil {
-		t.Error("Test on a refused port succeeded")
+	var events int
+	s.onTestStep = func(p TestProgress) {
+		if p.TestID == "t1" && len(p.Steps) == 4 {
+			events++
+		}
+	}
+	// Port 1 refuses: the port step fails, and nothing is saved.
+	res, err := s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "127.0.0.1", Port: 1, User: "x"}, "t1")
+	if err != nil || res.OK || res.Steps[1].State != core.StepFailed || res.Advice == nil || events == 0 {
+		t.Errorf("Test on a refused port = %+v, %v; %d events", res, err, events)
+	}
+	if _, err := s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "x", TLS: "maybe"}, ""); err == nil {
+		t.Error("Test with an unknown TLS mode")
 	}
 	if all, _ := conns.List(); len(all) != 0 {
 		t.Errorf("Test saved %+v", all)
@@ -182,11 +192,11 @@ func TestTestConnection(t *testing.T) {
 	if os.Getenv("RIDA_TEST_PG") != "1" {
 		t.Skip("set RIDA_TEST_PG=1 to test against PostgreSQL")
 	}
-	res, err := s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "localhost", Port: 5432, Database: "rida", User: "rida", Password: "rida"})
+	res, err = s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "localhost", Port: 5432, Database: "rida", User: "rida", Password: "rida"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ServerVersion == "" || res.ConnectMs <= 0 {
+	if !res.OK || res.ServerVersion == "" || res.Steps[3].Ms <= 0 {
 		t.Errorf("Test = %+v", res)
 	}
 }

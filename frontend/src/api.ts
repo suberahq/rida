@@ -25,7 +25,12 @@ import type {
   Options as ImportOptions,
   TextOptions,
 } from "../bindings/github.com/suberahq/rida/internal/importer/models";
-import type { Progress, SessionInfo } from "../bindings/github.com/suberahq/rida/internal/core/models";
+import type {
+  ConnTest,
+  Progress,
+  SessionInfo,
+  TestStep,
+} from "../bindings/github.com/suberahq/rida/internal/core/models";
 import type {
   Grant,
   RoutineArg,
@@ -70,7 +75,13 @@ import type {
   RoleAccess,
   TableAccess,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
-import { FilterOp, ObjectKind, RowChangeKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
+import {
+  FilterOp,
+  ObjectKind,
+  RowChangeKind,
+  TLSMode,
+} from "../bindings/github.com/suberahq/rida/internal/driver/models";
+import { StepState } from "../bindings/github.com/suberahq/rida/internal/core/models";
 import type {
   Connection,
   HistoryEntry,
@@ -79,7 +90,7 @@ import type {
   SavedQuery,
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import { Environment } from "../bindings/github.com/suberahq/rida/internal/store/models";
-import { HistoryAdded, ImportDropped, QueryProgress } from "../bindings/events";
+import { ConnectionTest, HistoryAdded, ImportDropped, QueryProgress } from "../bindings/events";
 
 export type {
   Grant,
@@ -115,7 +126,11 @@ export type {
   RowChange,
   RowProblem,
 };
-export { Environment, FilterOp, ObjectKind, RowChangeKind };
+export { Environment, FilterOp, ObjectKind, RowChangeKind, StepState, TLSMode };
+export type { TestStep };
+
+/** A connection test, its steps never null. */
+export type ConnTestData = Omit<ConnTest, "steps"> & { steps: TestStep[] };
 
 /** A saved query with its lists present. */
 export type SavedQueryData = Omit<SavedQuery, "tags" | "params"> & { tags: string[]; params: SavedParamData[] };
@@ -173,7 +188,11 @@ export const api = {
   /** Saves the connection without connecting; an empty password keeps the saved one. */
   save: (f: ConnectForm) => Connections.Save(f),
   /** Connects with the form's settings and disconnects again; saves nothing. */
-  test: (f: ConnectForm) => Connections.Test(f),
+  /** Tests the settings one step at a time; the steps also arrive through onTestProgress as they run. */
+  test: async (f: ConnectForm, testId: string): Promise<ConnTestData> => {
+    const r = await Connections.Test(f, testId);
+    return { ...r, steps: r.steps ?? [] };
+  },
   /** Saves a copy of a connection, password included, named "<name> copy". */
   duplicate: (id: string) => Connections.Duplicate(id),
   /** Removes a saved connection and its keychain password. */
@@ -488,6 +507,11 @@ function importCheck(c: ImportCheckView): ImportCheckData {
 /** Calls l with each file dropped on the import page, read, or with why it could not be. */
 export function onImportDropped(l: (file: ImportFileData | null, error: string) => void): () => void {
   return Events.On(ImportDropped, (ev) => l(importFile(ev.data.file), ev.data.error));
+}
+
+/** Calls l with a running connection test's steps as they change. */
+export function onTestProgress(l: (testId: string, steps: TestStep[]) => void): () => void {
+  return Events.On(ConnectionTest, (ev) => l(ev.data.testId, ev.data.steps ?? []));
 }
 
 /** Calls l with each statement as history records it. */

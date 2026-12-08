@@ -20,7 +20,11 @@ type ConnConfig struct {
 	Database string
 	User     string
 	Password string
+	// TLS says whether to encrypt the connection, and whether to check
+	// the server's certificate.
+	TLS TLSMode
 	// Options carries engine-specific settings, such as sslmode for Postgres.
+	// They win over TLS.
 	Options map[string]string
 }
 

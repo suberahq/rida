@@ -156,36 +156,6 @@ func (m *Manager) Connect(ctx context.Context, driverName string, cfg driver.Con
 	}, nil
 }
 
-// TestResult describes a connection that Test opened and closed.
-type TestResult struct {
-	ServerVersion string `json:"serverVersion"`
-	// ConnectMs is how long opening the connection took, authentication
-	// included.
-	ConnectMs float64 `json:"connectMs"`
-}
-
-// Test opens a connection and closes it again, without starting a session,
-// to show that the settings work.
-func (m *Manager) Test(ctx context.Context, driverName string, cfg driver.ConnConfig) (TestResult, error) {
-	drv, err := driver.Lookup(driverName)
-	if err != nil {
-		return TestResult{}, err
-	}
-	started := time.Now()
-	conn, err := drv.Open(ctx, cfg)
-	if err != nil {
-		return TestResult{}, err
-	}
-	res := TestResult{
-		ServerVersion: conn.ServerVersion(),
-		ConnectMs:     float64(time.Since(started).Microseconds()) / 1000,
-	}
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_ = conn.Close(closeCtx)
-	return res, nil
-}
-
 // Disconnect cancels the session's running query and closes it.
 func (m *Manager) Disconnect(ctx context.Context, sessionID string) error {
 	m.mu.Lock()

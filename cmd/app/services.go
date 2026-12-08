@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ type ConnectionService struct {
 	// history learns which saved connection each session is; nil records
 	// nothing.
 	history *historyRecorder
+	// onTestStep, when set, hears a running test's steps.
+	onTestStep func(TestProgress)
 }
 
 // ConnectForm is what the connection form submits.
@@ -39,6 +42,17 @@ type ConnectForm struct {
 	Environment store.Environment `json:"environment"`
 	// Password, when empty for a saved connection, is read from the keychain.
 	Password string `json:"password"`
+	// TLS says whether to encrypt, and whether to check the certificate.
+	TLS driver.TLSMode `json:"tls"`
+}
+
+// EventConnectionTest carries a connection test's steps as they change.
+const EventConnectionTest = "connection:test"
+
+// TestProgress is a running connection test's steps.
+type TestProgress struct {
+	TestID string          `json:"testId"`
+	Steps  []core.TestStep `json:"steps"`
 }
 
 // ErrEnvironmentRequired is returned when the form names no environment.
@@ -51,6 +65,9 @@ func (f ConnectForm) check() error {
 	}
 	if !f.Environment.Valid() {
 		return ErrEnvironmentRequired
+	}
+	if !f.TLS.Valid() {
+		return fmt.Errorf("unknown TLS mode %q", f.TLS)
 	}
 	return nil
 }
@@ -83,7 +100,7 @@ type SaveResult struct {
 func (f ConnectForm) connection() store.Connection {
 	c := store.Connection{
 		ID: f.ConnectionID, Name: f.Name, Driver: f.Driver, Host: f.Host, Port: f.Port, Database: f.Database, User: f.User,
-		Environment: f.Environment,
+		Environment: f.Environment, TLS: string(f.TLS),
 	}
 	if c.ID == "" {
 		c.ID = newConnectionID()
@@ -164,22 +181,29 @@ func (s *ConnectionService) connConfig(f ConnectForm) (driver.ConnConfig, error)
 		}
 		password = p
 	}
-	return driver.ConnConfig{Host: f.Host, Port: f.Port, Database: f.Database, User: f.User, Password: password}, nil
+	return driver.ConnConfig{Host: f.Host, Port: f.Port, Database: f.Database, User: f.User, Password: password, TLS: f.TLS}, nil
 }
 
-// Test connects with the form's settings and disconnects again, saving
-// nothing.
-func (s *ConnectionService) Test(ctx context.Context, f ConnectForm) (core.TestResult, error) {
+// Test tests the form's settings one step at a time, saving nothing. The
+// steps arrive as EventConnectionTest events with testID as they run.
+func (s *ConnectionService) Test(ctx context.Context, f ConnectForm, testID string) (core.ConnTest, error) {
 	if f.Driver == "" {
-		return core.TestResult{}, errors.New("choose a driver")
+		return core.ConnTest{}, errors.New("choose a driver")
+	}
+	if !f.TLS.Valid() {
+		return core.ConnTest{}, fmt.Errorf("unknown TLS mode %q", f.TLS)
 	}
 	cfg, err := s.connConfig(f)
 	if err != nil {
-		return core.TestResult{}, err
+		return core.ConnTest{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	return s.mgr.Test(ctx, f.Driver, cfg)
+	return s.mgr.Diagnose(ctx, f.Driver, cfg, func(steps []core.TestStep) {
+		if s.onTestStep != nil {
+			s.onTestStep(TestProgress{TestID: testID, Steps: steps})
+		}
+	})
 }
 
 // Delete removes a saved connection and its password.

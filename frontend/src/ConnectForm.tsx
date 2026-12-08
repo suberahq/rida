@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { api, Environment, type Connection, type ConnectForm as Form, type ConnectResult } from "./api";
+import {
+  api,
+  Environment,
+  onTestProgress,
+  StepState,
+  TLSMode,
+  type Connection,
+  type ConnectForm as Form,
+  type ConnectResult,
+  type ConnTestData,
+  type TestStep,
+} from "./api";
 import { Brand } from "./Brand";
-import { connectionLabel, type Prefill } from "./Welcome";
+import { connectionLabel, parseURL, type Prefill } from "./Welcome";
 
 /** What the screen opens on: a new connection, filled in or not, or a saved one. */
 export type Start = { kind: "new"; prefill?: Prefill; note?: string } | { kind: "saved"; id?: string };
@@ -25,6 +36,18 @@ export function envLabel(env: Environment | string): string {
   return ENVIRONMENTS.find((e) => e.env === env)?.label ?? "Environment not set";
 }
 
+/** TLS modes in the order the form lists them, with what each does. */
+export const TLS_MODES: { mode: TLSMode; label: string; hint: string }[] = [
+  { mode: TLSMode.TLSPrefer, label: "If offered", hint: "Encrypts when the server offers it" },
+  { mode: TLSMode.TLSRequire, label: "Require", hint: "Always encrypts, without checking the certificate" },
+  {
+    mode: TLSMode.TLSVerify,
+    label: "Verify certificate",
+    hint: "Always encrypts, and checks the certificate names the host",
+  },
+  { mode: TLSMode.TLSOff, label: "Off", hint: "Sends everything unencrypted, password included" },
+];
+
 const empty = {
   name: "",
   environment: "" as Environment | "",
@@ -33,7 +56,29 @@ const empty = {
   database: "",
   user: "",
   password: "",
+  tls: TLSMode.TLSPrefer as TLSMode,
 };
+
+/** The settings a test depends on, to tell whether a result still applies. */
+const testKey = (f: typeof empty, savedId: string) =>
+  JSON.stringify([savedId, f.host, f.port, f.database, f.user, f.password, f.tls]);
+
+/** The steps a test will take, before it runs. */
+function plannedSteps(f: typeof empty): TestStep[] {
+  return [
+    "Look up host name",
+    `Open port ${Number(f.port) || 5432}`,
+    "TLS handshake",
+    `Log in as ${f.user || "the default user"}`,
+  ].map((name) => ({ name, state: StepState.StepWaiting, detail: "", ms: 0 }));
+}
+
+interface TestRun {
+  id: string;
+  key: string;
+  steps: TestStep[];
+  result: ConnTestData | null;
+}
 
 type Busy = "connect" | "save" | "test" | "duplicate" | "delete";
 
@@ -59,7 +104,19 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
   /** Confirms an action, such as a save or a test; cleared by the next edit. */
   const [status, setStatus] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [run, setRun] = useState<TestRun | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const [pasteError, setPasteError] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
+  const runId = useRef("");
+
+  useEffect(
+    () =>
+      onTestProgress((id, steps) => {
+        if (id === runId.current) setRun((r) => (r && r.id === id && !r.result ? { ...r, steps } : r));
+      }),
+    [],
+  );
 
   useEffect(() => {
     api
@@ -84,6 +141,8 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     setError("");
     setStatus("");
     setConfirmDelete(false);
+    setRun(null);
+    runId.current = "";
     if (!c) {
       setSavedId("");
       setForm(empty);
@@ -98,6 +157,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       database: c.database,
       user: c.user,
       password: "",
+      tls: (c.tls ?? "") as TLSMode,
     });
   }
 
@@ -111,6 +171,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     database: form.database,
     user: form.user,
     password: form.password,
+    tls: form.tls,
   });
 
   /** Runs an action, showing its error; returns false if it failed. */
@@ -135,7 +196,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    await act("connect", async () => {
+    const ok = await act("connect", async () => {
       const r = await api.connect(payload());
       onConnected(
         r,
@@ -147,6 +208,8 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
         form.environment as Environment,
       );
     });
+    // Explain a failed connect step by step, unless a test already has.
+    if (!ok && run?.key !== testKey(form, savedId)) void test();
   }
 
   /** Saves the form without connecting, for example after a rename. */
@@ -163,12 +226,47 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     });
   }
 
-  /** Connects and disconnects, without saving, to show the settings work. */
-  async function test() {
-    await act("test", async () => {
-      const r = await api.test(payload());
-      setStatus(`Connected in ${Math.max(1, Math.round(r.connectMs))} ms · PostgreSQL ${r.serverVersion}`);
-    });
+  /** Tests the settings one step at a time, saving nothing. */
+  async function test(f = form) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    runId.current = id;
+    const key = testKey(f, savedId);
+    setRun({ id, key, steps: plannedSteps(f), result: null });
+    setBusy("test");
+    try {
+      const result = await api.test({ ...payload(), host: f.host, port: Number(f.port) || 0, tls: f.tls }, id);
+      if (runId.current === id) setRun({ id, key, steps: result.steps, result });
+    } catch (err) {
+      if (runId.current === id) {
+        setRun(null);
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Fills the form from a connection URL, keeping the name and environment when set. */
+  function paste(text: string): boolean {
+    const p = parseURL(text);
+    if (!p) {
+      setPasteError("That is not a connection URL. It looks like postgres://user@host:5432/database.");
+      return false;
+    }
+    setForm((f) => ({
+      ...f,
+      name: f.name.trim() ? f.name : p.name,
+      host: p.host,
+      port: p.port,
+      database: p.database,
+      user: p.user,
+      password: p.password,
+      tls: p.tls ?? TLSMode.TLSPrefer,
+    }));
+    setPasting(false);
+    setPasteError("");
+    setStatus("Filled in from the URL");
+    return true;
   }
 
   async function duplicate() {
@@ -207,6 +305,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     label: string,
     props: React.InputHTMLAttributes<HTMLInputElement> = {},
     hint?: string,
+    hintClass = "hint",
   ) => (
     <label className="field">
       {label}
@@ -218,9 +317,15 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
         }}
         {...props}
       />
-      {hint && <span className="hint">{hint}</span>}
+      {hint && <span className={hintClass}>{hint}</span>}
     </label>
   );
+
+  const current = run && run.key === testKey(form, savedId) ? run : null;
+  const failed = current?.result && !current.result.ok ? current.result : null;
+  // The host is what failed when the name or the port did.
+  const hostFailed = failed?.steps.find((st, i) => i <= 1 && st.state === StepState.StepFailed);
+  const tlsHint = TLS_MODES.find((m) => m.mode === form.tls)?.hint ?? "";
 
   const title = savedId ? form.name.trim() || "Unnamed connection" : "New connection";
   const shown = saved.filter((c) => matches(c, query));
@@ -290,112 +395,280 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
         </div>
       </nav>
 
-      <main className="conn-main">
-        <div className="conn-title">
+      <form ref={formRef} onSubmit={submit} className="conn-page">
+        <header className="conn-head">
           <h1>{title}</h1>
           {form.environment && <span className={`env-badge ${form.environment}`}>{envLabel(form.environment)}</span>}
-        </div>
-        <form ref={formRef} onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 22 }}>
-          <div className="form-grid">
-            {field("name", "Name", {
-              required: true,
-              autoFocus: true,
-              spellCheck: false,
-              placeholder: "e.g. shop-prod",
-            })}
-            <label className="field">
-              Environment
-              <select
-                required
-                value={form.environment}
-                onChange={(e) => {
-                  setForm({
-                    ...form,
-                    environment: e.target.value as Environment,
-                  });
-                  setStatus("");
-                }}
-              >
-                <option value="" disabled>
-                  Choose…
-                </option>
-                {ENVIRONMENTS.map((e) => (
-                  <option key={e.env} value={e.env}>
-                    {e.label}
-                  </option>
-                ))}
-              </select>
-              <span className="hint">Shown beside the connection while you work</span>
-            </label>
-            {field("host", "Host", {
-              required: true,
-              className: "m",
-              spellCheck: false,
-            })}
-            {field("port", "Port", { inputMode: "numeric", className: "m" })}
-            {field("database", "Database", {
-              className: "m",
-              spellCheck: false,
-            })}
-            {field("user", "User", { className: "m", spellCheck: false })}
-            {field(
-              "password",
-              "Password",
-              { type: "password", autoComplete: "off" },
-              savedId ? "Leave empty to use the one saved in the system keychain" : "Saved in the system keychain",
+          <div className="spacer" />
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={pasting}
+            onClick={() => {
+              setPasting(!pasting);
+              setPasteError("");
+            }}
+          >
+            Paste a URL
+          </button>
+        </header>
+        {pasting && (
+          <div className="conn-paste">
+            <input
+              className="m"
+              autoFocus
+              spellCheck={false}
+              aria-label="Connection URL"
+              placeholder="postgres://user:password@host:5432/database?sslmode=require"
+              onPaste={(e) => {
+                if (paste(e.clipboardData.getData("text"))) e.preventDefault();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  paste(e.currentTarget.value);
+                }
+                if (e.key === "Escape") setPasting(false);
+              }}
+            />
+            {pasteError ? (
+              <span className="hint bad-text">{pasteError}</span>
+            ) : (
+              <span className="hint">Fills in the fields below. The password goes to the keychain when you save.</span>
             )}
           </div>
-          {error && (
-            <div className="alert" role="alert">
-              {error}
-            </div>
-          )}
-          {confirmDelete && (
-            <div className="alert confirm" role="alertdialog" aria-label="Delete connection">
-              <span>
-                Delete <b>{form.name.trim()}</b> and its saved password? Nothing on the database server changes.
-              </span>
-              <div className="spacer" />
-              <button type="button" className="btn" onClick={() => setConfirmDelete(false)} autoFocus>
-                Keep
-              </button>
-              <button type="button" className="btn danger" onClick={remove} disabled={busy !== null}>
-                {busy === "delete" ? "Deleting…" : "Delete"}
-              </button>
-            </div>
-          )}
-          <div className="form-actions">
-            <button type="button" className="btn" onClick={test} disabled={busy !== null}>
-              {busy === "test" ? "Testing…" : "Test connection"}
-            </button>
-            {savedId && (
-              <>
-                <button type="button" className="btn" onClick={duplicate} disabled={busy !== null}>
-                  {busy === "duplicate" ? "Copying…" : "Duplicate"}
-                </button>
-                <button
-                  type="button"
-                  className="btn danger"
-                  onClick={() => setConfirmDelete(true)}
-                  disabled={busy !== null || confirmDelete}
+        )}
+        <div className="conn-body">
+          <main className="conn-main">
+            <div className="form-grid">
+              {field("name", "Name", {
+                required: true,
+                autoFocus: !pasting,
+                spellCheck: false,
+                placeholder: "e.g. shop-prod",
+              })}
+              <label className="field">
+                Environment
+                <select
+                  required
+                  value={form.environment}
+                  onChange={(e) => {
+                    setForm({
+                      ...form,
+                      environment: e.target.value as Environment,
+                    });
+                    setStatus("");
+                  }}
                 >
-                  Delete
-                </button>
-              </>
+                  <option value="" disabled>
+                    Choose…
+                  </option>
+                  {ENVIRONMENTS.map((e) => (
+                    <option key={e.env} value={e.env}>
+                      {e.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="hint">Shown beside the connection while you work</span>
+              </label>
+              {field(
+                "host",
+                "Host",
+                {
+                  required: true,
+                  className: hostFailed ? "m invalid" : "m",
+                  spellCheck: false,
+                  "aria-invalid": !!hostFailed,
+                },
+                hostFailed ? "Could not reach this host" : undefined,
+                "hint bad-text",
+              )}
+              {field("port", "Port", { inputMode: "numeric", className: "m" })}
+              {field("database", "Database", {
+                className: "m",
+                spellCheck: false,
+              })}
+              {field("user", "User", { className: "m", spellCheck: false })}
+              {field(
+                "password",
+                "Password",
+                { type: "password", autoComplete: "off" },
+                savedId ? "Leave empty to use the one saved in the system keychain" : "Saved in the system keychain",
+              )}
+              <label className="field">
+                TLS
+                <select
+                  value={form.tls}
+                  onChange={(e) => {
+                    setForm({ ...form, tls: e.target.value as TLSMode });
+                    setStatus("");
+                  }}
+                >
+                  {TLS_MODES.map((m) => (
+                    <option key={m.label} value={m.mode}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+                <span className={form.tls === TLSMode.TLSOff ? "hint warn-text" : "hint"}>{tlsHint}</span>
+              </label>
+            </div>
+            {error && (
+              <div className="alert" role="alert">
+                {error}
+              </div>
             )}
-            <div className="spacer" />
-            <span className="muted" role="status">
-              {status}
-            </span>
-            <button type="button" className="btn" onClick={save} disabled={busy !== null}>
-              {busy === "save" ? "Saving…" : "Save"}
-            </button>
-            <button type="submit" className="btn primary" disabled={busy !== null}>
-              {busy === "connect" ? "Connecting…" : "Connect"}
+            {confirmDelete && (
+              <div className="alert confirm" role="alertdialog" aria-label="Delete connection">
+                <span>
+                  Delete <b>{form.name.trim()}</b> and its saved password? Nothing on the database server changes.
+                </span>
+                <div className="spacer" />
+                <button type="button" className="btn" onClick={() => setConfirmDelete(false)} autoFocus>
+                  Keep
+                </button>
+                <button type="button" className="btn danger" onClick={remove} disabled={busy !== null}>
+                  {busy === "delete" ? "Deleting…" : "Delete"}
+                </button>
+              </div>
+            )}
+          </main>
+          <TestPanel
+            steps={current?.steps ?? run?.steps ?? plannedSteps(form)}
+            result={current?.result ?? null}
+            stale={!!run && !current && busy !== "test"}
+            running={busy === "test"}
+            onFix={(tls) => {
+              const next = { ...form, tls };
+              setForm(next);
+              void test(next);
+            }}
+          />
+        </div>
+        <footer className="conn-foot">
+          {savedId && (
+            <>
+              <button type="button" className="btn" onClick={duplicate} disabled={busy !== null}>
+                {busy === "duplicate" ? "Copying…" : "Duplicate"}
+              </button>
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => setConfirmDelete(true)}
+                disabled={busy !== null || confirmDelete}
+              >
+                Delete
+              </button>
+            </>
+          )}
+          <span className="muted" role="status">
+            {status || (savedId ? "" : "Not saved yet")}
+          </span>
+          <div className="spacer" />
+          <button type="button" className="btn" onClick={() => void test()} disabled={busy !== null}>
+            {busy === "test" ? "Testing…" : current?.result ? "Test again" : "Test connection"}
+          </button>
+          <button type="button" className="btn" onClick={save} disabled={busy !== null}>
+            {busy === "save" ? "Saving…" : failed ? "Save anyway" : "Save"}
+          </button>
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={busy !== null || !!failed}
+            title={failed ? "The test failed with these settings; change them and test again" : undefined}
+          >
+            {busy === "connect" ? "Connecting…" : "Connect"}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
+
+const STEP_TEXT: Partial<Record<StepState, string>> = {
+  [StepState.StepWaiting]: "Waiting",
+  [StepState.StepRunning]: "Testing…",
+  [StepState.StepNotReached]: "Not reached",
+};
+
+const STEP_CLASS: Partial<Record<StepState, string>> = {
+  [StepState.StepDone]: "ok",
+  [StepState.StepWarn]: "warn",
+  [StepState.StepFailed]: "bad",
+};
+
+/** The connection test beside the form: each step, and what to do when one fails. */
+function TestPanel({
+  steps,
+  result,
+  stale,
+  running,
+  onFix,
+}: {
+  steps: TestStep[];
+  result: ConnTestData | null;
+  stale: boolean;
+  running: boolean;
+  onFix: (tls: TLSMode) => void;
+}) {
+  const advice = result?.advice ?? null;
+  const fix =
+    advice?.fix === "tlsRequire"
+      ? { tls: TLSMode.TLSRequire, label: "Use TLS: Require" }
+      : advice?.fix === "tlsPrefer"
+        ? { tls: TLSMode.TLSPrefer, label: "Use TLS: If offered" }
+        : null;
+  const details = () =>
+    [
+      ...steps.map((st) => `${st.name}: ${st.detail || STEP_TEXT[st.state] || st.state}`),
+      ...(advice ? ["", advice.title, advice.detail] : []),
+    ].join("\n");
+  return (
+    <aside className="conn-test" aria-label="Connection test" aria-busy={running}>
+      <div className="conn-test-title">Connection test</div>
+      <div>
+        {steps.map((st) => {
+          const quiet = !STEP_CLASS[st.state] && st.state !== StepState.StepRunning;
+          return (
+            <div key={st.name} className="kv-row">
+              <span className={quiet ? "muted" : undefined}>{st.name}</span>
+              <span
+                className={STEP_CLASS[st.state] ?? (st.state === StepState.StepRunning ? "" : "muted")}
+                title={st.ms > 0 ? `${st.ms.toFixed(st.ms < 10 ? 1 : 0)} ms` : undefined}
+              >
+                {st.detail || STEP_TEXT[st.state] || ""}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {stale && <p className="muted">The settings changed since the last test.</p>}
+      {result?.ok && !stale && (
+        <div className="re-card ok-card">
+          <span className="ok">Every step passed</span>
+          <span>Connect opens the connection the same way.</span>
+        </div>
+      )}
+      {advice && !stale && (
+        <div className="re-card bad-card" role="alert">
+          <span className="bad">{advice.title}</span>
+          <span className="advice-detail">{advice.detail}</span>
+          <div className="row-gap">
+            {fix && (
+              <button type="button" className="btn" onClick={() => onFix(fix.tls)}>
+                {fix.label}
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => void navigator.clipboard.writeText(details())}>
+              Copy details
             </button>
           </div>
-        </form>
-      </main>
-    </div>
+        </div>
+      )}
+      <div className="spacer" />
+      <p className="muted conn-test-note">
+        Each step is tested separately, so the message says which part failed instead of “connection refused”.
+      </p>
+    </aside>
   );
 }

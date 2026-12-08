@@ -21,6 +21,7 @@ func init() {
 	application.RegisterEvent[core.Progress](EventQueryProgress)
 	application.RegisterEvent[store.HistoryEntry](EventHistoryAdded)
 	application.RegisterEvent[ImportDropped](EventImportDropped)
+	application.RegisterEvent[TestProgress](EventConnectionTest)
 }
 
 // EventImportDropped carries a file dropped on the import page, read.
@@ -80,7 +81,10 @@ func main() {
 		Name:        "rida",
 		Description: "AI-native database client",
 		Services: []application.Service{
-			application.NewService(&ConnectionService{mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder}),
+			application.NewService(&ConnectionService{
+				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder,
+				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
+			}),
 			application.NewService(&QueryService{mgr: mgr, history: recorder}),
 			application.NewService(&HistoryService{h: history}),
 			application.NewService(&SavedService{s: saved}),
