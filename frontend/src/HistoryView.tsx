@@ -17,6 +17,7 @@ import {
   type Result,
 } from "./history";
 import { fmtMs } from "./TabView";
+import { UndoDialog } from "./UndoDialog";
 
 interface Props {
   id: string;
@@ -27,6 +28,9 @@ interface Props {
   busy: boolean;
   /** Opens the SQL in a new query tab; run starts it. */
   onOpen: (sql: string, run: boolean) => void;
+  /** The open session, which an undo runs on. */
+  sessionId: string;
+  onToast: (msg: string) => void;
 }
 
 /** Rows the list draws at first, and how many more each "Show more" adds. */
@@ -37,7 +41,7 @@ const PAGE = 300;
  * connection, filtered by time, who ran it, result and connection, with
  * the picked statement's details beside it.
  */
-export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
+export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId, onToast }: Props) {
   const [all, setAll] = useState<HistoryEntry[] | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<HistoryFilter>(() => emptyFilter());
@@ -45,6 +49,7 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
   const [limit, setLimit] = useState(PAGE);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [undoing, setUndoing] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const chose = useRef(false);
 
@@ -71,7 +76,8 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
         // Today is the design's default; with nothing today, show it all.
         if (!chose.current) {
           const today = new Date();
-          if (!list.some((e) => inRange(e, "today", today)) && list.length > 0) setFilter((f) => ({ ...f, when: "all" }));
+          if (!list.some((e) => inRange(e, "today", today)) && list.length > 0)
+            setFilter((f) => ({ ...f, when: "all" }));
         }
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -110,7 +116,9 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
 
   // Who ran what is a column once there is more than one kind of runner.
   const byColumn = counts.runBy.size > 1;
-  const results = (["done", "failed", "cancelled"] as Result[]).filter((r) => r !== "cancelled" || counts.results.has(r));
+  const results = (["done", "failed", "cancelled"] as Result[]).filter(
+    (r) => r !== "cancelled" || counts.results.has(r),
+  );
 
   return (
     <div
@@ -123,12 +131,24 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
       <nav className="history-filters" aria-label="History filters">
         <FacetGroup title="When">
           {WHENS.map((w) => (
-            <Facet key={w.when} label={w.label} count={rangeCounts.get(w.when) ?? 0} on={filter.when === w.when} onClick={() => update({ when: w.when })} />
+            <Facet
+              key={w.when}
+              label={w.label}
+              count={rangeCounts.get(w.when) ?? 0}
+              on={filter.when === w.when}
+              onClick={() => update({ when: w.when })}
+            />
           ))}
         </FacetGroup>
         <FacetGroup title="Run by">
           {[...counts.runBy].map(([by, n]) => (
-            <Facet key={by} label={RUN_BY_LABELS[by] ?? by} count={n} on={filter.runBy.has(by)} onClick={() => toggle("runBy", by)} />
+            <Facet
+              key={by}
+              label={RUN_BY_LABELS[by] ?? by}
+              count={n}
+              on={filter.runBy.has(by)}
+              onClick={() => toggle("runBy", by)}
+            />
           ))}
         </FacetGroup>
         <FacetGroup title="Result">
@@ -141,11 +161,22 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
               onClick={() => toggle("results", r)}
             />
           ))}
-          <Facet label="Writes only" count={counts.writes} on={filter.writesOnly} onClick={() => update({ writesOnly: !filter.writesOnly })} />
+          <Facet
+            label="Writes only"
+            count={counts.writes}
+            on={filter.writesOnly}
+            onClick={() => update({ writesOnly: !filter.writesOnly })}
+          />
         </FacetGroup>
         <FacetGroup title="Connection">
           {[...counts.connections].map(([cid, c]) => (
-            <Facet key={cid} label={c.name} count={c.count} on={filter.connections.has(cid)} onClick={() => toggle("connections", cid)} />
+            <Facet
+              key={cid}
+              label={c.name}
+              count={c.count}
+              on={filter.connections.has(cid)}
+              onClick={() => toggle("connections", cid)}
+            />
           ))}
         </FacetGroup>
       </nav>
@@ -228,11 +259,17 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
                       <td className="muted">{fmtWhen(e.at, now)}</td>
                       {byColumn && <td>{RUN_BY_LABELS[e.runBy] ?? e.runBy}</td>}
                       <td className="m history-sql-cell" title={e.sql}>
-                        {e.state !== "done" && <span className={`state-dot ${e.state}`} aria-label={RESULT_LABELS[e.state as Result]} />}
+                        {e.state !== "done" && (
+                          <span className={`state-dot ${e.state}`} aria-label={RESULT_LABELS[e.state as Result]} />
+                        )}
                         {oneLine(e.sql)}
                       </td>
                       <td>{e.connection}</td>
-                      <td className="num rows">{e.state === "done" ? e.rows.toLocaleString("en-US") : RESULT_LABELS[e.state as Result]?.toLowerCase()}</td>
+                      <td className="num rows">
+                        {e.state === "done"
+                          ? e.rows.toLocaleString("en-US")
+                          : RESULT_LABELS[e.state as Result]?.toLowerCase()}
+                      </td>
                       <td className="num muted">{fmtMs(e.elapsedMs)}</td>
                     </tr>
                   ))}
@@ -249,7 +286,9 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
           )}
         </div>
         <div className="schema-foot muted">
-          <span>History is stored on this computer. Parameters are never recorded, and passwords in SQL are masked.</span>
+          <span>
+            History is stored on this computer. Parameters are never recorded, and passwords in SQL are masked.
+          </span>
           <div className="spacer" />
           <span>
             {today.length.toLocaleString("en-US")} {today.length === 1 ? "query" : "queries"} today
@@ -262,7 +301,9 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
           <div className="row-details-head">
             <div style={{ minWidth: 0 }}>
               <h2 className="row-details-title">{fmtWhen(picked.at, now, true)}</h2>
-              <span className={`state-badge ${picked.state}`}>{RESULT_LABELS[picked.state as Result] ?? picked.state}</span>
+              <span className={`state-badge ${picked.state}`}>
+                {RESULT_LABELS[picked.state as Result] ?? picked.state}
+              </span>
             </div>
           </div>
           <pre className="history-sql m">{picked.sql}</pre>
@@ -273,7 +314,9 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
             <dt>Connection</dt>
             <dd>
               {picked.connection}
-              {picked.environment && <span className={`env-badge ${picked.environment}`}>{envLabel(picked.environment)}</span>}
+              {picked.environment && (
+                <span className={`env-badge ${picked.environment}`}>{envLabel(picked.environment)}</span>
+              )}
             </dd>
             <dt>Duration</dt>
             <dd>{fmtMs(picked.elapsedMs)}</dd>
@@ -322,11 +365,38 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
             >
               {copied ? "Copied" : "Copy SQL"}
             </button>
+            {picked.undoable && (
+              <button
+                className="btn"
+                onClick={() => setUndoing(picked.id)}
+                disabled={picked.connectionId !== connectionId || busy}
+                title={
+                  picked.connectionId !== connectionId
+                    ? `Committed on ${picked.connection}; connect to it to undo`
+                    : busy
+                      ? "Wait for the running query to finish"
+                      : "Put the rows back as they were, where nobody changed them since"
+                }
+              >
+                Undo…
+              </button>
+            )}
           </div>
           {picked.connectionId !== connectionId && (
             <div className="muted">Ran on {picked.connection}. Open in editor puts it in a tab on this connection.</div>
           )}
         </aside>
+      )}
+      {undoing && (
+        <UndoDialog
+          sessionId={sessionId}
+          commitId={undoing}
+          onClose={() => setUndoing(null)}
+          onDone={(msg) => {
+            setUndoing(null);
+            onToast(msg);
+          }}
+        />
       )}
     </div>
   );

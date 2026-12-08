@@ -56,6 +56,10 @@ type QueryEnd struct {
 	SQL       string
 	Started   time.Time
 	Progress  Progress
+	// Object and Applied are set for a commit of row changes that saved:
+	// the table, and the changes as the database kept them.
+	Object  driver.Object
+	Applied []driver.RowChange
 }
 
 // SessionInfo describes an open session.
@@ -499,7 +503,11 @@ func (m *Manager) ApplyRows(ctx context.Context, sessionID string, o driver.Obje
 		if err != nil {
 			pr.State, pr.Tag, pr.Error = StateFailed, "", err.Error()
 		}
-		m.opts.OnQueryEnd(QueryEnd{SessionID: sessionID, SQL: strings.Join(res.Plan.Statements, "\n"), Started: started, Progress: pr})
+		end := QueryEnd{SessionID: sessionID, SQL: strings.Join(res.Plan.Statements, "\n"), Started: started, Progress: pr}
+		if err == nil {
+			end.Object, end.Applied = o, res.Applied
+		}
+		m.opts.OnQueryEnd(end)
 	}
 	return res, err
 }

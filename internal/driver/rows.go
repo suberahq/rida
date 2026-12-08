@@ -63,6 +63,11 @@ type RowsResult struct {
 	// Undo are statements that put the rows back as they were, newest change
 	// first.
 	Undo []string `json:"undo"`
+	// Applied are the changes as the database keeps them, in commit order:
+	// an insert's key as given, and the values set as stored ("12.50" for
+	// "12.5"); a delete's Values are what an insert can put back. Rida keeps
+	// them to undo the commit later.
+	Applied []RowChange `json:"-"`
 }
 
 var (

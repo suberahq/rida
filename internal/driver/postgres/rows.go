@@ -884,11 +884,13 @@ func plural(n int64, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-// statement writes a change with its values bound, and the arguments.
+// statement writes a change with its values bound, and the arguments. It
+// returns the row's key and the columns it sets, as text, in the order of
+// returned: what the database stored, which can differ from what was typed
+// ("12.5" kept as "12.50").
 // An update or delete matches the row only while it still holds the values
 // read; comparing as text keeps that exact for every type.
-func (t *rowTable) statement(ch driver.RowChange) (string, []any) {
-	var args []any
+func (t *rowTable) statement(ch driver.RowChange) (sql string, args []any, returned []string) {
 	bind := func(v *string, typ string) string {
 		args = append(args, v)
 		return fmt.Sprintf("CAST($%d::text AS %s)", len(args), typ)
@@ -912,21 +914,32 @@ func (t *rowTable) statement(ch driver.RowChange) (string, []any) {
 		return strings.Join(parts, " AND ")
 	}
 	var returning []string
+	ret := func(name string) {
+		if !slices.Contains(returned, name) {
+			returned = append(returned, name)
+			returning = append(returning, sqlName(name)+"::text")
+		}
+	}
 	for _, k := range t.key {
-		returning = append(returning, sqlName(k)+"::text")
+		ret(k)
+	}
+	if ch.Kind != driver.RowDelete {
+		for _, col := range t.columnsOf(ch.Values) {
+			ret(col.name)
+		}
 	}
 	switch ch.Kind {
 	case driver.RowInsert:
 		cols := t.columnsOf(ch.Values)
 		if len(cols) == 0 {
-			return "INSERT INTO " + t.name + " DEFAULT VALUES RETURNING " + strings.Join(returning, ", "), nil
+			return "INSERT INTO " + t.name + " DEFAULT VALUES RETURNING " + strings.Join(returning, ", "), nil, returned
 		}
 		names, vals := make([]string, len(cols)), make([]string, len(cols))
 		for i, col := range cols {
 			names[i], vals[i] = sqlName(col.name), bind(ch.Values[col.name], col.typ)
 		}
 		return "INSERT INTO " + t.name + " (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(vals, ", ") +
-			") RETURNING " + strings.Join(returning, ", "), args
+			") RETURNING " + strings.Join(returning, ", "), args, returned
 	case driver.RowUpdate:
 		var sets, compare []string
 		for _, col := range t.columnsOf(ch.Values) {
@@ -935,7 +948,8 @@ func (t *rowTable) statement(ch driver.RowChange) (string, []any) {
 				compare = append(compare, col.name)
 			}
 		}
-		return "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + " WHERE " + where(compare), args
+		return "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + " WHERE " + where(compare) +
+			" RETURNING " + strings.Join(returning, ", "), args, returned
 	default:
 		var compare []string
 		for _, col := range t.cols {
@@ -943,7 +957,7 @@ func (t *rowTable) statement(ch driver.RowChange) (string, []any) {
 				compare = append(compare, col.name)
 			}
 		}
-		return "DELETE FROM " + t.name + " WHERE " + where(compare), args
+		return "DELETE FROM " + t.name + " WHERE " + where(compare) + " RETURNING " + strings.Join(returning, ", "), args, returned
 	}
 }
 
@@ -1001,30 +1015,37 @@ func (c *pgConn) ApplyRows(ctx context.Context, o driver.Object, changes []drive
 	// All the statements go in one round trip; the results are read in order
 	// and the first that fails, or matches no row, stops the commit.
 	batch := &pgx.Batch{}
-	for _, ch := range changes {
-		sql, args := t.statement(ch)
+	returned := make([][]string, len(changes))
+	for i, ch := range changes {
+		sql, args, cols := t.statement(ch)
+		returned[i] = cols
 		batch.Queue(sql, args...)
 	}
 	results := tx.SendBatch(ctx, batch)
 	var undo []string
+	applied := make([]driver.RowChange, len(changes))
 	for i, ch := range changes {
-		var affected int64
+		// Every statement returns its row, so none returned means the row was
+		// changed or deleted since it was read.
+		var affected int64 = 1
+		vals := make([]*string, len(returned[i]))
+		ptrs := make([]any, len(vals))
+		for j := range vals {
+			ptrs[j] = &vals[j]
+		}
+		err = results.QueryRow().Scan(ptrs...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			affected, err = 0, nil
+		}
+		stored := map[string]*string{}
+		for j, name := range returned[i] {
+			stored[name] = vals[j]
+		}
 		inserted := map[string]string{}
-		if ch.Kind == driver.RowInsert {
-			keys := make([]string, len(t.key))
-			ptrs := make([]any, len(t.key))
-			for j := range keys {
-				ptrs[j] = &keys[j]
+		for _, k := range t.key {
+			if v := stored[k]; v != nil {
+				inserted[k] = *v
 			}
-			err = results.QueryRow().Scan(ptrs...)
-			for j, k := range t.key {
-				inserted[k] = keys[j]
-			}
-			affected = 1
-		} else {
-			var tag pgconn.CommandTag
-			tag, err = results.Exec()
-			affected = tag.RowsAffected()
 		}
 		if err != nil {
 			results.Close()
@@ -1039,6 +1060,7 @@ func (c *pgConn) ApplyRows(ctx context.Context, o driver.Object, changes []drive
 			return res, &driver.RowError{Change: i, Err: driver.ErrRowChanged}
 		}
 		undo = append(undo, t.undo(ch, inserted))
+		applied[i] = t.applied(ch, inserted, stored)
 	}
 	if err := results.Close(); err != nil {
 		return res, err
@@ -1048,5 +1070,31 @@ func (c *pgConn) ApplyRows(ctx context.Context, o driver.Object, changes []drive
 	}
 	slices.Reverse(undo)
 	res.Undo = undo
+	res.Applied = applied
 	return res, nil
+}
+
+// applied is a committed change as the database keeps it: the row's key
+// after the change, and the values it set as stored. For a delete, Values
+// are the row's values that an insert can put back: the columns not
+// generated by the database, as the undo script writes them.
+func (t *rowTable) applied(ch driver.RowChange, key map[string]string, stored map[string]*string) driver.RowChange {
+	out := driver.RowChange{Kind: ch.Kind, Key: key, Original: ch.Original}
+	if ch.Kind == driver.RowDelete {
+		out.Key = ch.Key
+		out.Values = map[string]*string{}
+		for name, v := range ch.Original {
+			if at, ok := t.byName[name]; ok && !t.cols[at].readOnly {
+				out.Values[name] = v
+			}
+		}
+		return out
+	}
+	out.Values = map[string]*string{}
+	for name := range ch.Values {
+		if v, ok := stored[name]; ok {
+			out.Values[name] = v
+		}
+	}
+	return out
 }

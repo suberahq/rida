@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -21,6 +22,9 @@ const EventHistoryAdded = "history:added"
 // MaxHistory is how many statements the history keeps.
 const MaxHistory = 10_000
 
+// MaxCommits is how many row commits are kept for undo and row history.
+const MaxCommits = 500
+
 // historyRecorder turns ended statements into history entries, naming the
 // saved connection each session was opened from. Sessions opened any other
 // way, such as by the benchmark, are not recorded.
@@ -28,6 +32,8 @@ type historyRecorder struct {
 	h    *store.History
 	emit func(store.HistoryEntry)
 	log  *slog.Logger
+	// commits keeps row commits for undo and row history; nil keeps none.
+	commits *store.Commits
 
 	mu       sync.Mutex
 	sessions map[string]store.Connection
@@ -86,6 +92,17 @@ func (r *historyRecorder) record(q core.QueryEnd) {
 	// A statement without a result counts the rows its tag says it changed.
 	if len(p.Columns) == 0 {
 		e.Rows = tagRows(p.Tag)
+	}
+	if len(q.Applied) > 0 && r.commits != nil {
+		err := r.commits.Add(store.Commit{
+			ID: e.ID, At: e.At, ConnectionID: c.ID, Connection: c.Name, Environment: c.Environment,
+			Object: q.Object, Changes: q.Applied,
+		})
+		e.Undoable = err == nil
+		if err != nil && !errors.Is(err, store.ErrCommitTooLarge) {
+			// The error names the file, never the rows.
+			r.log.Error("keep commit for undo", "query", p.QueryID, "err", err)
+		}
 	}
 	if err := r.h.Add(e); err != nil {
 		// The error names the file, never the statement.
@@ -187,7 +204,8 @@ func tagRows(tag string) int64 {
 
 // HistoryService serves the query history.
 type HistoryService struct {
-	h *store.History
+	h       *store.History
+	commits *store.Commits
 }
 
 // List returns the history, newest first.
@@ -197,8 +215,15 @@ func (s *HistoryService) List() ([]store.HistoryEntry, error) {
 	return all, err
 }
 
-// Clear deletes the whole history.
-func (s *HistoryService) Clear() error { return s.h.Clear() }
+// Clear deletes the whole history, with the commits kept for undo.
+func (s *HistoryService) Clear() error {
+	if s.commits != nil {
+		if err := s.commits.Clear(); err != nil {
+			return err
+		}
+	}
+	return s.h.Clear()
+}
 
 // newHistoryID names an entry that has no query ID of its own.
 func newHistoryID() string {

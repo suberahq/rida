@@ -35,6 +35,9 @@ type HistoryEntry struct {
 	Error     string  `json:"error"`
 	// Write is true for statements that change data or schema.
 	Write bool `json:"write"`
+	// Undoable is true for a commit of row changes Rida keeps, which
+	// History can undo (see Commits).
+	Undoable bool `json:"undoable"`
 }
 
 // MaxHistorySQL caps the SQL text kept per entry; a pasted script beyond it

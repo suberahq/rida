@@ -1,3 +1,4 @@
+import { Clipboard } from "@wailsio/runtime";
 import { useEffect, useRef, useState } from "react";
 import {
   api,
@@ -849,6 +850,8 @@ function inline(line: string): React.ReactNode[] {
 /** What the last request to a model contained, and its exact text. */
 export function SentDialog({ sent, onClose }: { sent: SentRequestData | null; onClose: () => void }) {
   const [full, setFull] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const total = sent ? sent.parts.reduce((n, p) => n + p.tokens, 0) : 0;
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -861,7 +864,8 @@ export function SentDialog({ sent, onClose }: { sent: SentRequestData | null; on
           <span className="strong">Last request sent</span>
           {sent && (
             <span className="muted">
-              {new Date(sent.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {sent.provider}
+              {new Date(sent.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {sent.provider} ·
+              about {total.toLocaleString("en-US")} tokens
             </span>
           )}
         </div>
@@ -871,6 +875,19 @@ export function SentDialog({ sent, onClose }: { sent: SentRequestData | null; on
           {sent && (
             <button className="btn" onClick={() => setFull((f) => !f)}>
               {full ? "Hide the text" : "View the exact text sent"}
+            </button>
+          )}
+          {sent && full && (
+            <button
+              className="btn"
+              onClick={() =>
+                Clipboard.SetText(sent.text).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                })
+              }
+            >
+              {copied ? "Copied" : "Copy"}
             </button>
           )}
           <div className="spacer" />

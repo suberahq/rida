@@ -1396,6 +1396,7 @@ export const TabView = forwardRef<TabHandle, Props>(
                 onOpenReferencing={props.onOpenReferencing}
                 onEdit={editable ? () => editRow(shownPick.index) : undefined}
                 pendingKind={markOf(shownPick.values)}
+                sessionId={session.id}
               />
             )}
             {viewing &&

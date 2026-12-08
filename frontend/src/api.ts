@@ -27,7 +27,8 @@ import type {
   MaskSuggestion,
   SentRequest,
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
-import { AskStepState, ChatItemKind } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import { AskStepState, ChatItemKind, UndoState } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type { RowEvent, UndoColumn, UndoReview, UndoRow } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type {
   ActivityEntry,
   ConnectForm,
@@ -455,6 +456,21 @@ export const api = {
     },
     /** Asks where to save an undo script; "" when cancelled. */
     saveUndo: (table: string, statements: string[]) => Queries.SaveUndo(table, statements),
+    /** What undoing a kept commit would put back, read from the rows as they are now. */
+    undoReview: async (sessionId: string, commitId: string): Promise<UndoReviewData> => {
+      const r = await Queries.UndoReview(sessionId, commitId);
+      return {
+        ...r,
+        rows: (r.rows ?? []).map(undoRow),
+        statements: r.statements ?? [],
+        problems: r.problems ?? [],
+      };
+    },
+    /** Puts back the rows of a kept commit unchanged since; on production, confirm is the connection's name. */
+    undo: (sessionId: string, commitId: string, confirm = "") => Queries.Undo(sessionId, commitId, confirm),
+    /** Changes committed in Rida to one row, newest first. */
+    history: async (sessionId: string, o: DbObject, key: Record<string, string>): Promise<RowEventData[]> =>
+      ((await Queries.RowHistory(sessionId, o, key)) ?? []).map((e) => ({ ...e, columns: e.columns ?? [] })),
   },
   /** Asks where to save a schema diagram as SVG; "" when cancelled. */
   saveDiagram: (schema: string, svg: string) => Queries.SaveDiagram(schema, svg),
@@ -778,3 +794,17 @@ export type CatalogData = Omit<
 };
 export type RoleAccessData = Omit<RoleAccess, "tables"> & { tables: TableAccess[] };
 export type { CatalogRelation, CatalogRoutine, CatalogSequence, CatalogExtension, CatalogSchema, TableAccess };
+
+export { UndoState };
+export type UndoRowData = Omit<UndoRow, "key" | "columns"> & { key: Record<string, string>; columns: UndoColumn[] };
+export type UndoReviewData = Omit<UndoReview, "rows" | "statements" | "problems"> & {
+  rows: UndoRowData[];
+  statements: string[];
+  problems: RowProblem[];
+};
+export type RowEventData = Omit<RowEvent, "columns"> & { columns: UndoColumn[] };
+export type { UndoColumn };
+
+function undoRow(r: UndoRow): UndoRowData {
+  return { ...r, key: (r.key ?? {}) as Record<string, string>, columns: r.columns ?? [] };
+}

@@ -209,6 +209,25 @@ before it commits.
 
 <img src="docs/screenshots/production-commit.png" alt="Reviewing a delete on a production connection: the commit waits for the connection's name to be typed" width="900">
 
+### Undo a commit, and see a row's history
+
+<img src="docs/screenshots/undo-commit.png" alt="Undoing a change to four orders: three go back to how they were, and one changed again since is skipped" width="900">
+
+Rida keeps the rows each commit changed, as the database stored them. Pick
+the commit in History and choose **Undo…** to see every row as it is now
+and what it goes back to. A row someone changed again since is left alone
+and marked as skipped, so an undo never overwrites newer work. The rest go
+back in one transaction, as a new commit you can undo too, and on production
+only once you type the connection's name.
+
+<img src="docs/screenshots/row-history.png" alt="The History tab of an order's details: two changes committed in Rida, with each column's old and new value" width="900">
+
+A row's details have a **History** tab listing the changes committed to it
+in Rida, newest first, with each column's old and new value. Changes made
+outside Rida are not known; for those the database needs its own audit
+trigger. The kept rows stay on your computer, beside the query history, and
+clearing the history clears them too.
+
 ### Open a cell in the viewer that fits it
 
 <img src="docs/screenshots/cells.png" alt="A jsonb cell opened as a tree, with the picked value's path as SQL" width="900">
@@ -396,7 +415,7 @@ code:
   do not run on production from the app.
 - **Row edits are checked before they are sent,** commit all-or-nothing, never
   overwrite a row someone else changed, and commit on production only once
-  you type the connection's name.
+  you type the connection's name. Undo follows the same rules.
 
 Found a security problem? Please report it privately; see
 [SECURITY.md](SECURITY.md).

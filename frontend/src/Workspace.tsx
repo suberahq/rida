@@ -727,6 +727,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               connectionId={connectionId}
               busy={busy}
               onOpen={(sql, run) => newQuery(sql, run)}
+              sessionId={session.id}
+              onToast={setToast}
             />
             <LogsView
               id="logs"

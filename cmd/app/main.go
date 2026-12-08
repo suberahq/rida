@@ -61,6 +61,11 @@ func main() {
 		log.Error("open query history", "err", err)
 		os.Exit(1)
 	}
+	commits, err := store.NewCommits(dir, MaxCommits)
+	if err != nil {
+		log.Error("open kept commits", "err", err)
+		os.Exit(1)
+	}
 
 	queriesDir, queriesShown, err := store.DefaultQueriesDir()
 	if err != nil {
@@ -89,6 +94,7 @@ func main() {
 
 	var app *application.App
 	recorder := newHistoryRecorder(history, func(e store.HistoryEntry) { app.Event.Emit(EventHistoryAdded, e) }, log)
+	recorder.commits = commits
 	mgr := core.NewManager(core.Options{
 		OnProgress: func(p core.Progress) { app.Event.Emit(EventQueryProgress, p) },
 		OnQueryEnd: recorder.record,
@@ -110,7 +116,7 @@ func main() {
 				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
 			}),
 			application.NewService(&QueryService{mgr: mgr, history: recorder}),
-			application.NewService(&HistoryService{h: history}),
+			application.NewService(&HistoryService{h: history, commits: commits}),
 			application.NewService(&SavedService{s: saved, boards: boards}),
 			application.NewService(&BoardService{boards: boards, saved: saved, mgr: mgr, history: recorder}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),

@@ -1,6 +1,16 @@
 import { Clipboard } from "@wailsio/runtime";
-import { useState } from "react";
-import type { Column, ColumnRef, DbObject, Row, TableColumn } from "./api";
+import { useEffect, useState } from "react";
+import {
+  api,
+  RowChangeKind,
+  type Column,
+  type ColumnRef,
+  type DbObject,
+  type Row,
+  type RowEventData,
+  type TableColumn,
+} from "./api";
+import { fmtAt } from "./UndoDialog";
 import { countText, type RefLink } from "./referencedBy";
 
 /** A result row picked in the grid, with its values copied out of the row cache. */
@@ -28,9 +38,11 @@ interface Props {
   onEdit?: () => void;
   /** The kind of edit waiting for this row, if one is. */
   pendingKind?: string;
+  /** The open session, for the row's history; absent shows none. */
+  sessionId?: string;
 }
 
-type Pane = "details" | "related";
+type Pane = "details" | "related" | "history";
 
 /**
  * RowDetails shows one row as in the design's table browser: each field
@@ -48,13 +60,45 @@ export function RowDetails({
   onOpenReferencing,
   onEdit,
   pendingKind,
+  sessionId,
 }: Props) {
   const [pane, setPane] = useState<Pane>("details");
+  const [events, setEvents] = useState<RowEventData[] | null>(null);
+  const [eventsError, setEventsError] = useState("");
   const [copied, setCopied] = useState("");
   const byName = new Map((tableColumns ?? []).map((c) => [c.name, c]));
   const keyCols = (tableColumns ?? []).filter((c) => c.primaryKey);
   const title = rowTitle(row, columns, keyCols);
   const related = referencedBy ?? [];
+
+  // The row's key, as text, when every key column is in the result.
+  const key: Record<string, string> | null = (() => {
+    if (keyCols.length === 0) return null;
+    const out: Record<string, string> = {};
+    for (const k of keyCols) {
+      const at = columns.findIndex((c) => c.name === k.name);
+      const v = at < 0 ? null : row.values[at];
+      if (v === null) return null;
+      out[k.name] = v;
+    }
+    return out;
+  })();
+  const keyText = key ? JSON.stringify(key) : "";
+  const canHistory = !!table && !!key && !!sessionId;
+
+  useEffect(() => {
+    if (pane !== "history" || !canHistory) return;
+    setEvents(null);
+    setEventsError("");
+    let live = true;
+    api.edits
+      .history(sessionId!, table!, key!)
+      .then((e) => live && setEvents(e))
+      .catch((e) => live && setEventsError(String(e).replace(/^Error: /, "")));
+    return () => {
+      live = false;
+    };
+  }, [pane, keyText, table?.name, sessionId]);
 
   async function copy(what: string, text: string) {
     try {
@@ -91,6 +135,11 @@ export function RowDetails({
           <button role="tab" aria-selected={pane === "related"} onClick={() => setPane("related")}>
             Related{referencedBy ? ` · ${related.length}` : ""}
           </button>
+          {canHistory && (
+            <button role="tab" aria-selected={pane === "history"} onClick={() => setPane("history")}>
+              History
+            </button>
+          )}
         </div>
       )}
       <div className="row-panel-body">
@@ -101,7 +150,9 @@ export function RowDetails({
               : "Has a pending update, not committed yet. The values here are as read."}
           </div>
         )}
-        {pane === "details" ? (
+        {pane === "history" ? (
+          <RowHistory events={events} error={eventsError} />
+        ) : pane === "details" ? (
           <>
             <dl className="row-fields">
               {columns.map((col, i) => {
@@ -163,6 +214,46 @@ export function RowDetails({
       </div>
     </aside>
   );
+}
+
+/** The changes Rida committed to a row, newest first. */
+function RowHistory({ events, error }: { events: RowEventData[] | null; error: string }) {
+  if (error) return <div className="alert">{error}</div>;
+  if (!events) return <div className="muted">Reading the row's history…</div>;
+  return (
+    <div className="row-history">
+      {events.length === 0 && <div className="muted">No change to this row was committed in Rida.</div>}
+      {events.map((e, i) => (
+        <div key={i} className="row-event">
+          <span className="m muted">{fmtAt(e.at)}</span>
+          <span>
+            <span className="strong">
+              {e.kind === RowChangeKind.RowInsert
+                ? "Added in Rida"
+                : e.kind === RowChangeKind.RowDelete
+                  ? "Deleted in Rida"
+                  : "Changed in Rida"}
+            </span>
+            {e.kind === RowChangeKind.RowUpdate &&
+              e.columns.map((c) => (
+                <span key={c.column} className="m row-event-change">
+                  {c.column}: {shown(c.restores)} → {shown(c.now)}
+                </span>
+              ))}
+          </span>
+        </div>
+      ))}
+      <p className="muted row-history-note">
+        Only changes committed in Rida are kept, on this computer. For every change, the database needs its own audit
+        trigger.
+      </p>
+    </div>
+  );
+}
+
+function shown(v: string | null) {
+  if (v === null) return "NULL";
+  return v.length > 40 ? JSON.stringify(v.slice(0, 40) + "…") : v;
 }
 
 function RelatedList({ links, onOpen, title }: { links: RefLink[]; onOpen?: (l: RefLink) => void; title: string }) {
