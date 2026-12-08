@@ -295,6 +295,22 @@ func (s *QueryService) RoleAccess(ctx context.Context, sessionID, schema, role s
 	return s.mgr.RoleAccess(ctx, sessionID, schema, role)
 }
 
+// LookupResult is a few rows read at once.
+type LookupResult struct {
+	Columns []driver.Column `json:"columns"`
+	Rows    [][]*string     `json:"rows"`
+}
+
+// Lookup reads a few rows matching sel, for searching a foreign key's
+// table from a cell.
+func (s *QueryService) Lookup(ctx context.Context, sessionID string, sel driver.Select) (LookupResult, error) {
+	cols, rows, err := s.mgr.Lookup(ctx, sessionID, sel)
+	if err != nil {
+		return LookupResult{}, err
+	}
+	return LookupResult{Columns: cols, Rows: rows}, nil
+}
+
 // References lists the foreign keys pointing at a table from Objects.
 func (s *QueryService) References(ctx context.Context, sessionID string, o driver.Object) ([]driver.Reference, error) {
 	return s.mgr.References(ctx, sessionID, o)

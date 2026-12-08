@@ -139,6 +139,20 @@ commit them in one transaction. A commit saves nothing if someone else
 changed one of the rows since you read it, and it can save an undo script.
 On a production connection Rida shows the SQL but does not commit it.
 
+### Open a cell in the viewer that fits it
+
+<img src="docs/screenshots/cells.png" alt="A jsonb cell opened as a tree, with the picked value's path as SQL" width="900">
+
+Move to a cell with the arrow keys and press <kbd>Space</kbd>, or double-click
+it. JSON opens as text you can format or as a tree; pick a value and copy its
+path as SQL, such as `metadata->'utm'->>'campaign'`. Long text shows its line
+and character count and any trailing spaces. Arrays become items you can
+remove and add. Binary values say what they look like (a PDF, a PNG, text),
+show images, save to a file and can be replaced from one. A foreign key
+searches the table it points at, by its text columns, so you can pick the
+customer by name rather than remember an id. Apply stages the new value with
+the row's other pending changes.
+
 ### Import from CSV and Excel
 
 <img src="docs/screenshots/import.png" alt="Importing a workbook into customers: columns matched to the table, with checks on every row" width="900">
@@ -268,6 +282,8 @@ are kept separately, on your computer.
 | <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query |
 | <kbd>Esc</kbd> | Cancel the running query, on the server |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
+| <kbd>←</kbd> <kbd>→</kbd> | Move between cells of the picked row |
+| <kbd>Space</kbd> | Open the cell in its viewer |
 | <kbd>E</kbd> | Edit the picked row |
 | <kbd>⌘ N</kbd> / <kbd>Ctrl N</kbd> | Add a row |
 | <kbd>Shift</kbd> click, <kbd>⌘</kbd> click, <kbd>⌘ A</kbd> | Select rows for a bulk change |

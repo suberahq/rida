@@ -515,6 +515,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     }}
                     onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
                     onFollow={followRef}
+                    findTable={findTable}
                     onOpenReferencing={openReferencing}
                     onOpenRef={openRef}
                     onSave={(sql) => saveTab(t.id, sql)}

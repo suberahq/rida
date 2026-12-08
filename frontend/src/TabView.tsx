@@ -28,6 +28,7 @@ import {
   type TableColumn,
 } from "./api";
 import { BulkEdit, MAX_BULK } from "./BulkEdit";
+import { CellViewer } from "./CellViewer";
 import {
   changeId,
   duplicateOf,
@@ -146,6 +147,8 @@ interface Props {
   /** The opened table's columns, for the sidebar; null when there are none. */
   onColumns: (columns: TableColumn[] | null) => void;
   onFollow: (ref: ColumnRef, value: string) => void;
+  /** A table of the loaded schema by name, for a foreign key's lookup. */
+  findTable: (schema: string, name: string) => DbObject | undefined;
   onOpenReferencing: (link: RefLink) => void;
   /** Opens a table, view or routine a routine's dependency names. */
   onOpenRef: (r: RoutineRef) => void;
@@ -198,6 +201,12 @@ export const TabView = forwardRef<TabHandle, Props>(
     // Row edits waiting to be committed, the row editor, and the review.
     const [edits, setEdits] = useState<PendingChange[]>([]);
     const [editing, setEditing] = useState<EditTarget | null>(null);
+    // The focused column of the picked row, and the cell open in a viewer.
+    const [cellCol, setCellCol] = useState<number | null>(null);
+    const [viewing, setViewing] = useState<{
+      index: number;
+      col: number;
+    } | null>(null);
     const [reviewing, setReviewing] = useState(false);
     const [structure, setStructure] = useState<StructureData | null>(null);
     const [structureN, setStructureN] = useState(0);
@@ -551,7 +560,12 @@ export const TabView = forwardRef<TabHandle, Props>(
     // The editor and the review need the table's structure: its defaults,
     // generated columns and allowed values.
     const needStructure =
-      (!!editing || reviewing || !!bulk || selection.size > 1 || wantIndexes) &&
+      (!!editing ||
+        !!viewing ||
+        reviewing ||
+        !!bulk ||
+        selection.size > 1 ||
+        wantIndexes) &&
       !!table &&
       !structure;
     useEffect(() => {
@@ -574,6 +588,52 @@ export const TabView = forwardRef<TabHandle, Props>(
         live = false;
       };
     }, [needStructure, structureN, busyElsewhere]);
+
+    // New rows: an open cell would point at another row.
+    useEffect(() => setViewing(null), [current?.id]);
+
+    /** Stages a new value for one cell, joined to the row's other edits. */
+    function applyCell(index: number, column: string, v: string | null) {
+      const row = current?.cache.get(index);
+      const key = row && rowKey(columns, row, keyCols);
+      if (!row || !key) return;
+      const original = rowMap(columns, row);
+      setEdits((es) =>
+        upsertPending(
+          es,
+          {
+            id: changeId(RowChangeKind.RowUpdate, key),
+            change: {
+              kind: RowChangeKind.RowUpdate,
+              key,
+              values: { [column]: v },
+              original,
+            },
+            label: keyLabel(key),
+          },
+          true,
+        ),
+      );
+      props.onToast(
+        `${column} of ${keyLabel(key)} changed; review and commit with the other edits`,
+      );
+    }
+
+    /** A cell's value as it would be committed: a pending edit's, else as read. */
+    function cellValue(row: Row, column: string): string | null {
+      const key = rowKey(columns, row, keyCols);
+      const i = columns.findIndex((c) => c.name === column);
+      const read = row[i] ?? null;
+      if (!key) return read;
+      const id = JSON.stringify(key);
+      const p = edits.find(
+        (e) =>
+          e.change.kind === RowChangeKind.RowUpdate &&
+          JSON.stringify(e.change.key) === id,
+      );
+      const vals = p?.change.values ?? {};
+      return column in vals ? (vals[column] ?? null) : read;
+    }
 
     function editRow(index: number) {
       setReviewing(false);
@@ -814,6 +874,15 @@ export const TabView = forwardRef<TabHandle, Props>(
               setPicked({ queryId: current.id, index: 0, values: first });
           }}
           selectedRow={lead ?? shownPick?.index ?? null}
+          selectedCol={cellCol}
+          onSelectCol={setCellCol}
+          onOpenCell={(index, col) => {
+            const values = current.cache.get(index);
+            if (!values) return;
+            setPicked({ queryId: current.id, index, values });
+            setCellCol(col);
+            setViewing({ index, col });
+          }}
           selection={selection}
           sort={table ? sort : undefined}
           onSortColumn={table ? sortByHeader : undefined}
@@ -1108,6 +1177,36 @@ export const TabView = forwardRef<TabHandle, Props>(
                 pendingKind={markOf(shownPick.values)}
               />
             )}
+            {viewing &&
+              current &&
+              (() => {
+                const row = current.cache.get(viewing.index);
+                const column = columns[viewing.col];
+                // A table's cell waits for its structure: what it may hold.
+                if (!row || !column || (table && tableColumns && !fields))
+                  return null;
+                const field =
+                  fields?.find((f) => f.name === column.name) ?? null;
+                const key = editable ? rowKey(columns, row, keyCols) : null;
+                return (
+                  <CellViewer
+                    key={`${viewing.index}:${viewing.col}`}
+                    session={session}
+                    findTable={props.findTable}
+                    column={column}
+                    field={field}
+                    value={cellValue(row, column.name)}
+                    rowLabel={key ? keyLabel(key) : `row ${viewing.index + 1}`}
+                    editable={!!key && !!field && !field.readOnly}
+                    onApply={(v) => applyCell(viewing.index, column.name, v)}
+                    onClose={() => {
+                      setViewing(null);
+                      scrollerRef.current?.focus();
+                    }}
+                    onToast={props.onToast}
+                  />
+                );
+              })()}
             {editing && table && current && tableColumns && (
               <RowEditor
                 session={session}

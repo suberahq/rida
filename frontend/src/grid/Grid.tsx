@@ -36,6 +36,12 @@ export interface GridProps {
   sort?: { column: string; desc: boolean }[];
   /** Called when a header is clicked, with Shift to add to the sort. Headers are plain without it. */
   onSortColumn?: (column: string, add: boolean) => void;
+  /** The focused column in the selected row, or null. */
+  selectedCol?: number | null;
+  /** Called when a cell is clicked, or the focus moved with the left and right arrows. */
+  onSelectCol?: (col: number) => void;
+  /** Called with Space on the focused cell, or a double-click, to open its viewer. */
+  onOpenCell?: (row: number, col: number) => void;
 }
 
 interface Viewport {
@@ -61,6 +67,9 @@ export function Grid({
   markOf,
   sort,
   onSortColumn,
+  selectedCol,
+  onSelectCol,
+  onOpenCell,
 }: GridProps) {
   const ownRef = useRef<HTMLDivElement>(null);
   const ref = scrollerRef ?? ownRef;
@@ -140,8 +149,11 @@ export function Grid({
         offsets={offsets}
         widths={widths}
         selected={i === selectedRow || !!selection?.has(i)}
+        focusCol={i === selectedRow ? (selectedCol ?? null) : null}
         mark={markOf && row ? markOf(row) : undefined}
         onSelect={onSelectRow}
+        onSelectCol={onSelectCol}
+        onOpenCell={onOpenCell}
       />,
     );
   }
@@ -186,8 +198,27 @@ export function Grid({
     );
   }
 
-  // Arrow keys move the selection and keep it on screen.
+  // Arrow keys move the selection and keep it on screen; Space opens the focused cell.
   function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === " " && onOpenCell && selectedRow != null && selectedCol != null) {
+      e.preventDefault();
+      onOpenCell(selectedRow, selectedCol);
+      return;
+    }
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && onSelectCol && selectedRow != null) {
+      e.preventDefault();
+      const from = selectedCol ?? (e.key === "ArrowRight" ? -1 : columns.length);
+      const next = Math.min(columns.length - 1, Math.max(0, from + (e.key === "ArrowRight" ? 1 : -1)));
+      onSelectCol(next);
+      const el = ref.current;
+      if (el) {
+        const left = gutter + offsets[next];
+        const right = left + widths[next];
+        if (left < el.scrollLeft) el.scrollLeft = left;
+        else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
+      }
+      return;
+    }
     if (!onSelectRow || rowCount === 0 || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     e.preventDefault();
     const from = selectedRow ?? (e.key === "ArrowDown" ? firstVisible - 1 : firstVisible + 1);
@@ -273,11 +304,36 @@ interface GridRowProps {
   offsets: number[];
   widths: number[];
   selected: boolean;
+  focusCol: number | null;
   mark?: string;
   onSelect?: (index: number, how?: SelectHow) => void;
+  onSelectCol?: (col: number) => void;
+  onOpenCell?: (row: number, col: number) => void;
 }
 
-function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, selected, mark, onSelect }: GridRowProps) {
+/** The column of the cell an event happened in, or -1. */
+function cellCol(e: React.MouseEvent): number {
+  const at = (e.target as HTMLElement).closest("[aria-colindex]")?.getAttribute("aria-colindex");
+  return at ? Number(at) - 1 : -1;
+}
+
+function GridRow({
+  index,
+  row,
+  top,
+  width,
+  gutter,
+  c0,
+  c1,
+  offsets,
+  widths,
+  selected,
+  focusCol,
+  mark,
+  onSelect,
+  onSelectCol,
+  onOpenCell,
+}: GridRowProps) {
   const cells: React.ReactNode[] = [];
   for (let c = c0; c < c1; c++) {
     const v = row?.[c];
@@ -287,7 +343,7 @@ function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, sele
         key={c}
         role="gridcell"
         aria-colindex={c + 1}
-        className={v === null ? "grid-cell grid-null" : "grid-cell"}
+        className={`grid-cell${v === null ? " grid-null" : ""}${c === focusCol ? " focused" : ""}`}
         style={{ left: gutter + offsets[c], width: widths[c], justifyContent: right ? "flex-end" : undefined }}
       >
         {row === undefined ? (
@@ -309,7 +365,18 @@ function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, sele
         onSelect &&
         ((e) => {
           if (e.shiftKey) window.getSelection()?.removeAllRanges();
+          const col = cellCol(e);
+          if (col >= 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) onSelectCol?.(col);
           onSelect(index, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : undefined);
+        })
+      }
+      onDoubleClick={
+        onOpenCell &&
+        ((e) => {
+          const col = cellCol(e);
+          if (col < 0 || row === undefined) return;
+          window.getSelection()?.removeAllRanges();
+          onOpenCell(index, col);
         })
       }
     >

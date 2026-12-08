@@ -1056,3 +1056,31 @@ func (m *Manager) RoleAccess(ctx context.Context, sessionID, schema, role string
 	})
 	return a, err
 }
+
+// MaxLookupRows caps how many rows one Lookup reads.
+const MaxLookupRows = 100
+
+// ErrNoLookup is returned when the engine cannot read rows this way.
+var ErrNoLookup = errors.New("this database cannot search rows here")
+
+// Lookup reads a few rows matching sel at once, for small searches such as
+// a foreign key's. Unlike Browse it keeps nothing and is not in history.
+func (m *Manager) Lookup(ctx context.Context, sessionID string, sel driver.Select) ([]driver.Column, [][]*string, error) {
+	if sel.Name == "" {
+		return nil, nil, errors.New("lookup: no table name")
+	}
+	if sel.Limit < 1 || sel.Limit > MaxLookupRows {
+		return nil, nil, fmt.Errorf("lookup: limit must be between 1 and %d", MaxLookupRows)
+	}
+	var cols []driver.Column
+	var rows [][]*string
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		lc, ok := c.(driver.LookupConn)
+		if !ok {
+			return ErrNoLookup
+		}
+		cols, rows, err = lc.Lookup(ctx, sel)
+		return err
+	})
+	return cols, rows, err
+}

@@ -222,4 +222,15 @@ func TestCatalogFromPostgres(t *testing.T) {
 	if _, err := m.RoleAccess(ctx, s.ID, "public", ""); err == nil {
 		t.Error("access without a role")
 	}
+
+	sel := driver.Select{Schema: "pg_catalog", Name: "pg_roles", Columns: []string{"rolname"},
+		Filters: []driver.Filter{{Column: "rolname", Op: driver.OpEq, Value: cfg.User}}, Limit: 5}
+	cols, rows, err := m.Lookup(ctx, s.ID, sel)
+	if err != nil || len(cols) != 1 || len(rows) != 1 || *rows[0][0] != cfg.User {
+		t.Fatalf("lookup: %v, %v, %v", cols, rows, err)
+	}
+	sel.Limit = core.MaxLookupRows + 1
+	if _, _, err := m.Lookup(ctx, s.ID, sel); err == nil {
+		t.Error("a lookup over the limit")
+	}
 }

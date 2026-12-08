@@ -7,6 +7,7 @@ import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/histor
 import * as ImportSvc from "../bindings/github.com/suberahq/rida/cmd/app/importservice";
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monitorservice";
+import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
 import type {
@@ -192,6 +193,17 @@ export const api = {
   /** The statement browsing with these filters and sort runs, with the values written in, for reading. */
   previewSelect: (sessionId: string, o: DbObject, view: BrowseView) =>
     Queries.PreviewSelect(sessionId, { schema: o.schema, name: o.name, ...view, orderBy: [], limit: 1 }),
+  /** A few rows matching sel at once, for searching a foreign key's table. */
+  lookup: async (sessionId: string, sel: Select): Promise<{ columns: Column[]; rows: Row[] }> => {
+    const r = await Queries.Lookup(sessionId, sel);
+    return { columns: r.columns ?? [], rows: (r.rows ?? []).map((x) => x ?? []) };
+  },
+  cells: {
+    /** Asks where to save a cell's value and writes it; "" when cancelled. Binary values are saved as their bytes. */
+    saveValue: (name: string, value: string, binary: boolean) => CellSvc.SaveValue(name, value, binary),
+    /** Asks for a file and reads it as a binary value; null when cancelled. */
+    readBinary: () => CellSvc.ReadBinary(),
+  },
   /** A schema's views, functions, sequences and types, and the database's roles, extensions and schemas. */
   catalog: async (sessionId: string, schema: string): Promise<CatalogData> => {
     const c = await Queries.Catalog(sessionId, schema);
