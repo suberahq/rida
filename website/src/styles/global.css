@@ -195,20 +195,88 @@ a:focus-visible {
   }
 }
 
-.top nav {
+.top .sections {
   display: flex;
   gap: 26px;
   margin-left: auto;
 }
 
-.top nav a {
+.top .sections a {
   color: var(--text-2);
   text-decoration: none;
   font-size: 15px;
   font-weight: 500;
 }
 
-.top nav a:hover {
+.top .sections a:hover {
+  color: var(--blue);
+}
+
+/* The menu, on small screens */
+.menu {
+  display: none;
+}
+
+.menu summary {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu summary:hover {
+  background: var(--blue-soft);
+}
+
+.menu summary:focus-visible {
+  outline: 3px solid var(--frost);
+  outline-offset: 2px;
+}
+
+.menu .menu-close,
+.menu[open] .menu-open {
+  display: none;
+}
+
+.menu[open] .menu-close {
+  display: block;
+}
+
+.menu-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 24px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 16px 24px -12px rgba(16, 24, 40, 0.18);
+}
+
+.menu-panel a {
+  padding: 14px 4px;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-panel a:last-child {
+  border-bottom: 0;
+}
+
+.menu-panel a:hover {
   color: var(--blue);
 }
 
@@ -804,11 +872,17 @@ h1 {
   body {
     font-size: 16px;
   }
-  .top nav {
+  .top .sections {
     display: none;
   }
   .top .btn {
     margin-left: auto;
+  }
+  .top-inner {
+    gap: 12px;
+  }
+  .menu {
+    display: block;
   }
   .hero {
     padding-top: 56px;

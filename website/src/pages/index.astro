@@ -31,13 +31,31 @@ const year = new Date().getFullYear();
         <img src={logo.src} alt="Rida" width="104" height="32" class="logo-light" />
         <img src={logoOnDark.src} alt="" width="104" height="32" class="logo-dark" />
       </a>
-      <nav aria-label="Sections">
+      <nav class="sections" aria-label="Sections">
         <a href="#ask">Ask Rida</a>
         <a href="#features">Features</a>
         <a href="#safety">Safety</a>
         <a href="#download">Download</a>
       </nav>
       <a class="btn small" href={repo}>GitHub</a>
+      <details class="menu">
+        <summary aria-label="Menu">
+          <svg class="menu-open" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          <svg class="menu-close" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </summary>
+        <nav class="menu-panel" aria-label="Sections">
+          <a href="#ask">Ask Rida</a>
+          <a href="#features">Features</a>
+          <a href="#safety">Safety</a>
+          <a href="#download">Download</a>
+          <a href="#start">Build from source</a>
+          <a href={repo}>GitHub</a>
+        </nav>
+      </details>
     </div>
   </header>
 
@@ -455,6 +473,23 @@ const year = new Date().getFullYear();
 </Layout>
 
 <script>
+  // The menu on small screens is a <details>, so it works without this;
+  // the script closes it after a pick, on Escape, and on a tap outside.
+  const menu = document.querySelector<HTMLDetailsElement>("details.menu");
+  if (menu) {
+    menu.querySelectorAll(".menu-panel a").forEach((a) => a.addEventListener("click", () => (menu.open = false)));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && menu.open) {
+        menu.open = false;
+        menu.querySelector("summary")?.focus();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (menu.open && !menu.contains(e.target as Node)) menu.open = false;
+    });
+    matchMedia("(min-width: 861px)").addEventListener("change", (e) => e.matches && (menu.open = false));
+  }
+
   // Marks this computer's download. Without the script all three buttons
   // look the same and still work.
   const ua = navigator.userAgent;
