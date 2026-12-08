@@ -11,7 +11,8 @@ import (
 // SavedService keeps saved queries: .sql files in a folder that works with
 // git, with favorites and last runs kept on this computer.
 type SavedService struct {
-	s *store.SavedQueries
+	s      *store.SavedQueries
+	boards *store.Boards
 }
 
 // List returns every saved query and folder. Each query's Params lists the
@@ -48,18 +49,29 @@ func withParams(q store.SavedQuery) []store.SavedParam {
 // Save writes q, as a new file when oldPath is empty. Parameters the SQL no
 // longer uses are dropped.
 func (s *SavedService) Save(q store.SavedQuery, oldPath string) (store.SavedQuery, error) {
+	return saveQuery(s.s, s.boards, q, oldPath)
+}
+
+// saveQuery writes q, as a new file when oldPath is empty, and points
+// boards at its new path when it moves to another folder.
+func saveQuery(saved *store.SavedQueries, boards *store.Boards, q store.SavedQuery, oldPath string) (store.SavedQuery, error) {
 	for _, p := range q.Params {
 		if !core.ValidType(p.Type) {
 			return store.SavedQuery{}, fmt.Errorf(":%s has a type Rida cannot use: %q", p.Name, p.Type)
 		}
 	}
 	q.Params = withParams(q)
-	saved, err := s.s.Save(q, oldPath)
+	out, err := saved.Save(q, oldPath)
 	if err != nil {
-		return saved, err
+		return out, err
 	}
-	saved.Params = withParams(saved)
-	return saved, nil
+	out.Params = withParams(out)
+	if boards != nil && oldPath != "" && out.Path != oldPath {
+		if _, err := boards.RenameQuery(oldPath, out.Path); err != nil {
+			return out, fmt.Errorf("saved to %s, but a board still shows %s: %w", out.Path, oldPath, err)
+		}
+	}
+	return out, nil
 }
 
 // Import adds a .sql file's text, read by the UI, as a saved query.

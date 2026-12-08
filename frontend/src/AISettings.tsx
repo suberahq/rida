@@ -43,13 +43,10 @@ function where(p: AIProviderView): string {
  * Rida may send requests to, which one Ask Rida uses, what goes into a
  * request, the columns that are masked, and the last request sent.
  */
-export function AISettings({ active, sessionId }: { active: boolean; sessionId: string }) {
+/** The AI settings, read when a page shows, and saving a change to them. */
+function useAISettings(active: boolean) {
   const [s, setS] = useState<AISettingsData | null>(null);
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState<AIProviderView | "new" | null>(null);
-  const [sent, setSent] = useState<SentRequestData | null>(null);
-  const [showText, setShowText] = useState(false);
-  const [masking, setMasking] = useState<string | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -57,10 +54,6 @@ export function AISettings({ active, sessionId }: { active: boolean; sessionId: 
       .get()
       .then(setS)
       .catch((e) => setError(String(e)));
-    api.ask
-      .lastSent()
-      .then(setSent)
-      .catch(() => {});
   }, [active]);
 
   async function save(patch: Partial<AISettingsData>) {
@@ -74,24 +67,22 @@ export function AISettings({ active, sessionId }: { active: boolean; sessionId: 
       setError(String(e));
     }
   }
+  return { s, setS, error, setError, save };
+}
 
-  function saveMask(column: string, mode: MaskMode) {
-    if (!s) return;
-    const same = s.masked.find((x) => x.toLowerCase() === column.toLowerCase()) ?? column;
-    const masked = s.masked.includes(same) ? s.masked : [...s.masked, same];
-    const maskModes = { ...s.maskModes };
-    if (mode === MaskMode.MaskFake) delete maskModes[same];
-    else maskModes[same] = mode;
-    save({ masked, maskModes });
-    setMasking(null);
-  }
+export function AISettings({ active, onOpenMasking }: { active: boolean; onOpenMasking: () => void }) {
+  const { s, setS, error, save } = useAISettings(active);
+  const [editing, setEditing] = useState<AIProviderView | "new" | null>(null);
+  const [sent, setSent] = useState<SentRequestData | null>(null);
+  const [showText, setShowText] = useState(false);
 
-  function unmask(column: string) {
-    if (!s) return;
-    const maskModes = { ...s.maskModes };
-    delete maskModes[column];
-    save({ masked: s.masked.filter((x) => x !== column), maskModes });
-  }
+  useEffect(() => {
+    if (!active) return;
+    api.ask
+      .lastSent()
+      .then(setSent)
+      .catch(() => {});
+  }, [active]);
 
   if (!s)
     return (
@@ -260,41 +251,17 @@ export function AISettings({ active, sessionId }: { active: boolean; sessionId: 
         )}
         <div className="ai-card mask-card">
           <span className="strong">Masked columns</span>
-          <span className="mask-chips">
-            {s.masked.length === 0 && <span className="muted">None</span>}
-            {s.masked.map((m) => (
-              <span key={m} className="mask-chip m">
-                <button className="mask-chip-name" title="Change how it is masked" onClick={() => setMasking(m)}>
-                  {m}
-                  {s.maskModes[m] && (
-                    <span className="muted"> · {MODES.find((x) => x.mode === s.maskModes[m])?.short}</span>
-                  )}
-                </button>
-                <button aria-label={`Stop masking ${m}`} title="Stop masking" onClick={() => unmask(m)}>
-                  ×
-                </button>
-              </span>
-            ))}
-          </span>
-          <button className="btn" onClick={() => setMasking("")}>
-            Mask a column…
-          </button>
           <span className="muted">
-            Masked values are replaced on this computer before anything is sent. You always see real values in the grid.
+            {s.masked.length === 0
+              ? "None yet. Masked values are replaced on this computer before anything is sent."
+              : `${s.masked.length} ${s.masked.length === 1 ? "column is" : "columns are"} replaced on this computer before anything is sent.`}
           </span>
+          <button className="btn" onClick={onOpenMasking}>
+            Column masking…
+          </button>
         </div>
       </aside>
 
-      {masking !== null && (
-        <MaskDialog
-          sessionId={sessionId}
-          column={masking}
-          mode={masking ? (s.maskModes[masking] ?? MaskMode.MaskFake) : MaskMode.MaskFake}
-          masked={s.masked}
-          onClose={() => setMasking(null)}
-          onSave={saveMask}
-        />
-      )}
       {editing && (
         <ProviderDialog
           provider={editing === "new" ? null : editing}
@@ -531,6 +498,166 @@ function ProviderDialog({
   );
 }
 
+/**
+ * MaskingSettings is the Column masking page of settings: the columns
+ * whose values are replaced before anything goes to a model, how each is
+ * replaced, and columns that look personal or secret.
+ */
+export function MaskingSettings({ active, sessionId }: { active: boolean; sessionId: string }) {
+  const { s, error, save } = useAISettings(active);
+  const [masking, setMasking] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<MaskSuggestion[] | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    api.ask
+      .suggestMasks(sessionId)
+      .then(setSuggestions)
+      .catch(() => setSuggestions([]));
+  }, [active, sessionId, s?.masked.length]);
+
+  function saveMask(column: string, mode: MaskMode) {
+    if (!s) return;
+    const same = s.masked.find((x) => x.toLowerCase() === column.toLowerCase()) ?? column;
+    const masked = s.masked.includes(same) ? s.masked : [...s.masked, same];
+    const maskModes = { ...s.maskModes };
+    if (mode === MaskMode.MaskFake) delete maskModes[same];
+    else maskModes[same] = mode;
+    save({ masked, maskModes });
+    setMasking(null);
+  }
+
+  function unmask(column: string) {
+    if (!s) return;
+    const maskModes = { ...s.maskModes };
+    delete maskModes[column];
+    save({ masked: s.masked.filter((x) => x !== column), maskModes });
+  }
+
+  if (!s)
+    return (
+      <main className="settings-main">
+        {error ? (
+          <div className="alert" role="alert">
+            {error}
+          </div>
+        ) : (
+          <p className="muted">Loading…</p>
+        )}
+      </main>
+    );
+
+  const unmasked = (suggestions ?? []).filter((x) => !s.masked.some((m) => m.toLowerCase() === x.column.toLowerCase()));
+  return (
+    <main className="settings-main masking-page">
+      {error && (
+        <div className="alert" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="ai-title">
+        <span className="ai-h">Masked columns</span>
+        <span className="muted">Replaced on this computer before anything is sent to a model.</span>
+        <div className="spacer" />
+        <button className="btn primary" onClick={() => setMasking("")}>
+          Mask a column…
+        </button>
+      </div>
+      {s.masked.length === 0 ? (
+        <p className="muted">
+          No column is masked. Ask Rida sends the values it reads as they are, where rows are allowed.
+        </p>
+      ) : (
+        <table className="masking-table">
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Replaced with</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {s.masked.map((m) => (
+              <tr key={m}>
+                <td className="m">
+                  {m}
+                  {!m.includes(".") && <span className="muted"> · in every table</span>}
+                </td>
+                <td>
+                  <select
+                    className="input"
+                    aria-label={`How ${m} is masked`}
+                    value={s.maskModes[m] ?? MaskMode.MaskFake}
+                    onChange={(e) => saveMask(m, e.target.value as MaskMode)}
+                  >
+                    {MODES.map((x) => (
+                      <option key={x.mode} value={x.mode}>
+                        {x.label}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td className="masking-actions">
+                  {m.includes(".") && (
+                    <button className="btn small" onClick={() => setMasking(m)}>
+                      Preview
+                    </button>
+                  )}
+                  <button className="btn small" onClick={() => unmask(m)}>
+                    Stop masking
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <div className="ai-title masking-suggest-title">
+        <span className="ai-h">Columns that look personal</span>
+        <span className="muted">On this connection, by their names. Rida does not read values to find them.</span>
+      </div>
+      {suggestions === null ? (
+        <p className="muted">Looking…</p>
+      ) : unmasked.length === 0 ? (
+        <p className="muted">None left unmasked.</p>
+      ) : (
+        <ul className="masking-suggestions">
+          {unmasked.map((x) => (
+            <li key={x.column}>
+              <span className="m">{x.column}</span>
+              <span className="muted">looks like {x.reason}</span>
+              <span className="spacer" />
+              <button className="btn small" onClick={() => setMasking(x.column)}>
+                Preview
+              </button>
+              <button className="btn small" onClick={() => saveMask(x.column, MaskMode.MaskFake)}>
+                Mask
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted ai-note">
+        A fake value is the same for the same input while Rida runs, so values can still be compared and joined; it
+        cannot be turned back into the value. You always see real values in the grid.
+      </p>
+
+      {masking !== null && (
+        <MaskDialog
+          sessionId={sessionId}
+          column={masking}
+          mode={s.maskModes[masking] ?? MaskMode.MaskFake}
+          masked={s.masked}
+          editing={s.masked.includes(masking)}
+          onClose={() => setMasking(null)}
+          onSave={saveMask}
+        />
+      )}
+    </main>
+  );
+}
+
 const MODES = [
   { mode: MaskMode.MaskFake, label: "A stable fake value (same input, same output)", short: "fake" },
   { mode: MaskMode.MaskStars, label: "Stars: ****", short: "stars" },
@@ -546,6 +673,7 @@ function MaskDialog({
   column: initial,
   mode: initialMode,
   masked,
+  editing,
   onClose,
   onSave,
 }: {
@@ -553,10 +681,11 @@ function MaskDialog({
   column: string;
   mode: MaskMode;
   masked: string[];
+  /** Whether column is masked already, so only how it is masked changes. */
+  editing: boolean;
   onClose: () => void;
   onSave: (column: string, mode: MaskMode) => void;
 }) {
-  const editing = initial !== "";
   const [column, setColumn] = useState(initial);
   const [mode, setMode] = useState(initialMode);
   const [suggestions, setSuggestions] = useState<MaskSuggestion[] | null>(null);

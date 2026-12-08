@@ -160,6 +160,21 @@ func (s *SavedQueries) List() (SavedList, error) {
 	return list, err
 }
 
+// Get reads the saved query in rel.
+func (s *SavedQueries) Get(rel string) (SavedQuery, error) {
+	rel, err := s.cleanPath(rel)
+	if err != nil {
+		return SavedQuery{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.loadState()
+	if err != nil {
+		return SavedQuery{}, err
+	}
+	return s.read(rel, st)
+}
+
 func (s *SavedQueries) read(rel string, st savedState) (SavedQuery, error) {
 	p := filepath.Join(s.root, filepath.FromSlash(rel))
 	info, err := os.Stat(p)

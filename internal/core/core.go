@@ -1099,20 +1099,36 @@ func (m *Manager) Lookup(ctx context.Context, sessionID string, sel driver.Selec
 // a statement read-only.
 var ErrNoReadOnly = errors.New("this database cannot run statements read-only from Rida")
 
-// QueryReadOnly runs one statement in a read-only transaction limited to
-// timeout, keeping at most maxRows rows. It waits for no running query:
-// it returns ErrBusy instead.
-func (m *Manager) QueryReadOnly(ctx context.Context, sessionID, sql string, maxRows int, timeout time.Duration) (cols []driver.Column, rows [][]*string, truncated bool, err error) {
+// QueryReadOnly runs one statement, with args bound to its placeholders,
+// in a read-only transaction limited to timeout, keeping at most maxRows
+// rows. It waits for no running query: it returns ErrBusy instead.
+func (m *Manager) QueryReadOnly(ctx context.Context, sessionID, sql string, args []any, maxRows int, timeout time.Duration) (cols []driver.Column, rows [][]*string, truncated bool, err error) {
 	err = m.withIdleConn(ctx, sessionID, func(c driver.Conn) error {
 		rc, ok := c.(driver.ReadOnlyConn)
 		if !ok {
 			return ErrNoReadOnly
 		}
 		var qerr error
-		cols, rows, truncated, qerr = rc.QueryReadOnly(ctx, sql, maxRows, timeout)
+		cols, rows, truncated, qerr = rc.QueryReadOnly(ctx, sql, args, maxRows, timeout)
 		return qerr
 	})
 	return cols, rows, truncated, err
+}
+
+// QueryReadOnlyParams is QueryReadOnly with each :name in sql bound from
+// values, as RunParams binds it.
+func (m *Manager) QueryReadOnlyParams(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string, maxRows int, timeout time.Duration) ([]driver.Column, [][]*string, bool, error) {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return nil, nil, false, ErrNoSession
+	}
+	bound, args, err := BindParams(sql, values, types, s.drv.Dialect())
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return m.QueryReadOnly(ctx, sessionID, bound, args, maxRows, timeout)
 }
 
 // ErrNoExplain is returned by Explain for a driver that cannot show plans.

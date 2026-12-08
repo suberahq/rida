@@ -40,7 +40,9 @@ const (
 	ItemAssistant ChatItemKind = "assistant"
 	ItemStep      ChatItemKind = "step"
 	ItemProposal  ChatItemKind = "proposal"
-	ItemError     ChatItemKind = "error"
+	// ItemSavedQuery is a saved query the model wrote, for the user to save.
+	ItemSavedQuery ChatItemKind = "saved-query"
+	ItemError      ChatItemKind = "error"
 )
 
 // StepState is how a tool step went.
@@ -70,6 +72,24 @@ type ChatItem struct {
 	Checked     bool   `json:"checked"`
 	Unchecked   bool   `json:"unchecked"`
 	CheckDetail string `json:"checkDetail"`
+	// A saved query the model wrote; its SQL is SQL.
+	Draft *SavedDraft `json:"draft"`
+}
+
+// SavedDraft is a saved query the model wrote. It is a file only once the
+// user saves it.
+type SavedDraft struct {
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Tags        []string           `json:"tags"`
+	Folder      string             `json:"folder"`
+	Params      []store.SavedParam `json:"params"`
+	// ReplacePath is the saved query it replaces, or "" for a new one.
+	ReplacePath string `json:"replacePath"`
+	// Writes says the statement changes data or schema when run.
+	Writes bool `json:"writes"`
+	// SavedPath is where the user saved it, once they have.
+	SavedPath string `json:"savedPath"`
 }
 
 // ChatState is a chat as the panel shows it.
@@ -117,6 +137,7 @@ type chat struct {
 	tables   []string // described so far, for Context
 	system   string
 	sentInit bool
+	queries  bool // saved queries' SQL may go to the model
 }
 
 // AskService is Ask Rida: a model that reads the schema and runs read-only
@@ -129,6 +150,8 @@ type AskService struct {
 	emit      func(ChatState)
 	log       *slog.Logger
 	masker    *masker
+	saved     *store.SavedQueries
+	boards    *store.Boards
 	mu        sync.Mutex
 	chats     map[string]*chat
 	lastSent  *SentRequest
@@ -168,9 +191,10 @@ func (s *AskService) Start(sessionID string) (ChatState, error) {
 	}
 	c := &chat{
 		client: client, provider: p,
-		rows:  local || settings.Context.RowsToCloud,
-		masks: maskRules(settings),
-		keys:  settings.Context.Keys,
+		rows:    local || settings.Context.RowsToCloud,
+		masks:   maskRules(settings),
+		keys:    settings.Context.Keys,
+		queries: settings.Context.RecentQueries,
 	}
 	if settings.Context.RecentQueries {
 		c.recent = s.history.recentSQL(sessionID, 5)
@@ -321,10 +345,7 @@ func (s *AskService) SampleMask(ctx context.Context, sessionID, column string, m
 			if err != nil {
 				return MaskSample{}, err
 			}
-			if len(args) > 0 {
-				return MaskSample{}, errors.New("sample needs no parameters")
-			}
-			_, rows, _, err := s.mgr.QueryReadOnly(ctx, sessionID, sql, 1, readTimeout)
+			_, rows, _, err := s.mgr.QueryReadOnly(ctx, sessionID, sql, args, 1, readTimeout)
 			if err != nil {
 				return MaskSample{}, err
 			}
@@ -530,7 +551,7 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 			return fail(err.Error())
 		}
 		started := time.Now()
-		cols, rows, truncated, err := s.mgr.QueryReadOnly(ctx, c.state.SessionID, in.SQL, maxReadRows, readTimeout)
+		cols, rows, truncated, err := s.mgr.QueryReadOnly(ctx, c.state.SessionID, in.SQL, nil, maxReadRows, readTimeout)
 		s.history.recordRun(c.state.SessionID, "Ask Rida", in.SQL, started, int64(len(rows)), err)
 		if err != nil {
 			msg := err.Error()
@@ -571,7 +592,7 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 		} else {
 			// EXPLAIN plans the statement without running it; in a
 			// read-only transaction even that cannot write.
-			_, _, _, err := s.mgr.QueryReadOnly(ctx, c.state.SessionID, "EXPLAIN "+in.SQL, 1000, readTimeout)
+			_, _, _, err := s.mgr.QueryReadOnly(ctx, c.state.SessionID, "EXPLAIN "+in.SQL, nil, 1000, readTimeout)
 			item.Checked = err == nil
 			if err != nil {
 				item.CheckDetail = err.Error()
@@ -580,8 +601,170 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 		}
 		s.add(c, item)
 		return ai.ToolResult{CallID: call.ID, Content: "Shown to the user to review and run themselves; it has not run. " + check}
+	case "list_saved_queries":
+		i := s.add(c, ChatItem{Kind: ItemStep, Tool: call.Name, Summary: "saved queries", State: AskStepRunning})
+		text, n, err := s.listSaved(c)
+		if err != nil {
+			s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepFailed, err.Error() })
+			return fail(err.Error())
+		}
+		s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepDone, plural(n, "saved query") })
+		return ai.ToolResult{CallID: call.ID, Content: text}
+	case "propose_saved_query":
+		return s.proposeSaved(ctx, c, call)
 	}
 	return fail("there is no tool called " + call.Name)
+}
+
+// listSaved writes the saved queries for the model: what each is called
+// and takes, and its SQL when the user shares queries.
+func (s *AskService) listSaved(c *chat) (string, int, error) {
+	if s.saved == nil {
+		return "", 0, errors.New("saved queries are not available")
+	}
+	list, err := s.saved.List()
+	if err != nil {
+		return "", 0, err
+	}
+	if len(list.Queries) == 0 {
+		return "There are no saved queries yet.", 0, nil
+	}
+	var b strings.Builder
+	for i, q := range list.Queries {
+		if i == 100 {
+			fmt.Fprintf(&b, "… and %d more\n", len(list.Queries)-i)
+			break
+		}
+		fmt.Fprintf(&b, "%s: %s", q.Path, q.Name)
+		if q.Description != "" {
+			b.WriteString(" — " + q.Description)
+		}
+		if len(q.Tags) > 0 {
+			b.WriteString(" [" + strings.Join(q.Tags, ", ") + "]")
+		}
+		b.WriteString("\n")
+		for _, p := range withParams(q) {
+			fmt.Fprintf(&b, "  :%s", p.Name)
+			if p.Type != "" {
+				b.WriteString(" " + p.Type)
+			}
+			if len(p.Choices) > 0 {
+				b.WriteString(" = " + strings.Join(p.Choices, " | "))
+			} else if p.Default != "" {
+				b.WriteString(" = " + p.Default)
+			}
+			b.WriteString("\n")
+		}
+		if c.queries {
+			b.WriteString("  ---\n  " + strings.ReplaceAll(strings.TrimSpace(q.SQL), "\n", "\n  ") + "\n  ---\n")
+		}
+	}
+	if !c.queries {
+		b.WriteString("(The user does not share query text; write new SQL from the schema.)\n")
+	}
+	return b.String(), len(list.Queries), nil
+}
+
+// proposeSaved checks a saved query the model wrote and shows it to the
+// user to save.
+func (s *AskService) proposeSaved(ctx context.Context, c *chat, call ai.ToolCall) ai.ToolResult {
+	fail := func(msg string) ai.ToolResult { return ai.ToolResult{CallID: call.ID, Content: msg, IsError: true} }
+	var in struct {
+		Name        string             `json:"name"`
+		Description string             `json:"description"`
+		SQL         string             `json:"sql"`
+		Tags        []string           `json:"tags"`
+		Folder      string             `json:"folder"`
+		Params      []store.SavedParam `json:"params"`
+		Replace     string             `json:"replace"`
+	}
+	if err := json.Unmarshal(call.Input, &in); err != nil || strings.TrimSpace(in.SQL) == "" || strings.TrimSpace(in.Name) == "" {
+		return fail(`propose_saved_query needs at least {"name": "...", "sql": "..."}`)
+	}
+	sql := strings.TrimSpace(in.SQL)
+	params := []store.SavedParam{}
+	for _, p := range in.Params {
+		p.Name = strings.TrimPrefix(strings.TrimSpace(p.Name), ":")
+		if !core.ValidType(p.Type) {
+			return fail(fmt.Sprintf(":%s has a type Rida cannot use: %q", p.Name, p.Type))
+		}
+		if p.Choices == nil {
+			p.Choices = []string{}
+		}
+		if len(p.Choices) > 0 && p.Default == "" {
+			p.Default = p.Choices[0]
+		}
+		params = append(params, p)
+	}
+	draft := &SavedDraft{
+		Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description), Tags: in.Tags,
+		Folder: strings.Trim(strings.TrimSpace(in.Folder), "/"), Params: params, Writes: readOnlyPolicy(sql) != nil,
+	}
+	if draft.Tags == nil {
+		draft.Tags = []string{}
+	}
+	draft.Params = withParams(store.SavedQuery{SQL: sql, Params: params})
+	if in.Replace != "" && s.saved != nil {
+		old, err := s.saved.Get(in.Replace)
+		if err != nil {
+			return fail("there is no saved query " + in.Replace + "; call list_saved_queries for the paths")
+		}
+		draft.ReplacePath = old.Path
+		draft.Folder = old.Folder
+	}
+	item := ChatItem{Kind: ItemSavedQuery, Text: draft.Description, SQL: sql, Draft: draft}
+	check := "The database planned it without errors."
+	if err := plannable(sql); err != nil {
+		item.Unchecked, item.CheckDetail = true, err.Error()
+		check = "It was not checked: " + err.Error()
+	} else {
+		// Planned with each parameter's default, or NULL without one, in a
+		// read-only transaction: EXPLAIN does not run it.
+		values := map[string]*string{}
+		types := map[string]string{}
+		for _, p := range draft.Params {
+			types[p.Name] = p.Type
+			if v, ok := paramDefault(p); ok {
+				values[p.Name] = &v
+			} else {
+				values[p.Name] = nil
+			}
+		}
+		_, _, _, err := s.mgr.QueryReadOnlyParams(ctx, c.state.SessionID, "EXPLAIN "+sql, values, types, 1000, readTimeout)
+		item.Checked = err == nil
+		if err != nil {
+			item.CheckDetail = err.Error()
+			check = "Planning it failed: " + err.Error() + ". Fix it and propose it again."
+		}
+	}
+	s.add(c, item)
+	return ai.ToolResult{CallID: call.ID, Content: "Shown to the user, who saves it with one click; it is not saved yet. " + check}
+}
+
+// SaveDraft saves the saved query the model wrote in a chat's item, as a
+// new file or over the one it replaces.
+func (s *AskService) SaveDraft(chatID string, item int) (store.SavedQuery, error) {
+	s.mu.Lock()
+	c, ok := s.chats[chatID]
+	if !ok || item < 0 || item >= len(c.state.Items) || c.state.Items[item].Draft == nil {
+		s.mu.Unlock()
+		return store.SavedQuery{}, errors.New("that draft is gone")
+	}
+	it := c.state.Items[item]
+	s.mu.Unlock()
+	d := it.Draft
+	oldPath := d.ReplacePath
+	if d.SavedPath != "" {
+		oldPath = d.SavedPath // saved before: save over it
+	}
+	q, err := saveQuery(s.saved, s.boards, store.SavedQuery{
+		Name: d.Name, Description: d.Description, Tags: d.Tags, Folder: d.Folder, Params: d.Params, SQL: it.SQL,
+	}, oldPath)
+	if err != nil {
+		return q, err
+	}
+	s.update(c, item, func(it *ChatItem) { it.Draft.SavedPath = q.Path })
+	return q, nil
 }
 
 func (s *AskService) objects(ctx context.Context, sessionID string) ([]driver.Object, error) {
@@ -774,7 +957,7 @@ func (s *AskService) recordSent(c *chat, req ai.Request) {
 	tokens := func(text string) int { return (len(text) + 3) / 4 }
 	var parts []SentPart
 	parts = append(parts, SentPart{Label: "Instructions and tools", Tokens: tokens(req.System) + tokens(fmt.Sprint(req.Tools))})
-	var question, schema, results, answers int
+	var question, schema, results, answers, queries int
 	var text strings.Builder
 	fmt.Fprintf(&text, "[system]\n%s\n\n", req.System)
 	toolNames := map[string]string{}
@@ -797,6 +980,8 @@ func (s *AskService) recordSent(c *chat, req ai.Request) {
 			for _, r := range m.ToolResults {
 				if n := toolNames[r.CallID]; n == "describe" || n == "list_tables" {
 					schema += tokens(r.Content)
+				} else if n == "list_saved_queries" {
+					queries += tokens(r.Content)
 				} else {
 					results += tokens(r.Content)
 				}
@@ -813,6 +998,9 @@ func (s *AskService) recordSent(c *chat, req ai.Request) {
 	}
 	if results > 0 {
 		parts = append(parts, SentPart{Label: "Query results", Tokens: results})
+	}
+	if queries > 0 {
+		parts = append(parts, SentPart{Label: "Saved queries it read", Tokens: queries})
 	}
 	if answers > 0 {
 		parts = append(parts, SentPart{Label: "Its earlier answers", Tokens: answers})
@@ -833,13 +1021,18 @@ func plural(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
 	}
+	if strings.HasSuffix(word, "y") {
+		return fmt.Sprintf("%d %sies", n, strings.TrimSuffix(word, "y"))
+	}
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
 func systemPrompt(environment string) string {
 	return `You are Ask Rida, the assistant in Rida, a desktop client for PostgreSQL. You help the user understand and fix the data in the database they are connected to, which is in ` + environment + `.
 
-You have four tools. Use list_tables to see what exists and describe to read tables' columns and keys before writing SQL against them. Use run_readonly to answer from the data: it runs one statement that only reads (SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN), in a read-only transaction with a 10 second limit, and returns at most 200 rows, so aggregate or add LIMIT. You may be told row values are not shared with you; then work from row counts and column names, and let the user read the rows in Rida.
+Use list_tables to see what exists and describe to read tables' columns and keys before writing SQL against them. Use run_readonly to answer from the data: it runs one statement that only reads (SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN), in a read-only transaction with a 10 second limit, and returns at most 200 rows, so aggregate or add LIMIT. Rida draws a result as a chart when it has two columns, a label or date and then a number: a line over dates, bars for a few labels. So for a trend or a breakdown, return exactly those two columns, ordered. You may be told row values are not shared with you; then work from row counts and column names, and let the user read the rows in Rida.
+
+The user keeps queries they run again as saved queries: files with a name, a description and :name parameters, which they run from Rida's Saved page and show on boards. Use list_saved_queries to see them. When the user asks for a query to keep, or a report they will run again, write it with propose_saved_query: put values they will change (dates, days, statuses, ids) in :name parameters with a type and a default, and give choices when there are a few. To change a saved query, pass its path as replace. The user saves it with one click; it is not saved until then.
 
 You cannot change data or schema. When a change would help, call propose_change with one SQL statement and a one-line summary: Rida shows it to the user, who reviews it and runs it themselves. Never say a change was made.
 
@@ -872,6 +1065,40 @@ func askTools() []ai.Tool {
 					"purpose": map[string]any{"type": "string", "description": "What it checks, such as \"pending orders by day, last 14 days\""},
 				},
 				"required": []string{"sql", "purpose"},
+			},
+		},
+		{
+			Name:        "list_saved_queries",
+			Description: "List the user's saved queries: path, name, description, tags and parameters, and their SQL when the user shares queries.",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "propose_saved_query",
+			Description: "Write a saved query for the user to keep and run again. It is checked by the database's planner and shown to the user, who saves it with one click.",
+			Schema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name":        map[string]any{"type": "string", "description": "A short name, as \"Unpaid orders older than N days\""},
+					"description": map[string]any{"type": "string", "description": "One sentence: what it returns and in what order"},
+					"sql":         map[string]any{"type": "string", "description": "One statement, with :name for each parameter"},
+					"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"folder":      map[string]any{"type": "string", "description": "A folder for it, as support or reports/weekly; empty for the top"},
+					"params": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"name":    map[string]any{"type": "string"},
+								"type":    map[string]any{"type": "string", "description": "int, numeric, text, date, timestamptz, bool or empty"},
+								"default": map[string]any{"type": "string"},
+								"choices": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Values to pick from; the first is the default"},
+							},
+							"required": []string{"name"},
+						},
+					},
+					"replace": map[string]any{"type": "string", "description": "The path of a saved query this replaces, from list_saved_queries; empty for a new one"},
+				},
+				"required": []string{"name", "sql"},
 			},
 		},
 		{

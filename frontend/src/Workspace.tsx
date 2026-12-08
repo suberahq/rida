@@ -25,6 +25,7 @@ import { ObjectsSidebar } from "./ObjectsSidebar";
 import { Rail, type Section } from "./Rail";
 import { initialValues } from "./saved";
 import { SavedEditor, SavedView } from "./SavedView";
+import { BoardsView } from "./BoardsView";
 import { isRoutine, sameObject } from "./objects";
 import type { RefLink } from "./referencedBy";
 import { SchemaView } from "./SchemaView";
@@ -106,6 +107,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const [toast, setToast] = useState("");
   // Ask Rida beside the sections, and a nudge for settings to show AI.
   const [asking, setAsking] = useState(false);
+  const [askDraft, setAskDraft] = useState<{ text: string; n: number } | null>(null);
   // In a narrow window the tables list hides, and opens over the tabs.
   const [listOpen, setListOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<{ page: "ai"; n: number } | null>(null);
@@ -658,6 +660,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               select={savedSelect}
               focusSearch={savedSearch}
             />
+            <BoardsView
+              active={section === "boards"}
+              sessionId={session.id}
+              connection={label}
+              saved={saved}
+              onOpen={(q, v) => openSaved(q, v, "edit")}
+              onAsk={(text) => {
+                setAskDraft((d) => ({ text, n: (d?.n ?? 0) + 1 }));
+                setAsking(true);
+              }}
+              onToast={setToast}
+            />
             {showObjects && (
               <SchemaView
                 id="schema"
@@ -735,6 +749,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               focus={
                 onTabs && activeObject && !isRoutine(activeObject) ? `${activeObject.schema}.${activeObject.name}` : ""
               }
+              draft={askDraft}
+              onSavedQuery={reloadSaved}
               onClose={() => setAsking(false)}
               onOpenSql={(sql) => {
                 newQuery(sql);

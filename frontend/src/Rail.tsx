@@ -1,7 +1,7 @@
 import { WolfMark } from "./Welcome";
 
 /** The sections of the app the rail switches between, as in the design. */
-export type Section = "tables" | "query" | "saved" | "schema" | "history" | "logs" | "activity" | "settings";
+export type Section = "tables" | "query" | "saved" | "boards" | "schema" | "history" | "logs" | "activity" | "settings";
 
 const ICONS: Record<Section, React.ReactNode> = {
   tables: (
@@ -12,6 +12,14 @@ const ICONS: Record<Section, React.ReactNode> = {
   ),
   query: <path d="M5 7l5 5-5 5M13 17h6" />,
   saved: <path d="M7 4h10v16l-5-4-5 4z" />,
+  boards: (
+    <>
+      <rect x="3" y="4" width="8" height="7" rx="1.5" />
+      <rect x="13" y="4" width="8" height="4" rx="1.5" />
+      <rect x="13" y="10" width="8" height="10" rx="1.5" />
+      <rect x="3" y="13" width="8" height="7" rx="1.5" />
+    </>
+  ),
   schema: (
     <>
       <rect x="3" y="3" width="7" height="6" rx="1" />
@@ -40,6 +48,7 @@ export const SECTIONS: { section: Section; label: string; title: string }[] = [
   { section: "tables", label: "Tables", title: "Browse tables and views" },
   { section: "query", label: "Query", title: "Write and run SQL" },
   { section: "saved", label: "Saved", title: "Saved queries" },
+  { section: "boards", label: "Boards", title: "Saved queries side by side, as numbers, charts and tables" },
   {
     section: "schema",
     label: "Schema",

@@ -20,9 +20,9 @@ type LookupConn interface {
 // transaction, for a model's questions about the data.
 type ReadOnlyConn interface {
 	Conn
-	// QueryReadOnly runs sql, a single statement, in a read-only
-	// transaction that ends after timeout, and keeps at most maxRows rows;
-	// truncated says there were more. Values are text, nil for NULL. It
-	// returns ErrInTransaction inside a transaction.
-	QueryReadOnly(ctx context.Context, sql string, maxRows int, timeout time.Duration) (cols []Column, rows [][]*string, truncated bool, err error)
+	// QueryReadOnly runs sql, a single statement with args bound to its
+	// placeholders, in a read-only transaction that ends after timeout, and
+	// keeps at most maxRows rows; truncated says there were more. Values are
+	// text, nil for NULL. It returns ErrInTransaction inside a transaction.
+	QueryReadOnly(ctx context.Context, sql string, args []any, maxRows int, timeout time.Duration) (cols []Column, rows [][]*string, truncated bool, err error)
 }

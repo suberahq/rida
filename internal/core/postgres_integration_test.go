@@ -295,7 +295,7 @@ func TestQueryReadOnlyFromPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cols, rows, truncated, err := m.QueryReadOnly(ctx, s.ID, "SELECT g AS n FROM generate_series(1, 50) g", 10, 5*time.Second)
+	cols, rows, truncated, err := m.QueryReadOnly(ctx, s.ID, "SELECT g AS n FROM generate_series(1, 50) g", nil, 10, 5*time.Second)
 	if err != nil || len(cols) != 1 || cols[0].Name != "n" || len(rows) != 10 || !truncated || *rows[9][0] != "10" {
 		t.Fatalf("read: %v rows, truncated %v, err %v", len(rows), truncated, err)
 	}
@@ -303,16 +303,22 @@ func TestQueryReadOnlyFromPostgres(t *testing.T) {
 		"CREATE TEMP TABLE ro_t (a int)",
 		"SELECT 1; COMMIT; CREATE TEMP TABLE ro_t2 (a int)",
 	} {
-		if _, _, _, err := m.QueryReadOnly(ctx, s.ID, sql, 10, 5*time.Second); err == nil {
+		if _, _, _, err := m.QueryReadOnly(ctx, s.ID, sql, nil, 10, 5*time.Second); err == nil {
 			t.Errorf("%q ran", sql)
 		}
 	}
-	if _, _, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT pg_sleep(2)", 10, 200*time.Millisecond); err == nil {
+	if _, _, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT pg_sleep(2)", nil, 10, 200*time.Millisecond); err == nil {
 		t.Error("the time limit did not stop the statement")
 	}
 	// The session is usable afterwards, outside any transaction.
-	if _, rows, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT 1", 10, time.Second); err != nil || len(rows) != 1 {
+	if _, rows, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT 1", nil, 10, time.Second); err != nil || len(rows) != 1 {
 		t.Errorf("after: %v", err)
+	}
+	// Parameters are bound, not spliced into the text.
+	days, quote := "3", "it's"
+	_, rows, _, err = m.QueryReadOnlyParams(ctx, s.ID, "SELECT :days + 1, :q", map[string]*string{"days": &days, "q": &quote}, map[string]string{"days": "int"}, 10, time.Second)
+	if err != nil || *rows[0][0] != "4" || *rows[0][1] != "it's" {
+		t.Errorf("params: %v %v", rows, err)
 	}
 }
 
@@ -382,7 +388,7 @@ func TestExplainFromPostgres(t *testing.T) {
 	if err != nil || w.Analyzed || w.NotRun == "" || w.Root.Op != "Delete" {
 		t.Fatalf("write: %+v, %v", w, err)
 	}
-	_, rows, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT count(*) FROM explain_t", 1, time.Second)
+	_, rows, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT count(*) FROM explain_t", nil, 1, time.Second)
 	if err != nil || *rows[0][0] != "30000" {
 		t.Errorf("rows after: %v %v", rows, err)
 	}

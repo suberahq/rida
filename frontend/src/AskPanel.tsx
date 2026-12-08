@@ -4,10 +4,14 @@ import {
   AskStepState,
   ChatItemKind,
   onAskChat,
+  type BoardInfo,
   type ChatItemData,
   type ChatStateData,
   type SentRequestData,
 } from "./api";
+import { newTile } from "./BoardsView";
+import { BarList, ColumnChart, formatNumber, LineChart, pointsFrom, shapeOf, toNumber } from "./Charts";
+import { SqlCode } from "./SqlCode";
 import { StatePanel } from "./States";
 
 interface Props {
@@ -19,6 +23,10 @@ interface Props {
   onOpenSql: (sql: string) => void;
   onOpenSettings: () => void;
   onToast: (msg: string) => void;
+  /** A question started elsewhere, put in the box when n changes. */
+  draft?: { text: string; n: number } | null;
+  /** Called after a saved query is saved from the chat. */
+  onSavedQuery?: () => void;
 }
 
 /**
@@ -26,7 +34,16 @@ interface Props {
  * the model reads the schema and runs read-only queries, each shown as a
  * step, and proposes changes for the user to review and run.
  */
-export function AskPanel({ sessionId, focus, onClose, onOpenSql, onOpenSettings, onToast }: Props) {
+export function AskPanel({
+  sessionId,
+  focus,
+  onClose,
+  onOpenSql,
+  onOpenSettings,
+  onToast,
+  draft,
+  onSavedQuery,
+}: Props) {
   const [chat, setChat] = useState<ChatStateData | null>(null);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
@@ -61,7 +78,58 @@ export function AskPanel({ sessionId, focus, onClose, onOpenSql, onOpenSettings,
     };
   }, [sessionId]);
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [chat?.items.length, chat?.busy]);
+  // The chat stays at its end as it grows (a chart takes its size a moment
+  // after its step arrives), unless the user has scrolled up to read.
+  const body = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    pinned.current = true;
+    end.current?.scrollIntoView({ block: "end" });
+  }, [chat?.items.length, chat?.busy]);
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    // Only the user unpins it, by scrolling up with the wheel or dragging the
+    // scrollbar; scrolling back to the end pins it again.
+    let dragging = false;
+    const atEnd = () => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const onScroll = () => {
+      if (atEnd()) pinned.current = true;
+      else if (dragging) pinned.current = false;
+    };
+    const onWheel = (e: WheelEvent) => e.deltaY < 0 && (pinned.current = false);
+    const onDown = () => (dragging = true);
+    const onUp = () => (dragging = false);
+    const ro = new ResizeObserver(() => pinned.current && (el.scrollTop = el.scrollHeight));
+    for (const child of el.children) ro.observe(child);
+    const mo = new MutationObserver(() => {
+      ro.disconnect();
+      for (const child of el.children) ro.observe(child);
+    });
+    mo.observe(el, { childList: true });
+    el.addEventListener("scroll", onScroll);
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft.text);
+    const el = input.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(draft.text.length, draft.text.length);
+    }
+  }, [draft?.n]);
 
   async function send(message = text) {
     if (!chat || chat.busy || !message.trim()) return;
@@ -93,7 +161,7 @@ export function AskPanel({ sessionId, focus, onClose, onOpenSql, onOpenSettings,
         </button>
       </div>
 
-      <div className="ask-body" aria-live="polite">
+      <div className="ask-body" ref={body} aria-live="polite">
         {error && (
           <StatePanel
             icon="shield"
@@ -132,13 +200,11 @@ export function AskPanel({ sessionId, focus, onClose, onOpenSql, onOpenSettings,
             <Item
               key={i}
               item={it}
+              index={i}
+              chatId={chat?.id ?? ""}
               onOpenSql={onOpenSql}
-              onCopy={(sql) =>
-                navigator.clipboard.writeText(sql).then(
-                  () => onToast("SQL copied"),
-                  () => onToast("Could not copy"),
-                )
-              }
+              onToast={onToast}
+              onSaved={() => onSavedQuery?.()}
               onDismiss={() => setDismissed((d) => new Set(d).add(i))}
             />
           ),
@@ -205,29 +271,36 @@ function suggestions(focus: string): string[] {
   if (table)
     return [
       `What is in ${table}, and how much of it?`,
-      `Which columns of ${table} are mostly empty?`,
-      `What points at ${table}?`,
+      `How has ${table} grown, by week?`,
+      `Which rows of ${table} look wrong?`,
+      `Write a saved query for the newest ${table}`,
     ];
-  return ["Which tables are largest?", "How do the main tables relate?", "Are there tables without a primary key?"];
+  return [
+    "Which tables are largest?",
+    "How do the main tables relate?",
+    "Are there tables without a primary key?",
+    "Write a saved query I can run every week",
+  ];
 }
 
-function Item({
-  item,
-  onOpenSql,
-  onCopy,
-  onDismiss,
-}: {
+type ItemProps = {
   item: ChatItemData;
+  index: number;
+  chatId: string;
   onOpenSql: (sql: string) => void;
-  onCopy: (sql: string) => void;
+  onToast: (msg: string) => void;
+  onSaved: () => void;
   onDismiss: () => void;
-}) {
-  const [showSql, setShowSql] = useState(false);
+};
+
+function Item(props: ItemProps) {
+  const { item, onOpenSql, onToast, onDismiss } = props;
+  const copied = (ok: boolean) => onToast(ok ? "SQL copied" : "Could not copy");
   switch (item.kind) {
     case ChatItemKind.ItemUser:
       return <div className="ask-user">{item.text}</div>;
     case ChatItemKind.ItemAssistant:
-      return <div className="ask-answer">{renderText(item.text)}</div>;
+      return <div className="ask-answer">{renderText(item.text, copied)}</div>;
     case ChatItemKind.ItemError:
       return (
         <div className="ask-error" role="alert">
@@ -235,47 +308,19 @@ function Item({
         </div>
       );
     case ChatItemKind.ItemStep:
-      return <Step item={item} />;
+      return <Step {...props} />;
+    case ChatItemKind.ItemSavedQuery:
+      return <DraftCard {...props} />;
     case ChatItemKind.ItemProposal:
       return (
         <div className="ask-proposal">
           <span className="ask-proposal-title">Proposed change · needs your review</span>
           {item.text && <span>{item.text}</span>}
-          <div className="ask-proposal-facts">
-            <span>
-              <span className="muted">Check</span>
-              <br />
-              {item.checked ? (
-                <span className="ok">Planned without errors</span>
-              ) : item.unchecked ? (
-                <span className="warn" title={item.checkDetail}>
-                  Not checked
-                </span>
-              ) : (
-                <span className="bad" title={item.checkDetail}>
-                  Failed
-                </span>
-              )}
-            </span>
-            <span>
-              <span className="muted">Runs</span>
-              <br />
-              <b>Only when you run it</b>
-            </span>
-          </div>
-          {!item.checked && item.checkDetail && (
-            <span className={item.unchecked ? "muted" : "ask-check-error m"}>{item.checkDetail}</span>
-          )}
-          {showSql && <pre className="ask-sql m">{item.sql}</pre>}
+          <SqlCode sql={item.sql} onCopied={copied} />
+          <Check item={item} runs="Only when you run it" />
           <div className="ask-actions">
             <button className="btn primary" onClick={() => onOpenSql(item.sql)}>
               Open in a query tab
-            </button>
-            <button className="btn" onClick={() => setShowSql((x) => !x)} aria-expanded={showSql}>
-              {showSql ? "Hide SQL" : "Show SQL"}
-            </button>
-            <button className="btn" onClick={() => onCopy(item.sql)}>
-              Copy
             </button>
             <button className="btn" onClick={onDismiss}>
               Dismiss
@@ -287,19 +332,170 @@ function Item({
   return null;
 }
 
-/** A tool step; one that ran SQL opens to show it and the rows it read. */
-function Step({ item }: { item: ChatItemData }) {
+/** Whether a proposal's plan checked out, and when it runs. */
+function Check({ item, runs }: { item: ChatItemData; runs: string }) {
+  return (
+    <>
+      <div className="ask-proposal-facts">
+        <span>
+          <span className="muted">Check</span>
+          <br />
+          {item.checked ? (
+            <span className="ok">Planned without errors</span>
+          ) : item.unchecked ? (
+            <span className="warn" title={item.checkDetail}>
+              Not checked
+            </span>
+          ) : (
+            <span className="bad" title={item.checkDetail}>
+              Failed
+            </span>
+          )}
+        </span>
+        <span>
+          <span className="muted">Runs</span>
+          <br />
+          <b>{runs}</b>
+        </span>
+      </div>
+      {!item.checked && item.checkDetail && (
+        <span className={item.unchecked ? "muted" : "ask-check-error m"}>{item.checkDetail}</span>
+      )}
+    </>
+  );
+}
+
+/** A saved query the model wrote: saved only when the user says so. */
+function DraftCard({ item, index, chatId, onOpenSql, onToast, onSaved, onDismiss }: ItemProps) {
+  const d = item.draft!;
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    setSaving(true);
+    try {
+      const q = await api.ask.saveDraft(chatId, index);
+      onToast(`Saved to ${q.path}`);
+      onSaved();
+    } catch (e) {
+      onToast(`Not saved: ${String(e).replace(/^Error: /, "")}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="ask-proposal ask-draft">
+      <span className="ask-proposal-title">
+        {d.savedPath
+          ? "Saved query · saved"
+          : d.replacePath
+            ? "Saved query · changes one you have"
+            : "Saved query · ready to save"}
+      </span>
+      <span className="strong">{d.name}</span>
+      {d.description && <span>{d.description}</span>}
+      {d.params.length > 0 && (
+        <span className="ask-params">
+          {d.params.map((p) => (
+            <span key={p.name} className="ask-param m" title={p.choices.length > 0 ? p.choices.join(" | ") : undefined}>
+              :{p.name}
+              {p.type && <span className="muted"> {p.type}</span>}
+              {(p.default || p.choices[0]) && <span className="muted"> = {p.default || p.choices[0]}</span>}
+            </span>
+          ))}
+        </span>
+      )}
+      <SqlCode sql={item.sql} onCopied={(ok) => onToast(ok ? "SQL copied" : "Could not copy")} />
+      <Check item={item} runs={d.writes ? "Changes data, when you run it" : "Reads only, when you run it"} />
+      <span className="muted m">
+        {d.savedPath
+          ? d.savedPath
+          : d.replacePath
+            ? `Replaces ${d.replacePath}`
+            : `New file in ${d.folder ? `${d.folder}/` : "the top folder"}`}
+      </span>
+      <div className="ask-actions">
+        {d.savedPath ? (
+          <>
+            <AddToBoard query={d.savedPath} onToast={onToast} />
+            <button className="btn" onClick={save} disabled={saving}>
+              Save again
+            </button>
+          </>
+        ) : (
+          <button className="btn primary" onClick={save} disabled={saving || (!item.checked && !item.unchecked)}>
+            {d.replacePath ? "Save over it" : "Save"}
+          </button>
+        )}
+        <button className="btn" onClick={() => onOpenSql(item.sql)}>
+          Open in a query tab
+        </button>
+        {!d.savedPath && (
+          <button className="btn" onClick={onDismiss}>
+            Dismiss
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Adds a saved query to a board as a tile. */
+function AddToBoard({ query, onToast }: { query: string; onToast: (msg: string) => void }) {
+  const [boards, setBoards] = useState<BoardInfo[] | null>(null);
+  useEffect(() => {
+    api.boards
+      .list()
+      .then((l) => setBoards(l.boards.filter((b) => !b.error)))
+      .catch(() => setBoards([]));
+  }, []);
+  if (!boards || boards.length === 0) return null;
+  return (
+    <select
+      className="input ask-board-pick"
+      aria-label="Add to board"
+      value=""
+      onChange={async (e) => {
+        const path = e.target.value;
+        try {
+          const b = await api.boards.get(path);
+          if (b.tiles.some((t) => t.query === query)) {
+            onToast(`It is on ${b.name} already`);
+            return;
+          }
+          await api.boards.save({ ...b, tiles: [...b.tiles, newTile(query)] });
+          onToast(`Added to ${b.name}`);
+        } catch (err) {
+          onToast(`Not added: ${String(err).replace(/^Error: /, "")}`);
+        }
+      }}
+    >
+      <option value="" disabled>
+        Add to board…
+      </option>
+      {boards.map((b) => (
+        <option key={b.path} value={b.path}>
+          {b.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * A tool step. A query it ran shows its result right away, as a chart when
+ * the rows have that shape, and opens to show its SQL.
+ */
+function Step({ item, onOpenSql, onToast, onSaved }: ItemProps) {
   const [open, setOpen] = useState(false);
-  const canOpen = item.sql !== "" || item.state === AskStepState.AskStepFailed;
+  const [saving, setSaving] = useState(false);
+  const failed = item.state === AskStepState.AskStepFailed;
+  const canOpen = item.sql !== "" || failed;
   const head = (
     <>
       <StepIcon state={item.state} />
       <span className="m ask-step-what">
         <span className="ask-tool">{item.tool}</span> <span className="muted">{item.summary}</span>
       </span>
-      <span className={`ask-step-detail${item.state === AskStepState.AskStepFailed ? " bad" : " muted"}`}>
-        {item.state === AskStepState.AskStepFailed ? "Failed" : item.detail}
-      </span>
+      <span className={`ask-step-detail${failed ? " bad" : " muted"}`}>{failed ? "Failed" : item.detail}</span>
     </>
   );
   return (
@@ -313,34 +509,226 @@ function Step({ item }: { item: ChatItemData }) {
       )}
       {open && (
         <div className="ask-step-more">
-          {item.sql && <pre className="ask-sql m">{item.sql}</pre>}
-          {item.state === AskStepState.AskStepFailed && <span className="bad">{item.detail}</span>}
-          {item.columns.length > 0 && (
-            <div className="ask-rows">
-              <table className="m">
-                <thead>
-                  <tr>
-                    {item.columns.map((c, i) => (
-                      <th key={i}>{c}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {item.rows.map((r, i) => (
-                    <tr key={i}>
-                      {r.map((v, j) => (
-                        <td key={j} className={v === null ? "muted" : undefined}>
-                          {v === null ? "NULL" : v.length > 80 ? v.slice(0, 80) + "…" : v}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {item.sql && <SqlCode sql={item.sql} onCopied={(ok) => onToast(ok ? "SQL copied" : "Could not copy")} />}
+          {failed && <span className="bad">{item.detail}</span>}
+          {item.sql && (
+            <div className="ask-actions">
+              <button className="btn small" onClick={() => onOpenSql(item.sql)}>
+                Open in a query tab
+              </button>
+              <button className="btn small" onClick={() => setSaving(true)}>
+                Save as a saved query…
+              </button>
             </div>
           )}
         </div>
       )}
+      {item.columns.length > 0 && !failed && <Result item={item} />}
+      {saving && (
+        <SaveAsDialog
+          sql={item.sql}
+          name={item.summary}
+          onClose={() => setSaving(false)}
+          onToast={onToast}
+          onSaved={(path) => {
+            setSaving(false);
+            onToast(`Saved to ${path}`);
+            onSaved();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Rows a step read: a chart when they have that shape, else a table, with a switch. */
+function Result({ item }: { item: ChatItemData }) {
+  const shape = shapeOf(item.columns.length, item.rows);
+  const chartable = shape !== "table";
+  const [table, setTable] = useState(false);
+  const points = chartable && shape !== "number" ? pointsFrom(item.rows) : [];
+  const label = item.summary || "Result";
+  let chart: React.ReactNode = null;
+  if (shape === "number") {
+    const v = toNumber(item.rows[0][0]);
+    chart = (
+      <div className="ask-number">
+        <span className="ask-number-value">{v === null ? item.rows[0][0] : formatNumber(v)}</span>
+        <span className="muted">{item.columns[0]}</span>
+      </div>
+    );
+  } else if (shape === "line") chart = <LineChart points={points} label={label} height={170} />;
+  else if (shape === "bars") chart = <ColumnChart points={points} label={label} height={170} />;
+  else if (shape === "list") chart = <BarList points={points} />;
+  return (
+    <div className="ask-result">
+      {chartable && shape !== "number" && (
+        <div className="segmented ask-result-switch" role="group" aria-label="Show as">
+          <button aria-pressed={!table} onClick={() => setTable(false)}>
+            Chart
+          </button>
+          <button aria-pressed={table} onClick={() => setTable(true)}>
+            Table
+          </button>
+        </div>
+      )}
+      {chartable && !table ? (
+        chart
+      ) : (
+        <div className="ask-rows">
+          <table className="m">
+            <thead>
+              <tr>
+                {item.columns.map((c, i) => (
+                  <th key={i}>{c}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {item.rows.slice(0, 50).map((r, i) => (
+                <tr key={i}>
+                  {r.map((v, j) => (
+                    <td key={j} className={v === null ? "muted" : toNumber(v) !== null ? "num" : undefined}>
+                      {v === null ? "NULL" : v.length > 80 ? v.slice(0, 80) + "…" : v}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {item.rows.length > 50 && (
+            <span className="muted ask-rows-more">
+              First 50 of {item.rows.length} rows; open it in a query tab for all of them.
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Saves a query a step ran as a saved query, named by the user. */
+function SaveAsDialog({
+  sql,
+  name: initial,
+  onClose,
+  onToast,
+  onSaved,
+}: {
+  sql: string;
+  name: string;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+  onSaved: (path: string) => void;
+}) {
+  const [name, setName] = useState(initial.charAt(0).toUpperCase() + initial.slice(1));
+  const [folder, setFolder] = useState("");
+  const [description, setDescription] = useState("");
+  const [folders, setFolders] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [path, setPath] = useState("");
+  useEffect(() => {
+    api.savedQueries
+      .list()
+      .then((l) => setFolders(l.folders))
+      .catch(() => {});
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+  async function save() {
+    try {
+      const q = await api.savedQueries.save(
+        {
+          path: "",
+          folder: folder.trim(),
+          name: name.trim(),
+          description: description.trim(),
+          tags: [],
+          params: [],
+          sql,
+          changed: "",
+          favorite: false,
+          lastRun: null,
+        },
+        "",
+      );
+      setPath(q.path);
+    } catch (e) {
+      setError(String(e).replace(/^Error: /, ""));
+    }
+  }
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form
+        className="modal board-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Save as a saved query"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim() && !path) save();
+        }}
+      >
+        <span className="ai-h">{path ? "Saved" : "Save as a saved query"}</span>
+        {path ? (
+          <>
+            <span className="m">{path}</span>
+            <span className="muted">Run it from Saved, or show it on a board.</span>
+            <div className="provider-actions">
+              <AddToBoard query={path} onToast={onToast} />
+              <span className="spacer" />
+              <button type="button" className="btn primary" onClick={() => onSaved(path)}>
+                Done
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <label className="field">
+              <span>Name</span>
+              <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>
+                Description <span className="muted">optional</span>
+              </span>
+              <input className="input" value={description} onChange={(e) => setDescription(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>
+                Folder <span className="muted">empty for the top</span>
+              </span>
+              <input
+                className="input m"
+                list="ask-save-folders"
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+              />
+              <datalist id="ask-save-folders">
+                {folders.map((f) => (
+                  <option key={f} value={f} />
+                ))}
+              </datalist>
+            </label>
+            <SqlCode sql={sql} />
+            {error && (
+              <div className="alert" role="alert">
+                {error}
+              </div>
+            )}
+            <div className="provider-actions">
+              <span className="spacer" />
+              <button type="button" className="btn" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary" disabled={!name.trim()}>
+                Save
+              </button>
+            </div>
+          </>
+        )}
+      </form>
     </div>
   );
 }
@@ -367,19 +755,16 @@ function StepIcon({ state }: { state: AskStepState }) {
 }
 
 /**
- * renderText shows a model's answer: paragraphs, lists, code blocks, and
- * **bold** and `code` inside lines. It builds elements, never HTML.
+ * renderText shows a model's answer: paragraphs, headings, lists, tables,
+ * SQL blocks with a Copy button, and **bold** and `code` inside lines. It
+ * builds elements, never HTML.
  */
-export function renderText(text: string): React.ReactNode[] {
+export function renderText(text: string, onCopied?: (ok: boolean) => void): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   const blocks = text.split(/```[a-zA-Z]*\n?/);
   blocks.forEach((block, bi) => {
     if (bi % 2 === 1) {
-      out.push(
-        <pre key={`c${bi}`} className="ask-sql m">
-          {block.replace(/\n$/, "")}
-        </pre>,
-      );
+      out.push(<SqlCode key={`c${bi}`} sql={block.replace(/\n$/, "")} onCopied={onCopied} />);
       return;
     }
     block
@@ -389,6 +774,40 @@ export function renderText(text: string): React.ReactNode[] {
       .forEach((para, pi) => {
         const lines = para.split("\n");
         const key = `p${bi}-${pi}`;
+        if (lines.length >= 2 && lines.every((l) => /^\s*\|.*\|\s*$/.test(l)) && /^[\s|:-]+$/.test(lines[1])) {
+          const cells = (l: string) =>
+            l
+              .trim()
+              .replace(/^\||\|$/g, "")
+              .split("|")
+              .map((c) => c.trim());
+          const head = cells(lines[0]);
+          out.push(
+            <div key={key} className="ask-rows ask-md-table">
+              <table>
+                <thead>
+                  <tr>
+                    {head.map((h, hi) => (
+                      <th key={hi}>{inline(h)}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.slice(2).map((l, li) => (
+                    <tr key={li}>
+                      {cells(l).map((c, ci) => (
+                        <td key={ci} className={/^[-+]?[\d,.]+%?$/.test(c) ? "num" : undefined}>
+                          {inline(c)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>,
+          );
+          return;
+        }
         if (lines.every((l) => /^\s*([-*]|\d+\.)\s+/.test(l))) {
           const ordered = /^\s*\d+\./.test(lines[0]);
           const items = lines.map((l, li) => <li key={li}>{inline(l.replace(/^\s*([-*]|\d+\.)\s+/, ""))}</li>);
@@ -400,7 +819,7 @@ export function renderText(text: string): React.ReactNode[] {
             {lines.map((l, li) => (
               <span key={li}>
                 {li > 0 && <br />}
-                {inline(l.replace(/^#+\s+/, ""))}
+                {/^#+\s+/.test(l) ? <b>{inline(l.replace(/^#+\s+/, ""))}</b> : inline(l)}
               </span>
             ))}
           </p>,

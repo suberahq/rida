@@ -68,6 +68,12 @@ func main() {
 		os.Exit(1)
 	}
 	saved := store.NewSavedQueries(queriesDir, queriesShown, dir)
+	boardsDir, boardsShown, err := store.DefaultBoardsDir()
+	if err != nil {
+		log.Error("find the boards folder", "err", err)
+		os.Exit(1)
+	}
+	boards := store.NewBoards(boardsDir, boardsShown)
 	settingsFile, err := store.NewSettingsFile(dir)
 	if err != nil {
 		log.Error("open settings", "err", err)
@@ -89,6 +95,7 @@ func main() {
 		Logger:     log,
 	})
 	ask := newAskService(mgr, aiSettings, recorder, func(c ChatState) { app.Event.Emit(EventAskChat, c) }, log)
+	ask.saved, ask.boards = saved, boards
 	bench := newBenchService(mgr, func() { app.Quit() })
 	imports := &ImportService{mgr: mgr, history: recorder}
 	settings.onBlocked = func(n int) { app.Event.Emit(EventCloseBlocked, n) }
@@ -104,7 +111,8 @@ func main() {
 			}),
 			application.NewService(&QueryService{mgr: mgr, history: recorder}),
 			application.NewService(&HistoryService{h: history}),
-			application.NewService(&SavedService{s: saved}),
+			application.NewService(&SavedService{s: saved, boards: boards}),
+			application.NewService(&BoardService{boards: boards, saved: saved, mgr: mgr, history: recorder}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),
 			application.NewService(imports),
 			application.NewService(&CellService{}),

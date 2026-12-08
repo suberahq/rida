@@ -1,15 +1,16 @@
 import { Browser } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
 import { api, Density, OnLaunch, Theme, type About, type Settings } from "./api";
-import { AISettings } from "./AISettings";
+import { AISettings, MaskingSettings } from "./AISettings";
 import { ACCENTS, useSettings, useUpdateSettings } from "./settings";
 import { MOD } from "./TabView";
 
-type Page = "general" | "ai" | "shortcuts" | "about";
+type Page = "general" | "ai" | "masking" | "shortcuts" | "about";
 
 const PAGES: { page: Page; label: string }[] = [
   { page: "general", label: "General" },
   { page: "ai", label: "AI" },
+  { page: "masking", label: "Column masking" },
   { page: "shortcuts", label: "Keyboard shortcuts" },
   { page: "about", label: "About" },
 ];
@@ -360,7 +361,9 @@ export function SettingsView({
           ))}
         </nav>
         {page === "ai" && !q ? (
-          <AISettings active={active} sessionId={sessionId} />
+          <AISettings active={active} onOpenMasking={() => setPage("masking")} />
+        ) : page === "masking" && !q ? (
+          <MaskingSettings active={active} sessionId={sessionId} />
         ) : (
           <main className="settings-main">
             {error && (

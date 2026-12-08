@@ -24,8 +24,8 @@ func (c *pgConn) Lookup(ctx context.Context, sel driver.Select) ([]driver.Column
 // QueryReadOnly runs one statement through the extended protocol, which
 // takes a single statement only: sql cannot end the read-only transaction
 // and go on.
-func (c *pgConn) QueryReadOnly(ctx context.Context, sql string, maxRows int, timeout time.Duration) ([]driver.Column, [][]*string, bool, error) {
-	return c.readOnly(ctx, fmt.Sprintf("%dms", timeout.Milliseconds()), sql, nil, maxRows)
+func (c *pgConn) QueryReadOnly(ctx context.Context, sql string, args []any, maxRows int, timeout time.Duration) ([]driver.Column, [][]*string, bool, error) {
+	return c.readOnly(ctx, fmt.Sprintf("%dms", timeout.Milliseconds()), sql, args, maxRows)
 }
 
 // readOnly runs sql in a read-only transaction limited to timeout, keeping

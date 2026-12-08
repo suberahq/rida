@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -232,7 +233,7 @@ func TestAskEndToEnd(t *testing.T) {
 	}
 
 	// Nothing changed, and the read is in history as Ask Rida's.
-	_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, "SELECT count(*) FROM ask_people WHERE n > 0", 1, time.Second)
+	_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, "SELECT count(*) FROM ask_people WHERE n > 0", nil, 1, time.Second)
 	if err != nil || *rows[0][0] != "2" {
 		t.Errorf("rows after: %v %v", rows, err)
 	}
@@ -294,5 +295,124 @@ func TestSuggestMasks(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "customers.name,customers.phone_number" {
 		t.Errorf("suggested %v", names)
+	}
+}
+
+// TestAskSavedQueries has a scripted model read the saved queries and write
+// one; it is a file only once the user saves it, and moving it later keeps
+// the boards that show it.
+func TestAskSavedQueries(t *testing.T) {
+	if os.Getenv("RIDA_TEST_PG") != "1" {
+		t.Skip("set RIDA_TEST_PG=1 to test against PostgreSQL")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := newHistoryRecorder(nil, func(store.HistoryEntry) {}, logger)
+	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+	sess, err := mgr.Connect(ctx, "postgres", driver.ConnConfig{Host: "localhost", Port: 5432, Database: "rida", User: "rida", Password: "rida", Options: map[string]string{"sslmode": "disable"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries := filepath.Join(dir, "queries")
+	_ = os.MkdirAll(queries, 0o755)
+	_ = os.WriteFile(filepath.Join(queries, "series.sql"), []byte("-- name: Series\n-- param: n int = 3\nSELECT g FROM generate_series(1, :n) g"), 0o644)
+	saved := store.NewSavedQueries(queries, "~/rida/queries", dir)
+	boards := store.NewBoards(filepath.Join(dir, "boards"), "~/rida/boards")
+
+	aiFile, _ := store.NewAIFile(dir)
+	_ = aiFile.Save(store.AISettings{
+		Providers: []store.AIProvider{{ID: "l", Name: "Ollama", Kind: store.AIOllama, Model: "m"}},
+		Context:   store.AIContext{RecentQueries: false},
+	})
+	model := &scripted{steps: []ai.Response{
+		call("1", "list_saved_queries", `{}`),
+		call("2", "propose_saved_query", `{"name":"Bad","sql":"SELECT nope FROM nowhere"}`),
+		call("3", "propose_saved_query", `{"name":"Recent series","description":"Numbers up to n.","folder":"reports","sql":"SELECT g FROM generate_series(1, :n) g WHERE g > :min","params":[{"name":"n","type":"int","default":"10"},{"name":":min","type":"int"}]}`),
+		call("4", "propose_saved_query", `{"name":"Series","sql":"SELECT 1","replace":"gone.sql"}`),
+		{Stop: ai.StopEnd, Message: ai.Message{Role: ai.RoleAssistant, Text: "Saved query ready."}},
+	}}
+	aiSvc := newAIService(aiFile, &store.MemorySecrets{})
+	aiSvc.newClient = func(ai.Config) (ai.Client, error) { return model, nil }
+	states := make(chan ChatState, 64)
+	ask := newAskService(mgr, aiSvc, r, func(c ChatState) { states <- c }, logger)
+	ask.saved, ask.boards = saved, boards
+
+	chat, err := ask.Start(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ask.Send(chat.ID, "Keep a query for recent numbers", ""); err != nil {
+		t.Fatal(err)
+	}
+	var final ChatState
+	for final.ID == "" {
+		select {
+		case st := <-states:
+			if !st.Busy && len(st.Items) > 1 {
+				final = st
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the chat did not finish")
+		}
+	}
+	results := map[string]ai.ToolResult{}
+	for _, req := range model.got {
+		for _, m := range req.Messages {
+			for _, tr := range m.ToolResults {
+				results[tr.CallID] = tr
+			}
+		}
+	}
+	// It sees names and parameters, but not SQL the user does not share.
+	if c := results["1"].Content; !strings.Contains(c, "series.sql: Series") || !strings.Contains(c, ":n int = 3") || strings.Contains(c, "generate_series") {
+		t.Errorf("list: %s", c)
+	}
+	if c := results["2"].Content; !strings.Contains(c, "Planning it failed") {
+		t.Errorf("bad draft: %s", c)
+	}
+	if !results["4"].IsError {
+		t.Error("replacing a missing query was not refused")
+	}
+	var draftAt int = -1
+	for i, it := range final.Items {
+		if it.Kind == ItemSavedQuery && it.Draft.Name == "Recent series" {
+			draftAt = i
+		}
+	}
+	if draftAt < 0 {
+		t.Fatalf("no draft in %+v", final.Items)
+	}
+	d := final.Items[draftAt]
+	if !d.Checked || d.Draft.Writes || len(d.Draft.Params) != 2 || d.Draft.Params[1].Name != "min" {
+		t.Errorf("draft %+v %+v", d, d.Draft)
+	}
+	// Not a file until the user saves it.
+	if list, _ := saved.List(); len(list.Queries) != 1 {
+		t.Errorf("saved before the user chose: %d", len(list.Queries))
+	}
+	q, err := ask.SaveDraft(chat.ID, draftAt)
+	if err != nil || q.Path != "reports/recent-series.sql" || q.Params[0].Default != "10" {
+		t.Fatalf("saved %+v %v", q, err)
+	}
+	// Saving again writes over it rather than making a copy.
+	if q2, err := ask.SaveDraft(chat.ID, draftAt); err != nil || q2.Path != q.Path {
+		t.Errorf("again %+v %v", q2, err)
+	}
+
+	// Moving it to another folder keeps the boards that show it.
+	if _, err := boards.Save(store.Board{Name: "B", Tiles: []store.BoardTile{{Query: q.Path}, {Query: "series.sql"}}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &SavedService{s: saved, boards: boards}
+	q.Folder = "kept"
+	moved, err := svc.Save(q, q.Path)
+	if err != nil || moved.Path != "kept/recent-series.sql" {
+		t.Fatalf("moved %+v %v", moved, err)
+	}
+	b, _ := boards.Load("b.yaml")
+	if b.Tiles[0].Query != "kept/recent-series.sql" || b.Tiles[1].Query != "series.sql" {
+		t.Errorf("board tiles %+v", b.Tiles)
 	}
 }

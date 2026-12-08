@@ -30,8 +30,9 @@ The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
 Rida is early. It works with **PostgreSQL** today. Ask Rida answers
-questions about your data with the model you choose; agents with guarded
-access come next; see [What's next](#whats-next).
+questions about your data with the model you choose, draws what it finds as
+charts, and writes saved queries you keep; agents with guarded access come
+next; see [What's next](#whats-next).
 
 ## Contents
 
@@ -107,7 +108,8 @@ estimates.
 Save a query with a name, description, tags and typed parameters, with
 defaults or a list of choices. Find it by name, tag, table or SQL text with
 <kbd>⌘ P</kbd>, run it, explain it or open it in the editor. Rida remembers
-when each one last ran, and how long it took.
+when each one last ran, and how long it took. Ask Rida can write one for you,
+with its parameters, and any query it runs can be saved in two clicks.
 
 ### See the whole schema
 
@@ -148,6 +150,38 @@ in one transaction, so all of them apply or none do. If another session holds
 the table, Rida gives up after a few seconds instead of queueing behind it.
 On a production connection Rida shows the change but does not run it: copy it
 or save it as a migration file for your usual review.
+
+### Boards
+
+<img src="docs/screenshots/boards.png" alt="The Shop overview board: four numbers compared with the period before, revenue by day as a line, top customers, unpaid orders as a table and orders by status as bars, with shared parameters above" width="900">
+
+A board shows saved queries side by side, under **Boards**. Each tile is a
+saved query, run in a read-only transaction and shown from the shape of its
+rows: one value as a number (a second column is the value before, to
+compare with), dates and values as a line, a few labels and values as bars
+or a ranked list, and anything else as a table. Parameters with the same
+name are filled once above the tiles, and the board runs again every few
+minutes while it is shown. A tile can carry an alert limit, and say that
+lower is better, as for a refund rate.
+
+Boards are plain files in `~/rida/boards`, so they are shared and reviewed
+like the queries. Renaming or moving a saved query updates the boards that
+show it.
+
+```yaml
+name: Shop overview
+refresh: 5m
+params:
+  days: "30"
+tiles:
+  - query: paid-revenue.sql
+    prefix: €
+  - query: unpaid-count.sql
+    alert_above: 25
+  - query: revenue-by-day.sql
+    show: line
+    size: large
+```
 
 ### Edit rows, and see what fails before it runs
 
@@ -226,13 +260,31 @@ masked.
 
 ### Ask Rida
 
-<img src="docs/screenshots/ask-rida.png" alt="Ask Rida beside the orders table: it described two tables, ran two read-only queries, and proposed an UPDATE for review" width="900">
+<img src="docs/screenshots/ask-results.png" alt="Ask Rida answering how paid revenue moved by week: the query it ran, with its SQL colored and a Copy button, and its 13 rows drawn as a line" width="900">
 
 Press **Ask Rida** and ask about your data, or describe a change. It reads the
-tables it needs and answers from read-only queries, each shown as a step you
-can open to see its SQL and rows. It never writes: a change comes back as one
-statement, already checked by the database's planner, that you open in a
-query tab, review and run yourself.
+tables it needs and answers from read-only queries, and you see each one as it
+runs:
+
+- **Results as charts.** Rows with a date and a number are drawn as a line,
+  a few labels and numbers as bars, one value as a number; anything else is a
+  table. Switch any chart to its table.
+- **Every query in reach.** Open a step to see its SQL, colored, with **Copy**,
+  **Open in a query tab** and **Save as a saved query**. SQL in answers has a
+  Copy button too, and answers can hold tables.
+- **Saved queries it writes.** Ask for a query to keep, such as "a weekly
+  revenue report I can run again", and Ask Rida writes a saved query: a name,
+  a description, and `:parameters` with types, defaults and choices. The
+  database plans it before you see it. **Save** writes the file; then add it
+  to a board from the same card. It can read your saved queries to reuse or
+  change one, and changing one is shown as a replacement you approve.
+- **Changes you run.** It never writes: a change comes back as one statement,
+  already checked by the database's planner, that you open in a query tab,
+  review and run yourself.
+
+<img src="docs/screenshots/ask-saved-query.png" alt="A saved query Ask Rida wrote, with :weeks and :currency parameters, planned without errors and ready to save, above its answer with a table of orders by status" width="900">
+
+<img src="docs/screenshots/ask-rida.png" alt="Ask Rida beside the orders table: it described two tables, ran two read-only queries, and proposed an UPDATE for review" width="900">
 
 Its queries run in a read-only transaction with a 10 second limit and at
 most 200 rows, and functions that act outside a transaction (ending
@@ -251,21 +303,28 @@ Rida hosts no models; you choose where requests go, under **Settings → AI**:
 - **Production stays local.** Production connections use only models on this
   computer, unless you allow any provider.
 - **What is sent.** Table and column names and types always; keys, indexes
-  and constraints, and your recent queries, unless you turn them off. Rows
+  and constraints, and your recent queries, unless you turn them off. When
+  Ask Rida lists your saved queries it sees their names, descriptions and
+  parameters, and their SQL only while recent queries are on. Rows
   Ask Rida reads go to models on your computer, and to cloud providers only
   when you turn that on.
-- **Masked columns** are replaced on your computer before anything is sent,
-  wherever they appear: with a stable fake value (the same input always
-  gives the same fake, so values can still be compared), with stars, or
-  with the type only. **Mask a column…** suggests columns that look like
-  emails, names, phone numbers, addresses, payment details or secrets, and
-  shows one real value beside what a model would see. Fakes come from a
-  key made each time Rida starts, so they cannot be turned back into
-  values by guessing.
 - **Last request sent** shows what went to the model, part by part, and the
   exact text.
 
-<img src="docs/screenshots/mask-column.png" alt="The Mask a column dialog: customers.email suggested as an email address, a real value beside the fake one a model sees" width="440"> <img src="docs/screenshots/add-provider.png" alt="The Add an AI provider dialog for an OpenAI-compatible gateway, with a passed test" width="440">
+<img src="docs/screenshots/add-provider.png" alt="The Add an AI provider dialog for an OpenAI-compatible gateway, with a passed test" width="440">
+
+<img src="docs/screenshots/column-masking.png" alt="Settings, Column masking: two masked columns and how each is replaced, and customers.name suggested as a person's name" width="900">
+
+**Settings → Column masking** lists the columns replaced on your computer
+before anything is sent, wherever they appear: with a stable fake value
+(the same input always gives the same fake, so values can still be
+compared), with stars, or with the type only. It suggests columns whose
+names look like emails, names, phone numbers, addresses, payment details or
+secrets, and **Preview** shows one real value beside what a model would
+see. Fakes come from a key made each time Rida starts, so they cannot be
+turned back into values by guessing.
+
+<img src="docs/screenshots/mask-column.png" alt="The Mask a column dialog: customers.email suggested as an email address, a real value beside the fake one a model sees" width="440">
 
 ### Settings
 

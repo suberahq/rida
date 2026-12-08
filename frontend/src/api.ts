@@ -3,6 +3,7 @@
 import { Events } from "@wailsio/runtime";
 import * as AISvc from "../bindings/github.com/suberahq/rida/cmd/app/aiservice";
 import * as AskSvc from "../bindings/github.com/suberahq/rida/cmd/app/askservice";
+import * as BoardSvc from "../bindings/github.com/suberahq/rida/cmd/app/boardservice";
 import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
 import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
 import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
@@ -19,6 +20,9 @@ import type {
   AISettingsView,
   ChatItem,
   ChatState,
+  SavedDraft,
+  TileParam,
+  TileResult,
   MaskSample,
   MaskSuggestion,
   SentRequest,
@@ -102,6 +106,9 @@ import { StepState } from "../bindings/github.com/suberahq/rida/internal/core/mo
 import type {
   AIProvider,
   AISettings,
+  Board,
+  BoardInfo,
+  BoardTile,
   Connection,
   HistoryEntry,
   SavedList,
@@ -111,6 +118,8 @@ import type {
 import {
   AIKind,
   MaskMode,
+  TileShow,
+  TileSize,
   Accent,
   Density,
   Environment,
@@ -463,6 +472,31 @@ export const api = {
   /** Starts sql with each :name in it sent as values[name]; null is NULL. */
   runParams: (sessionId: string, sql: string, values: Record<string, string | null>, types: Record<string, string>) =>
     Queries.RunParams(sessionId, sql, values, types),
+  boards: {
+    list: async () => {
+      const l = await BoardSvc.List();
+      return { dir: l.dir, boards: l.boards ?? [] };
+    },
+    get: async (path: string) => boardData(await BoardSvc.Get(path)),
+    /** Writes a board, as a new file when its path is empty. */
+    save: async (b: BoardData) => boardData(await BoardSvc.Save(b)),
+    delete: (path: string) => BoardSvc.Delete(path),
+    /** The parameters of the board's saved queries, each name once. */
+    params: async (queries: string[]): Promise<TileParamData[]> =>
+      ((await BoardSvc.Params(queries)) ?? []).map((p) => ({ ...p, choices: p.choices ?? [] })),
+    /** Runs a tile's saved query read-only; a run by the timer stays out of history. */
+    runTile: (sessionId: string, query: string, values: Record<string, string>, byTimer: boolean) => {
+      const p = BoardSvc.RunTile(sessionId, query, values, byTimer);
+      const out = p.then((r: TileResult): TileResultData => ({
+        ...r,
+        params: (r.params ?? []).map((x) => ({ ...x, choices: x.choices ?? [] })),
+        columns: r.columns ?? [],
+        rows: (r.rows ?? []).map((row) => row ?? []),
+      })) as Promise<TileResultData> & { cancel: () => void };
+      out.cancel = () => p.cancel();
+      return out;
+    },
+  },
   savedQueries: {
     list: async (): Promise<SavedQueries> => {
       const l: SavedList = await SavedSvc.List();
@@ -498,6 +532,8 @@ export const api = {
       const [r, ok] = await AskSvc.LastSent();
       return ok ? { ...r, parts: r.parts ?? [] } : null;
     },
+    /** Saves the saved query the model wrote in a chat item; saving again writes over it. */
+    saveDraft: async (chatId: string, item: number) => savedData(await AskSvc.SaveDraft(chatId, item)),
     /** Columns that look personal or secret and are not masked yet. */
     suggestMasks: async (sessionId: string) => (await AskSvc.SuggestMasks(sessionId)) ?? [],
     /** Reads one value of a column, read-only, and masks it as a model would see it. */
@@ -611,13 +647,34 @@ export function onTestProgress(l: (testId: string, steps: TestStep[]) => void): 
   return Events.On(ConnectionTest, (ev) => l(ev.data.testId, ev.data.steps ?? []));
 }
 
-export type ChatItemData = Omit<ChatItem, "columns" | "rows"> & { columns: string[]; rows: (string | null)[][] };
+export type SavedDraftData = Omit<SavedDraft, "tags" | "params"> & { tags: string[]; params: SavedParamData[] };
+export type ChatItemData = Omit<ChatItem, "columns" | "rows" | "draft"> & {
+  columns: string[];
+  rows: (string | null)[][];
+  draft: SavedDraftData | null;
+};
 export type ChatStateData = Omit<ChatState, "items"> & { items: ChatItemData[] };
 export type AISettingsData = Omit<AISettingsView, "providers" | "masked" | "maskModes"> & {
   providers: AIProviderView[];
   masked: string[];
   maskModes: Record<string, MaskMode>;
 };
+export type BoardData = Omit<Board, "params" | "tiles"> & { params: Record<string, string>; tiles: BoardTile[] };
+export type TileParamData = Omit<TileParam, "choices"> & { choices: string[] };
+export type TileResultData = Omit<TileResult, "params" | "columns" | "rows"> & {
+  params: TileParamData[];
+  columns: Column[];
+  rows: (string | null)[][];
+};
+export type { BoardInfo, BoardTile };
+export { TileShow, TileSize };
+
+function boardData(b: Board): BoardData {
+  const params: Record<string, string> = {};
+  for (const [k, v] of Object.entries(b.params ?? {})) if (v != null) params[k] = v;
+  return { ...b, params, tiles: b.tiles ?? [] };
+}
+
 export type SentRequestData = Omit<SentRequest, "parts"> & { parts: NonNullable<SentRequest["parts"]> };
 export type { AIProvider, AIProviderView, AISettings, MaskSample, MaskSuggestion };
 export { AIKind, AskStepState, ChatItemKind, MaskMode };
@@ -638,6 +695,13 @@ function chatState(c: ChatState): ChatStateData {
       ...it,
       columns: it.columns ?? [],
       rows: (it.rows ?? []).map((r) => r ?? []),
+      draft: it.draft
+        ? {
+            ...it.draft,
+            tags: it.draft.tags ?? [],
+            params: (it.draft.params ?? []).map((p) => ({ ...p, choices: p.choices ?? [] })),
+          }
+        : null,
     })),
   };
 }
