@@ -347,6 +347,24 @@ func (m *Manager) Schema(ctx context.Context, sessionID, schema string) (driver.
 	return info, err
 }
 
+// MaxLogRead caps how much of the server log one ServerLog call reads.
+const MaxLogRead = 1 << 20
+
+// ServerLog reads the server's log from cur, for the log viewer. Like the
+// other catalog reads, it waits for no query: it returns ErrBusy while one
+// runs.
+func (m *Manager) ServerLog(ctx context.Context, sessionID string, cur driver.LogCursor) (driver.LogChunk, error) {
+	if cur.Offset < 0 {
+		return driver.LogChunk{}, errors.New("server log: negative offset")
+	}
+	var chunk driver.LogChunk
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		chunk, err = c.ServerLog(ctx, cur, MaxLogRead)
+		return err
+	})
+	return chunk, err
+}
+
 // References lists the foreign keys pointing at the table o.
 func (m *Manager) References(ctx context.Context, sessionID string, o driver.Object) ([]driver.Reference, error) {
 	if o.Kind.IsRoutine() {

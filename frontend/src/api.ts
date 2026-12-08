@@ -4,10 +4,19 @@ import { Events } from "@wailsio/runtime";
 import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
 import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
 import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
+import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
-import type { ConnectForm, ConnectResult } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  ActivityEntry,
+  ConnectForm,
+  ConnectResult,
+  ServerLogResult,
+} from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { Progress, SessionInfo } from "../bindings/github.com/suberahq/rida/internal/core/models";
 import type {
+  LogChunk,
+  LogCursor,
+  LogLine,
   Column,
   ColumnRef,
   $Object as DbObject,
@@ -26,6 +35,10 @@ import { Environment } from "../bindings/github.com/suberahq/rida/internal/store
 import { HistoryAdded, QueryProgress } from "../bindings/events";
 
 export type {
+  ActivityEntry,
+  LogCursor,
+  LogLine,
+  ServerLogResult,
   Column,
   ColumnRef,
   Connection,
@@ -43,6 +56,13 @@ export type {
   TableInfo,
 };
 export { Environment, FilterOp, ObjectKind };
+
+/** A server log read with its lines present, as api.logs.server returns it. */
+export interface ServerLogRead extends Omit<ServerLogResult, "chunk"> {
+  chunk: Omit<LogChunk, "lines"> & { lines: LogLine[] };
+}
+/** A line of Rida's own log with its attributes present. */
+export type ActivityLine = Omit<ActivityEntry, "attrs"> & { attrs: string[] };
 
 /** SchemaInfo with every list present, as api.schema returns it. */
 export interface SchemaData {
@@ -110,6 +130,16 @@ export const api = {
     ((await Queries.Rows(queryId, offset, limit)) ?? []).map((r) => r ?? []),
 
   bench: Bench,
+  logs: {
+    /** Reads the server's log from a cursor; the zero cursor starts near the end. */
+    server: async (sessionId: string, cur: LogCursor): Promise<ServerLogRead> => {
+      const r = await LogSvc.ServerLog(sessionId, cur);
+      return { ...r, chunk: { ...r.chunk, lines: r.chunk.lines ?? [] } };
+    },
+    /** Rida's own log lines after seq. */
+    activity: async (seq: number): Promise<ActivityLine[]> =>
+      ((await LogSvc.Activity(seq)) ?? []).map((e) => ({ ...e, attrs: e.attrs ?? [] })),
+  },
   history: {
     /** Every recorded statement, newest first. */
     list: async (): Promise<HistoryEntry[]> => (await HistorySvc.List()) ?? [],

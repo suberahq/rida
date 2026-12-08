@@ -5,6 +5,9 @@
 services:
   postgres:
     image: postgres:19-alpine
+    # Write the server log to files too, as JSON, so Rida's log viewer has
+    # something to read over the connection.
+    command: ["postgres", "-c", "logging_collector=on", "-c", "log_destination=stderr,jsonlog"]
     environment:
       POSTGRES_USER: rida
       POSTGRES_PASSWORD: rida

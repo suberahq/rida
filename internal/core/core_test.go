@@ -63,6 +63,12 @@ func (c *fakeConn) References(context.Context, driver.Object) ([]driver.Referenc
 func (c *fakeConn) Schema(_ context.Context, schema string) (driver.SchemaInfo, error) {
 	return driver.SchemaInfo{Name: schema}, nil
 }
+func (c *fakeConn) ServerLog(_ context.Context, cur driver.LogCursor, maxBytes int64) (driver.LogChunk, error) {
+	return driver.LogChunk{
+		Lines: []driver.LogLine{{Level: "LOG", Message: fmt.Sprintf("read %d from %d", maxBytes, cur.Offset)}},
+		Next:  driver.LogCursor{File: "log", Offset: cur.Offset + 1},
+	}, nil
+}
 func (c *fakeConn) CountRows(_ context.Context, sels []driver.Select, max int64) ([]int64, error) {
 	out := make([]int64, len(sels))
 	for i := range sels {
@@ -443,4 +449,25 @@ func TestOnQueryEnd(t *testing.T) {
 		t.Fatalf("Browse reached OnQueryEnd: %+v", e)
 	case <-time.After(100 * time.Millisecond):
 	}
+}
+
+func TestServerLog(t *testing.T) {
+	m, log, sid := newTestManager(t)
+	chunk, err := m.ServerLog(context.Background(), sid, driver.LogCursor{File: "log", Offset: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chunk.Lines) != 1 || chunk.Lines[0].Message != fmt.Sprintf("read %d from 7", MaxLogRead) || chunk.Next.Offset != 8 {
+		t.Fatalf("chunk = %+v", chunk)
+	}
+	if _, err := m.ServerLog(context.Background(), sid, driver.LogCursor{Offset: -1}); err == nil {
+		t.Error("negative offset accepted")
+	}
+	// While a query runs, the log waits.
+	qid, _ := m.Run(sid, "block")
+	if _, err := m.ServerLog(context.Background(), sid, driver.LogCursor{}); !errors.Is(err, ErrBusy) {
+		t.Errorf("ServerLog during a query = %v, want ErrBusy", err)
+	}
+	m.Cancel(qid)
+	log.wait(t)
 }

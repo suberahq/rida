@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
+import { LogsView } from "./LogsView";
 import { FilterOp, type ColumnRef, type Environment, type DbObject, type Filter, type SessionInfo, type TableColumn } from "./api";
 import { Brand } from "./Brand";
 import { ObjectsSidebar } from "./ObjectsSidebar";
@@ -89,14 +90,14 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
     setActiveId(tab.id);
   }
 
-  /** Opens the query history, or brings its tab forward. */
-  function openHistory() {
-    const open = tabs.find((t) => t.kind === "history");
+  /** Opens the query history or the logs, or brings its tab forward. */
+  function openSingle(kind: "history" | "logs") {
+    const open = tabs.find((t) => t.kind === kind);
     if (open) {
       setActiveId(open.id);
       return;
     }
-    const tab: TabSpec = { id: newTabId(), kind: "history" };
+    const tab: TabSpec = { id: newTabId(), kind };
     setTabs((ts) => [...ts, tab]);
     setActiveId(tab.id);
   }
@@ -184,8 +185,11 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
         </div>
         {environment && <span className={`env-badge ${environment}`}>{envLabel(environment)}</span>}
         <div className="spacer" />
-        <button className="btn" onClick={openHistory} title="Statements you have run, on every connection">
+        <button className="btn" onClick={() => openSingle("history")} title="Statements you have run, on every connection">
           History
+        </button>
+        <button className="btn" onClick={() => openSingle("logs")} title="The server's log and Rida's own">
+          Logs
         </button>
         {showObjects && (
           <button className="btn" onClick={openSchema} title="Tables, keys, indexes and DDL of a schema">
@@ -256,7 +260,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
           </div>
           <div className="tab-views">
             {tabs.map((t) =>
-              t.kind === "history" ? (
+              t.kind === "logs" ? (
+                <LogsView
+                  key={t.id}
+                  id={t.id}
+                  active={t.id === activeId}
+                  session={session}
+                  busy={runningId !== null}
+                  onOpenSql={(sql) => newQuery(sql)}
+                />
+              ) : t.kind === "history" ? (
                 <HistoryView
                   key={t.id}
                   id={t.id}

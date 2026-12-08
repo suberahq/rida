@@ -24,7 +24,9 @@ func init() {
 func main() {
 	// Logs carry IDs, states and timings only: never SQL text, parameters,
 	// passwords or connection strings.
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// The log viewer shows Rida's latest lines.
+	activity := newActivityLog(2000)
+	log := slog.New(activity.handler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
 	dir, err := store.DefaultDir()
 	if err != nil {
@@ -59,6 +61,7 @@ func main() {
 			application.NewService(&ConnectionService{mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder}),
 			application.NewService(&QueryService{mgr: mgr}),
 			application.NewService(&HistoryService{h: history}),
+			application.NewService(&LogService{mgr: mgr, activity: activity}),
 			application.NewService(bench),
 		},
 		Assets: application.AssetOptions{

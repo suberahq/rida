@@ -29,7 +29,8 @@ export type TabSpec =
   | { id: string; kind: "query"; title: string; initialSql: string; runOnOpen?: boolean }
   | { id: string; kind: "object"; object: DbObject; request: OpenRequest }
   | { id: string; kind: "schema"; schema: string }
-  | { id: string; kind: "history" };
+  | { id: string; kind: "history" }
+  | { id: string; kind: "logs" };
 
 /**
  * OpenRequest asks an object tab to (re)load with these filters. A new n
@@ -46,6 +47,7 @@ export function tabTitle(t: TabSpec): string {
   if (t.kind === "query") return t.title;
   if (t.kind === "schema") return `Schema · ${t.schema}`;
   if (t.kind === "history") return "History";
+  if (t.kind === "logs") return "Logs";
   return displayName(t.object);
 }
 

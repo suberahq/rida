@@ -37,6 +37,9 @@ type Capabilities struct {
 	ServerCancel bool
 	// TransactionalDDL is true when DDL can be rolled back inside a transaction.
 	TransactionalDDL bool
+	// ServerLog is true when ServerLog can read the server's log, given
+	// the server is set up for it and the user is allowed.
+	ServerLog bool
 }
 
 // Driver is one database engine.
@@ -142,6 +145,11 @@ type Conn interface {
 	// ErrInTransaction while the session is inside a transaction, since a
 	// failed count would abort it.
 	CountRows(ctx context.Context, sels []Select, max int64) ([]int64, error)
+	// ServerLog reads up to maxBytes of the server's log from cur, whole
+	// lines only. It returns ErrNoServerLog when the server keeps no log
+	// file, ErrLogAccess when the user may not read it, and errors.ErrUnsupported
+	// when the engine has no such log.
+	ServerLog(ctx context.Context, cur LogCursor, maxBytes int64) (LogChunk, error)
 	// IsClosed reports whether the connection is lost and must be reopened.
 	IsClosed() bool
 	Close(ctx context.Context) error
