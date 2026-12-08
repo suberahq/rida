@@ -1,0 +1,139 @@
+package main
+
+import (
+	"log/slog"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/store"
+)
+
+// EventHistoryAdded carries each new store.HistoryEntry to the UI.
+const EventHistoryAdded = "history:added"
+
+// MaxHistory is how many statements the history keeps.
+const MaxHistory = 10_000
+
+// historyRecorder turns ended statements into history entries, naming the
+// saved connection each session was opened from. Sessions opened any other
+// way, such as by the benchmark, are not recorded.
+type historyRecorder struct {
+	h    *store.History
+	emit func(store.HistoryEntry)
+	log  *slog.Logger
+
+	mu       sync.Mutex
+	sessions map[string]store.Connection
+}
+
+func newHistoryRecorder(h *store.History, emit func(store.HistoryEntry), log *slog.Logger) *historyRecorder {
+	return &historyRecorder{h: h, emit: emit, log: log, sessions: map[string]store.Connection{}}
+}
+
+// track notes the saved connection behind a session. Sessions are not
+// forgotten on disconnect, so a statement ending as its session closes is
+// still recorded; there are only as many as connects.
+func (r *historyRecorder) track(sessionID string, c store.Connection) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.sessions[sessionID] = c
+	r.mu.Unlock()
+}
+
+func (r *historyRecorder) record(q core.QueryEnd) {
+	r.mu.Lock()
+	c, ok := r.sessions[q.SessionID]
+	r.mu.Unlock()
+	if !ok {
+		return
+	}
+	p := q.Progress
+	e := store.HistoryEntry{
+		ID:           p.QueryID,
+		At:           q.Started.UTC(),
+		ConnectionID: c.ID,
+		Connection:   c.Name,
+		Environment:  c.Environment,
+		RunBy:        "you",
+		SQL:          maskPasswords(q.SQL),
+		State:        string(p.State),
+		Rows:         p.Rows,
+		ElapsedMs:    p.ElapsedMs,
+		Tag:          p.Tag,
+		Error:        p.Error,
+		Write:        isWrite(p.Tag),
+	}
+	// A statement without a result counts the rows its tag says it changed.
+	if len(p.Columns) == 0 {
+		e.Rows = tagRows(p.Tag)
+	}
+	if err := r.h.Add(e); err != nil {
+		// The error names the file, never the statement.
+		r.log.Error("save history", "query", p.QueryID, "err", err)
+		return
+	}
+	r.emit(e)
+}
+
+var (
+	// PASSWORD 'secret' in CREATE ROLE, ALTER USER and the like.
+	passwordLiteral = regexp.MustCompile(`(?i)(\bPASSWORD\s+)'(?:[^']|'')*'`)
+	// password=secret in connection strings, as given to dblink.
+	passwordSetting = regexp.MustCompile(`(?i)(\bpassword\s*=\s*)[^\s';]+`)
+)
+
+// maskPasswords replaces passwords written in SQL with ••••, so history
+// never keeps one.
+func maskPasswords(sql string) string {
+	sql = passwordLiteral.ReplaceAllString(sql, "${1}'••••'")
+	return passwordSetting.ReplaceAllString(sql, "${1}••••")
+}
+
+// writeCommands are the command tags of statements that change data or
+// schema.
+var writeCommands = []string{
+	"INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "COPY",
+	"CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "COMMENT", "REINDEX", "CLUSTER",
+}
+
+// isWrite says whether a command tag such as "UPDATE 3" is a write. COPY is
+// one only when it reads into a table; its tag does not say which, so any
+// COPY counts.
+func isWrite(tag string) bool {
+	cmd, _, _ := strings.Cut(tag, " ")
+	return slices.Contains(writeCommands, cmd)
+}
+
+// tagRows is the row count at the end of a tag such as "INSERT 0 5", or 0.
+func tagRows(tag string) int64 {
+	f := strings.Fields(tag)
+	if len(f) < 2 {
+		return 0
+	}
+	n, err := strconv.ParseInt(f[len(f)-1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// HistoryService serves the query history.
+type HistoryService struct {
+	h *store.History
+}
+
+// List returns the history, newest first.
+func (s *HistoryService) List() ([]store.HistoryEntry, error) {
+	all, err := s.h.All()
+	slices.Reverse(all)
+	return all, err
+}
+
+// Clear deletes the whole history.
+func (s *HistoryService) Clear() error { return s.h.Clear() }

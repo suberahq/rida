@@ -1,0 +1,506 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  api,
+  forgetProgress,
+  lastProgress,
+  onProgress,
+  type ColumnRef,
+  type DbObject,
+  type Filter,
+  type Progress,
+  type SessionInfo,
+  type TableColumn,
+} from "./api";
+import { FilterBar } from "./FilterBar";
+import { Grid } from "./grid/Grid";
+import { RowCache } from "./grid/rowCache";
+import { displayName, fmtEstimate, isRoutine } from "./objects";
+import { useReferencedBy, type RefLink } from "./referencedBy";
+import { RowDetails, type PickedRow } from "./RowDetails";
+
+export const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
+
+/** Rows loaded when a table or view is opened, as in the design. */
+const BROWSE_ROWS = 1000;
+
+/** What a tab holds: a query with its editor, or an object from the sidebar. */
+export type TabSpec =
+  | { id: string; kind: "query"; title: string; initialSql: string; runOnOpen?: boolean }
+  | { id: string; kind: "object"; object: DbObject; request: OpenRequest }
+  | { id: string; kind: "schema"; schema: string }
+  | { id: string; kind: "history" };
+
+/**
+ * OpenRequest asks an object tab to (re)load with these filters. A new n
+ * means a new request, so following a key into an open tab reloads it.
+ */
+export interface OpenRequest {
+  filters: Filter[];
+  /** Show the first row in the details panel once it loads. */
+  pickFirst: boolean;
+  n: number;
+}
+
+export function tabTitle(t: TabSpec): string {
+  if (t.kind === "query") return t.title;
+  if (t.kind === "schema") return `Schema · ${t.schema}`;
+  if (t.kind === "history") return "History";
+  return displayName(t.object);
+}
+
+interface Current {
+  id: string;
+  cache: RowCache;
+  startedAt: number;
+}
+
+/** A function's or procedure's definition, shown in place of results. */
+interface Source {
+  text?: string;
+  error?: string;
+}
+
+interface Timings {
+  firstRowsMs?: number;
+  cancelMs?: number;
+}
+
+/** Imperative access, for the toolbar and the benchmark runner. */
+export interface TabHandle {
+  /**
+   * Starts sql, or the editor's text. firstRows resolves when its first rows
+   * are on screen, or when it ends without rows, with the ms since the start.
+   */
+  run(sql?: string): Promise<{ queryId: string; firstRows: Promise<number> }>;
+  /** Resolves when the current query ends. */
+  waitEnd(): Promise<Progress>;
+  /** Cancels the current query; resolves with the ms until it reported cancelled. */
+  cancel(): Promise<number>;
+  scroller(): HTMLDivElement | null;
+  cache(): RowCache | null;
+  progress(): Progress | null;
+}
+
+interface Props {
+  tab: TabSpec;
+  session: SessionInfo;
+  active: boolean;
+  /** Another tab's query is running; this one waits rather than cancel it. */
+  busyElsewhere: boolean;
+  /** Bumped when the schema may have changed. */
+  objectsKey: number;
+  /** The status bar, which the active tab fills. */
+  statusTarget: HTMLElement | null;
+  onRunningChange: (running: boolean) => void;
+  onEnded: (p: Progress) => void;
+  /** The opened table's columns, for the sidebar; null when there are none. */
+  onColumns: (columns: TableColumn[] | null) => void;
+  onFollow: (ref: ColumnRef, value: string) => void;
+  onOpenReferencing: (link: RefLink) => void;
+}
+
+export const ended = (p: Progress | null | undefined) => !!p && p.state !== "running";
+
+const isBusy = (err: unknown) => String(err instanceof Error ? err.message : err).includes("already running");
+
+/**
+ * TabView is one tab: a query editor with its results, a table or view's
+ * rows with filters, or a routine's source. It stays mounted while another
+ * tab is shown, so switching back keeps rows, filters and scroll position.
+ */
+export const TabView = forwardRef<TabHandle, Props>(function TabView(props, handle) {
+  const { tab, session, active, busyElsewhere, objectsKey, statusTarget } = props;
+  const object = tab.kind === "object" ? tab.object : null;
+  const routine = object && isRoutine(object) ? object : null;
+  const table = object && !routine ? object : null;
+
+  const [sql, setSql] = useState(tab.kind === "query" ? tab.initialSql : "");
+  const [current, setCurrent] = useState<Current | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [timings, setTimings] = useState<Timings>({});
+  const [error, setError] = useState("");
+  const [, tick] = useState(0);
+  const [source, setSource] = useState<Source | null>(null);
+  const [tableColumns, setTableColumns] = useState<TableColumn[] | null>(null);
+  const [picked, setPicked] = useState<PickedRow | null>(null);
+  const [filters, setFilters] = useState<Filter[]>(tab.kind === "object" ? tab.request.filters : []);
+  // A load put off while another tab's query runs.
+  const [pending, setPending] = useState<{ filters: Filter[]; pickFirst: boolean } | null>(null);
+
+  const pickFirstRef = useRef(false);
+  // Counts loads, so only the latest one shows after an await.
+  const openSeq = useRef(0);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  // Refs mirror state and props for callbacks that outlive a render.
+  const currentRef = useRef<Current | null>(null);
+  const progressRef = useRef<Progress | null>(null);
+  const firstRowsWaiter = useRef<((ms: number) => void) | null>(null);
+  const endWaiters = useRef<((p: Progress) => void)[]>([]);
+  const cancelStarted = useRef(0);
+  const busyRef = useRef(busyElsewhere);
+  busyRef.current = busyElsewhere;
+  const cb = useRef(props);
+  cb.current = props;
+
+  const applyProgress = useCallback((p: Progress) => {
+    const cur = currentRef.current;
+    if (!cur || p.queryId !== cur.id) return;
+    progressRef.current = p;
+    setProgress(p);
+    if (ended(p)) {
+      if (p.state === "cancelled" && cancelStarted.current) {
+        const ms = performance.now() - cancelStarted.current;
+        cancelStarted.current = 0;
+        setTimings((t) => ({ ...t, cancelMs: ms }));
+      }
+      if (p.rows === 0) resolveFirstRows(cur);
+      cb.current.onEnded(p);
+      const waiters = endWaiters.current;
+      endWaiters.current = [];
+      waiters.forEach((w) => w(p));
+    }
+  }, []);
+
+  useEffect(() => onProgress(applyProgress), [applyProgress]);
+
+  // A closed tab lets go of its results, cancelling a query still running.
+  useEffect(
+    () => () => {
+      const cur = currentRef.current;
+      if (!cur) return;
+      cur.cache.close();
+      forgetProgress(cur.id);
+      api.close(cur.id).catch(() => {});
+    },
+    [],
+  );
+
+  const running = !!current && !ended(progress);
+  useEffect(() => cb.current.onRunningChange(running), [running]);
+  // Tick the elapsed time while a query runs.
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => tick((n) => n + 1), 100);
+    return () => clearInterval(t);
+  }, [running]);
+
+  useEffect(() => cb.current.onColumns(tableColumns), [tableColumns]);
+
+  // A query opened to run again from the history runs at once.
+  useEffect(() => {
+    if (tab.kind === "query" && tab.runOnOpen) run().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []); // once, on opening
+
+  // Load an object tab when it opens, and again for each new request.
+  const requestN = tab.kind === "object" ? tab.request.n : 0;
+  useEffect(() => {
+    if (tab.kind === "object") open(tab.request.filters, tab.request.pickFirst);
+  }, [requestN]); // only a new request reloads
+
+  // A put-off load starts once the other tab's query ends.
+  useEffect(() => {
+    if (pending && !busyElsewhere) open(pending.filters, pending.pickFirst);
+  }, [pending, busyElsewhere]);
+
+  function resolveFirstRows(cur: Current) {
+    const ms = performance.now() - cur.startedAt;
+    setTimings((t) => (t.firstRowsMs === undefined ? { ...t, firstRowsMs: ms } : t));
+    firstRowsWaiter.current?.(ms);
+    firstRowsWaiter.current = null;
+  }
+
+  /** Runs sql, or the editor's text, in a query tab. */
+  function run(text?: string): Promise<{ queryId: string; firstRows: Promise<number> }> {
+    openSeq.current++;
+    pickFirstRef.current = false;
+    return start(() => api.run(session.id, text ?? sql));
+  }
+
+  /**
+   * Loads an object tab: the rows of a table or view matching filters, or a
+   * routine's source. Its own running query is cancelled first; another
+   * tab's is waited for.
+   */
+  async function open(withFilters: Filter[], pickFirst = false) {
+    if (!object) return;
+    const seq = ++openSeq.current;
+    setFilters(withFilters);
+    setPicked(null);
+    pickFirstRef.current = pickFirst;
+    const later = () => {
+      if (seq === openSeq.current) setTimeout(() => setPending({ filters: withFilters, pickFirst }), 150);
+    };
+    if (busyRef.current) {
+      setPending({ filters: withFilters, pickFirst });
+      return;
+    }
+    setPending(null);
+    if (!ended(progressRef.current) && currentRef.current) await cancel();
+    if (seq !== openSeq.current) return;
+    if (routine) {
+      setSource({});
+      try {
+        const text = await api.definition(session.id, routine);
+        if (seq === openSeq.current) setSource({ text });
+      } catch (err) {
+        if (isBusy(err)) return later();
+        if (seq === openSeq.current) setSource({ error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    // Columns first: the sidebar lists them, and the rows are read in
+    // primary key order. Without them, rows still load, unordered.
+    let columns: TableColumn[] = [];
+    try {
+      columns = await api.columns(session.id, object);
+    } catch (err) {
+      if (isBusy(err)) return later();
+      // The rows are what was asked for; the column list is extra.
+    }
+    if (seq !== openSeq.current) return;
+    setTableColumns(columns);
+    const orderBy = columns.filter((c) => c.primaryKey).map((c) => c.name);
+    await start(() => api.browse(session.id, object, withFilters, orderBy, BROWSE_ROWS)).catch((err) => {
+      if (isBusy(err)) return later();
+      if (seq === openSeq.current) setError(err instanceof Error ? err.message : String(err));
+    });
+  }
+
+  async function start(begin: () => Promise<string>): Promise<{ queryId: string; firstRows: Promise<number> }> {
+    const prev = currentRef.current;
+    if (prev) {
+      if (!ended(progressRef.current)) throw new Error("a query is running");
+      prev.cache.close();
+      forgetProgress(prev.id);
+      api.close(prev.id).catch(() => {});
+      currentRef.current = null;
+      setCurrent(null);
+    }
+    setError("");
+    setTimings({});
+    setPicked(null);
+    setProgress(null);
+    progressRef.current = null;
+    const startedAt = performance.now();
+    const firstRows = new Promise<number>((resolve) => (firstRowsWaiter.current = resolve));
+    let id: string;
+    try {
+      id = await begin();
+    } catch (err) {
+      if (!isBusy(err)) setError(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+    const cache = new RowCache((offset, limit) => api.rows(id, offset, limit));
+    const cur = { id, cache, startedAt };
+    currentRef.current = cur;
+    setCurrent(cur);
+    const early = lastProgress(id);
+    if (early) applyProgress(early);
+    return { queryId: id, firstRows };
+  }
+
+  async function cancel(): Promise<number> {
+    const cur = currentRef.current;
+    if (!cur || ended(progressRef.current)) return 0;
+    cancelStarted.current = performance.now();
+    const began = cancelStarted.current;
+    const end = waitEnd();
+    await api.cancel(cur.id);
+    await end;
+    return performance.now() - began;
+  }
+
+  function waitEnd(): Promise<Progress> {
+    if (ended(progressRef.current)) return Promise.resolve(progressRef.current!);
+    return new Promise((resolve) => endWaiters.current.push(resolve));
+  }
+
+  useImperativeHandle(handle, () => ({
+    run,
+    waitEnd,
+    cancel,
+    scroller: () => scrollerRef.current,
+    cache: () => currentRef.current?.cache ?? null,
+    progress: () => progressRef.current,
+  }));
+
+  const columns = progress?.columns ?? [];
+  const shownPick = picked && current && picked.queryId === current.id ? picked : null;
+  const referencedBy = useReferencedBy(session.id, table, columns, shownPick, objectsKey);
+  const elapsed = progress && ended(progress) ? progress.elapsedMs : current ? performance.now() - current.startedAt : 0;
+  const state = progress?.state ?? (current ? "running" : "");
+  const lineCount = Math.max(1, sql.split("\n").length);
+
+  let body: React.ReactNode;
+  if (pending) {
+    body = <div className="empty">Waiting for the running query to finish. Esc cancels it.</div>;
+  } else if (routine) {
+    body = source?.error ? (
+      <div className="message failed">{source.error}</div>
+    ) : source?.text === undefined ? (
+      <div className="empty">Loading the definition…</div>
+    ) : (
+      <SourceView text={source.text} label={`Definition of ${displayName(routine)}`} />
+    );
+  } else if (current && columns.length > 0) {
+    body = (
+      <Grid
+        key={current.id}
+        columns={columns}
+        rowCount={progress?.rows ?? 0}
+        cache={current.cache}
+        scrollerRef={scrollerRef}
+        onFirstRows={() => {
+          resolveFirstRows(current);
+          const first = pickFirstRef.current ? current.cache.get(0) : undefined;
+          pickFirstRef.current = false;
+          if (first) setPicked({ queryId: current.id, index: 0, values: first });
+        }}
+        selectedRow={shownPick?.index ?? null}
+        onSelectRow={(index) => {
+          // A row still loading has nothing to show yet.
+          const values = current.cache.get(index);
+          if (values) setPicked({ queryId: current.id, index, values });
+        }}
+      />
+    );
+    if (filters.length > 0 && progress?.state === "done" && progress.rows === 0) {
+      body = <div className="message">No rows match these filters.</div>;
+    }
+  } else if (progress?.state === "failed") {
+    body = <div className="message failed">{progress.error}</div>;
+  } else if (progress && ended(progress)) {
+    body = <div className="message">{progress.state === "cancelled" ? "Cancelled." : progress.tag || "Done."}</div>;
+  } else if (error && table) {
+    body = <div className="message failed">{error}</div>;
+  } else {
+    body = (
+      <div className="empty">{running || table ? "Running…" : `Run a query with ${MOD} Enter.`}</div>
+    );
+  }
+
+  const meta = current && !pending && (
+    <span className="results-meta">
+      {rowsLabel(progress?.rows ?? 0, filters.length > 0 ? null : table)} · {fmtMs(elapsed)}
+    </span>
+  );
+
+  return (
+    <div
+      className={`tab-view${active ? "" : " inactive"}`}
+      role="tabpanel"
+      id={`tabpanel-${tab.id}`}
+      aria-labelledby={`tab-${tab.id}`}
+      inert={!active}
+    >
+      <div className="tab-main">
+        {tab.kind === "query" && (
+          <>
+            <div className="editor-card">
+              <div className="line-numbers m" aria-hidden="true">
+                {Array.from({ length: lineCount }, (_, i) => (
+                  <div key={i}>{i + 1}</div>
+                ))}
+              </div>
+              <textarea
+                value={sql}
+                onChange={(e) => setSql(e.target.value)}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                aria-label="SQL"
+                placeholder="SELECT …"
+              />
+            </div>
+            <div className="results-bar">
+              <span className="results-title">Results</span>
+              <div className="spacer" />
+              {meta}
+            </div>
+          </>
+        )}
+        {routine && (
+          <div className="results-bar">
+            <span className="results-title m">{displayName(routine)}</span>
+            <div className="spacer" />
+            <span className="results-meta">Read-only · {routine.language}</span>
+          </div>
+        )}
+        {table && (
+          <FilterBar
+            filters={filters}
+            columns={tableColumns && tableColumns.length > 0 ? tableColumns : columns}
+            onChange={(next) => open(next)}
+            meta={meta}
+          />
+        )}
+        <div className="results">{body}</div>
+      </div>
+      {shownPick && !routine && (
+        <RowDetails
+          row={shownPick}
+          columns={columns}
+          table={table}
+          tableColumns={tableColumns}
+          onClose={() => setPicked(null)}
+          onFollow={props.onFollow}
+          referencedBy={referencedBy}
+          onOpenReferencing={props.onOpenReferencing}
+        />
+      )}
+      {active &&
+        statusTarget &&
+        createPortal(
+          <>
+            {state && <span className={`badge ${state}`}>{state}</span>}
+            {progress?.truncated && <span className="badge truncated">truncated at the spool limit</span>}
+            {timings.firstRowsMs !== undefined && <span>First rows {fmtMs(timings.firstRowsMs)}</span>}
+            {timings.cancelMs !== undefined && <span>Cancel {fmtMs(timings.cancelMs)}</span>}
+            {current && (
+              <span className="muted">
+                {current.cache.stats.cachedRows === 1 ? "1 row" : `${fmtInt(current.cache.stats.cachedRows)} rows`} held
+                in the view
+              </span>
+            )}
+            <div className="spacer" />
+            {error && <span className="error">{error}</span>}
+            {progress?.tag && progress.state === "done" && <span className="muted m">{progress.tag}</span>}
+          </>,
+          statusTarget,
+        )}
+    </div>
+  );
+});
+
+export function fmtMs(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
+}
+
+/** A definition with line numbers, read-only, as in the design's function viewer. */
+export function SourceView({ text, label }: { text: string; label: string }) {
+  const lines = text.replace(/\n$/, "").split("\n");
+  return (
+    <div className="source m" role="region" aria-label={label} tabIndex={0}>
+      {lines.map((line, i) => (
+        <div key={i} className="source-line">
+          <span className="source-n" aria-hidden="true">
+            {i + 1}
+          </span>
+          <span>{line}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** "1,000 rows", or "1,000 of about 1.2M rows" when an unfiltered table has more. */
+function rowsLabel(rows: number, table: DbObject | null): string {
+  const total = table?.rowEstimate ?? -1;
+  if (total > rows) return `${fmtInt(rows)} of about ${fmtEstimate(total)} rows`;
+  return rows === 1 ? "1 row" : `${fmtInt(rows)} rows`;
+}
+
+function fmtInt(n: number): string {
+  return n.toLocaleString("en-US");
+}

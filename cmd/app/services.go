@@ -1,0 +1,305 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/store"
+)
+
+// ConnectionService opens and closes sessions. Passwords go from the form to
+// the keychain and the driver; they are never sent back to the UI.
+type ConnectionService struct {
+	mgr     *core.Manager
+	conns   *store.Connections
+	secrets store.Secrets
+	// history learns which saved connection each session is; nil records
+	// nothing.
+	history *historyRecorder
+}
+
+// ConnectForm is what the connection form submits.
+type ConnectForm struct {
+	// ConnectionID selects a saved connection; empty saves a new one.
+	ConnectionID string `json:"connectionId"`
+	// Name is required and must differ from other saved connections' names.
+	Name     string `json:"name"`
+	Driver   string `json:"driver"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Database string `json:"database"`
+	User     string `json:"user"`
+	// Environment is required: local, staging or production.
+	Environment store.Environment `json:"environment"`
+	// Password, when empty for a saved connection, is read from the keychain.
+	Password string `json:"password"`
+}
+
+// ErrEnvironmentRequired is returned when the form names no environment.
+var ErrEnvironmentRequired = errors.New("choose the environment: local, staging or production")
+
+// check covers what every action on the form needs.
+func (f ConnectForm) check() error {
+	if f.Driver == "" {
+		return errors.New("choose a driver")
+	}
+	if !f.Environment.Valid() {
+		return ErrEnvironmentRequired
+	}
+	return nil
+}
+
+// DeleteResult describes a deleted connection.
+type DeleteResult struct {
+	// KeychainError is set when the connection was deleted but its password
+	// could not be removed from the keychain.
+	KeychainError string `json:"keychainError"`
+}
+
+// ConnectResult describes the opened session.
+type ConnectResult struct {
+	Session      core.SessionInfo `json:"session"`
+	ConnectionID string           `json:"connectionId"`
+	// KeychainError is set when the session opened but the password could not
+	// be saved to the keychain.
+	KeychainError string `json:"keychainError"`
+}
+
+// SaveResult describes a connection saved without connecting.
+type SaveResult struct {
+	Connection store.Connection `json:"connection"`
+	// KeychainError is set when the connection was saved but its password
+	// could not be saved to the keychain.
+	KeychainError string `json:"keychainError"`
+}
+
+// connection is the saved form of f, with a new ID if it has none.
+func (f ConnectForm) connection() store.Connection {
+	c := store.Connection{
+		ID: f.ConnectionID, Name: f.Name, Driver: f.Driver, Host: f.Host, Port: f.Port, Database: f.Database, User: f.User,
+		Environment: f.Environment,
+	}
+	if c.ID == "" {
+		c.ID = newConnectionID()
+	}
+	return c
+}
+
+// Drivers lists the registered database drivers.
+func (s *ConnectionService) Drivers() []string { return driver.Names() }
+
+// Saved lists saved connections, without passwords.
+func (s *ConnectionService) Saved() ([]store.Connection, error) { return s.conns.List() }
+
+// Connect opens a session and saves the connection, with its password in the
+// OS keychain.
+func (s *ConnectionService) Connect(ctx context.Context, f ConnectForm) (ConnectResult, error) {
+	if err := f.check(); err != nil {
+		return ConnectResult{}, err
+	}
+	saved := f.connection()
+	// Check the name before connecting, so a bad name never leaves an open
+	// session behind an error.
+	if err := s.conns.Check(saved); err != nil {
+		return ConnectResult{}, err
+	}
+	cfg, err := s.connConfig(f)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	info, err := s.mgr.Connect(ctx, f.Driver, cfg)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	res := ConnectResult{Session: info, ConnectionID: saved.ID}
+	s.history.track(info.ID, saved)
+	if err := s.conns.Save(saved); err != nil {
+		return res, err
+	}
+	if f.Password != "" {
+		if err := s.secrets.Set(saved.SecretKey(), f.Password); err != nil {
+			res.KeychainError = err.Error()
+		}
+	}
+	return res, nil
+}
+
+// Save saves the connection without connecting, for example to rename it. A
+// password, when given, replaces the one in the keychain; an empty password
+// leaves it as it is.
+func (s *ConnectionService) Save(f ConnectForm) (SaveResult, error) {
+	if err := f.check(); err != nil {
+		return SaveResult{}, err
+	}
+	saved := f.connection()
+	if err := s.conns.Save(saved); err != nil {
+		return SaveResult{}, err
+	}
+	// Return the connection as stored, with its name trimmed.
+	res := SaveResult{Connection: saved}
+	res.Connection.Name = strings.TrimSpace(saved.Name)
+	if f.Password != "" {
+		if err := s.secrets.Set(saved.SecretKey(), f.Password); err != nil {
+			res.KeychainError = err.Error()
+		}
+	}
+	return res, nil
+}
+
+// connConfig is f as driver settings, with the saved password when the form
+// leaves it empty for a saved connection.
+func (s *ConnectionService) connConfig(f ConnectForm) (driver.ConnConfig, error) {
+	password := f.Password
+	if password == "" && f.ConnectionID != "" {
+		p, err := s.secrets.Get(store.Connection{ID: f.ConnectionID}.SecretKey())
+		if err != nil && !errors.Is(err, store.ErrSecretNotFound) {
+			return driver.ConnConfig{}, err
+		}
+		password = p
+	}
+	return driver.ConnConfig{Host: f.Host, Port: f.Port, Database: f.Database, User: f.User, Password: password}, nil
+}
+
+// Test connects with the form's settings and disconnects again, saving
+// nothing.
+func (s *ConnectionService) Test(ctx context.Context, f ConnectForm) (core.TestResult, error) {
+	if f.Driver == "" {
+		return core.TestResult{}, errors.New("choose a driver")
+	}
+	cfg, err := s.connConfig(f)
+	if err != nil {
+		return core.TestResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return s.mgr.Test(ctx, f.Driver, cfg)
+}
+
+// Delete removes a saved connection and its password.
+func (s *ConnectionService) Delete(id string) (DeleteResult, error) {
+	if err := s.conns.Delete(id); err != nil {
+		return DeleteResult{}, err
+	}
+	var res DeleteResult
+	if err := s.secrets.Delete(store.Connection{ID: id}.SecretKey()); err != nil && !errors.Is(err, store.ErrSecretNotFound) {
+		res.KeychainError = err.Error()
+	}
+	return res, nil
+}
+
+// Duplicate saves a copy of a connection, password included, named
+// "<name> copy".
+func (s *ConnectionService) Duplicate(id string) (SaveResult, error) {
+	orig, err := s.conns.Get(id)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	dup := orig
+	dup.ID = newConnectionID()
+	if dup.Name, err = s.conns.CopyName(orig.Name); err != nil {
+		return SaveResult{}, err
+	}
+	if err := s.conns.Save(dup); err != nil {
+		return SaveResult{}, err
+	}
+	res := SaveResult{Connection: dup}
+	password, err := s.secrets.Get(orig.SecretKey())
+	switch {
+	case errors.Is(err, store.ErrSecretNotFound):
+	case err != nil:
+		res.KeychainError = err.Error()
+	default:
+		if err := s.secrets.Set(dup.SecretKey(), password); err != nil {
+			res.KeychainError = err.Error()
+		}
+	}
+	return res, nil
+}
+
+// Disconnect closes a session.
+func (s *ConnectionService) Disconnect(ctx context.Context, sessionID string) error {
+	return s.mgr.Disconnect(ctx, sessionID)
+}
+
+// QueryService runs statements and serves result windows to the grid.
+type QueryService struct {
+	mgr *core.Manager
+}
+
+// Run starts sql and returns its query ID. Progress arrives as
+// "query:progress" events.
+func (s *QueryService) Run(sessionID, sql string) (string, error) {
+	return s.mgr.Run(sessionID, sql)
+}
+
+// Cancel stops a running query on the server.
+func (s *QueryService) Cancel(queryID string) error { return s.mgr.Cancel(queryID) }
+
+// Rows returns up to limit rows from offset. A null cell is SQL NULL.
+func (s *QueryService) Rows(queryID string, offset, limit int) ([][]*string, error) {
+	return s.mgr.Rows(queryID, int64(offset), int64(limit))
+}
+
+// Progress returns a query's current state.
+func (s *QueryService) Progress(queryID string) (core.Progress, error) {
+	return s.mgr.Progress(queryID)
+}
+
+// Browse starts reading rows of a table or view, like Run: those matching
+// sel's filters, in sel.OrderBy order, at most sel.Limit.
+func (s *QueryService) Browse(sessionID string, sel driver.Select) (string, error) {
+	return s.mgr.Browse(sessionID, sel)
+}
+
+// Schema describes the tables of a schema, for the schema viewer.
+func (s *QueryService) Schema(ctx context.Context, sessionID, schema string) (driver.SchemaInfo, error) {
+	return s.mgr.Schema(ctx, sessionID, schema)
+}
+
+// References lists the foreign keys pointing at a table from Objects.
+func (s *QueryService) References(ctx context.Context, sessionID string, o driver.Object) ([]driver.Reference, error) {
+	return s.mgr.References(ctx, sessionID, o)
+}
+
+// CountRows counts the rows matching each Select, stopping at max+1; -1
+// marks a count that timed out or failed.
+func (s *QueryService) CountRows(ctx context.Context, sessionID string, sels []driver.Select, max int64) ([]int64, error) {
+	return s.mgr.CountRows(ctx, sessionID, sels, max)
+}
+
+// Columns describes the columns of a table or view from Objects.
+func (s *QueryService) Columns(ctx context.Context, sessionID string, o driver.Object) ([]driver.TableColumn, error) {
+	return s.mgr.Columns(ctx, sessionID, o)
+}
+
+// Objects lists the session's tables, views, functions and procedures for
+// the sidebar.
+func (s *QueryService) Objects(ctx context.Context, sessionID string) ([]driver.Object, error) {
+	return s.mgr.Objects(ctx, sessionID)
+}
+
+// Definition returns the source of a function or procedure from Objects.
+func (s *QueryService) Definition(ctx context.Context, sessionID string, o driver.Object) (string, error) {
+	return s.mgr.Definition(ctx, sessionID, o)
+}
+
+// Close releases a query's result.
+func (s *QueryService) Close(queryID string) error { return s.mgr.CloseQuery(queryID) }
+
+// ServiceShutdown cancels running queries and closes sessions on exit.
+func (s *QueryService) ServiceShutdown() error {
+	s.mgr.Shutdown(context.Background())
+	return nil
+}
+
+func newConnectionID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}

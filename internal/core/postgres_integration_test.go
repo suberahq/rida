@@ -1,0 +1,154 @@
+package core_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/driver"
+	_ "github.com/suberahq/rida/internal/driver/postgres"
+)
+
+// These tests exercise the core against the compose database. They run when
+// RIDA_TEST_PG=1; see internal/driver/postgres for the connection variables.
+func pgConfig(t *testing.T) driver.ConnConfig {
+	t.Helper()
+	if os.Getenv("RIDA_TEST_PG") != "1" {
+		t.Skip("set RIDA_TEST_PG=1 to run against PostgreSQL")
+	}
+	env := func(k, def string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return def
+	}
+	port, _ := strconv.Atoi(env("RIDA_TEST_PG_PORT", "5432"))
+	return driver.ConnConfig{
+		Host: env("RIDA_TEST_PG_HOST", "localhost"), Port: port,
+		Database: env("RIDA_TEST_PG_DATABASE", "rida"), User: env("RIDA_TEST_PG_USER", "rida"),
+		Password: env("RIDA_TEST_PG_PASSWORD", "rida"), Options: map[string]string{"sslmode": "disable"},
+	}
+}
+
+type events struct{ ch chan core.Progress }
+
+func (e events) on(p core.Progress) { e.ch <- p }
+
+// await returns the next progress for qid that satisfies ok.
+func (e events) await(t *testing.T, qid string, ok func(core.Progress) bool) core.Progress {
+	t.Helper()
+	timeout := time.After(30 * time.Second)
+	for {
+		select {
+		case p := <-e.ch:
+			if p.QueryID == qid && ok(p) {
+				return p
+			}
+		case <-timeout:
+			t.Fatalf("query %s: timed out waiting for progress", qid)
+		}
+	}
+}
+
+func ended(p core.Progress) bool { return p.State != core.StateRunning }
+
+func TestFirstRowsAndWindowsFromPostgres(t *testing.T) {
+	cfg := pgConfig(t)
+	ev := events{ch: make(chan core.Progress, 1024)}
+	m := core.NewManager(core.Options{OnProgress: ev.on, SpoolDir: t.TempDir()})
+	defer m.Shutdown(context.Background())
+	s, err := m.Connect(context.Background(), "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	qid, err := m.Run(s.ID, "SELECT g AS id, 'row ' || g AS label FROM generate_series(1, 1000000) AS g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := ev.await(t, qid, func(p core.Progress) bool { return p.Rows > 0 })
+	firstRows := time.Since(start)
+	rows, err := m.Rows(qid, 0, 50)
+	if err != nil || len(rows) != 50 || *rows[0][0] != "1" {
+		t.Fatalf("first window: %d rows, err %v", len(rows), err)
+	}
+	t.Logf("first %d rows readable after %v", first.Rows, firstRows)
+	if firstRows > time.Second {
+		t.Errorf("first rows took %v, want under 1s", firstRows)
+	}
+
+	done := ev.await(t, qid, ended)
+	if done.State != core.StateDone || done.Rows != 1_000_000 {
+		t.Fatalf("final progress = %+v", done)
+	}
+	t.Logf("all rows after %v", time.Since(start))
+	rows, err = m.Rows(qid, 999_990, 50)
+	if err != nil || len(rows) != 10 || *rows[9][1] != "row 1000000" {
+		t.Fatalf("last window: %d rows, err %v", len(rows), err)
+	}
+}
+
+// TestCancelSleepingQuery is the spike's cancel acceptance test: cancelling
+// SELECT pg_sleep(60) returns control in under a second and the backend no
+// longer runs the statement.
+func TestCancelSleepingQuery(t *testing.T) {
+	cfg := pgConfig(t)
+	ev := events{ch: make(chan core.Progress, 64)}
+	m := core.NewManager(core.Options{OnProgress: ev.on, SpoolDir: t.TempDir()})
+	defer m.Shutdown(context.Background())
+	work, err := m.Connect(context.Background(), "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := m.Connect(context.Background(), "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activity := func() string {
+		qid, err := m.Run(probe.ID, fmt.Sprintf(
+			"SELECT coalesce((SELECT state || ':' || query FROM pg_stat_activity WHERE pid = %d), 'gone')", work.ProcessID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev.await(t, qid, ended)
+		rows, err := m.Rows(qid, 0, 1)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("probe: %v", err)
+		}
+		return *rows[0][0]
+	}
+
+	qid, err := m.Run(work.ID, "SELECT pg_sleep(60)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for a := activity(); a[:7] != "active:"; a = activity() {
+		if time.Now().After(deadline) {
+			t.Fatalf("query never became active: %s", a)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	start := time.Now()
+	if err := m.Cancel(qid); err != nil {
+		t.Fatal(err)
+	}
+	p := ev.await(t, qid, ended)
+	took := time.Since(start)
+	t.Logf("cancel returned after %v; backend: %s", took, activity())
+	if p.State != core.StateCancelled {
+		t.Fatalf("state = %s (%s), want cancelled", p.State, p.Error)
+	}
+	if took > time.Second {
+		t.Errorf("cancel took %v, want under 1s", took)
+	}
+	if a := activity(); a != "gone" && a[:5] != "idle:" {
+		t.Errorf("backend still busy after cancel: %s", a)
+	}
+}

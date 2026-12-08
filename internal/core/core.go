@@ -1,0 +1,650 @@
+// Package core owns sessions and query execution. It talks to databases only
+// through the driver package and knows nothing about the UI: progress is
+// reported through a callback that the entry point wires to UI events.
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/suberahq/rida/internal/driver"
+)
+
+// State is the lifecycle of a query.
+type State string
+
+const (
+	StateRunning   State = "running"
+	StateDone      State = "done"
+	StateFailed    State = "failed"
+	StateCancelled State = "cancelled"
+)
+
+// Progress reports a query's state. It is emitted when columns become known,
+// when rows arrive (throttled) and when the query ends.
+type Progress struct {
+	QueryID string          `json:"queryId"`
+	State   State           `json:"state"`
+	Columns []driver.Column `json:"columns"`
+	// Rows is the number of rows that can be read with Rows.
+	Rows int64 `json:"rows"`
+	// Truncated is true when the result hit the spool limit and the rest of
+	// the rows were not read.
+	Truncated bool    `json:"truncated"`
+	Tag       string  `json:"tag"`
+	Error     string  `json:"error"`
+	ElapsedMs float64 `json:"elapsedMs"`
+}
+
+// QueryEnd is a statement started with Run, once it has ended. It carries
+// the SQL as typed; Run takes no bound values, so there are none to leak.
+type QueryEnd struct {
+	SessionID string
+	SQL       string
+	Started   time.Time
+	Progress  Progress
+}
+
+// SessionInfo describes an open session.
+type SessionInfo struct {
+	ID            string              `json:"id"`
+	Driver        string              `json:"driver"`
+	ServerVersion string              `json:"serverVersion"`
+	ProcessID     uint32              `json:"processId"`
+	Capabilities  driver.Capabilities `json:"capabilities"`
+}
+
+// Options configures a Manager.
+type Options struct {
+	// OnProgress receives query progress. It must not block.
+	OnProgress func(Progress)
+	// OnQueryEnd receives each statement started with Run once it has
+	// ended, for query history. Rows read by Browse and catalog reads are
+	// not passed. It runs on the query's goroutine and should be quick.
+	OnQueryEnd func(QueryEnd)
+	// SpoolDir holds temporary result files; empty means the OS temp dir.
+	SpoolDir string
+	// MaxSpoolBytes caps the disk used by one result. Zero means 2 GiB.
+	MaxSpoolBytes int64
+	// ProgressInterval throttles progress while rows stream in. Zero means 100ms.
+	ProgressInterval time.Duration
+	Logger           *slog.Logger
+}
+
+var (
+	ErrNoSession = errors.New("no such session")
+	ErrNoQuery   = errors.New("no such query")
+	ErrBusy      = errors.New("a query is already running in this session")
+)
+
+// Manager holds sessions and their queries.
+type Manager struct {
+	opts Options
+	log  *slog.Logger
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	queries  map[string]*query
+}
+
+func NewManager(opts Options) *Manager {
+	if opts.MaxSpoolBytes == 0 {
+		opts.MaxSpoolBytes = 2 << 30
+	}
+	if opts.ProgressInterval == 0 {
+		opts.ProgressInterval = 100 * time.Millisecond
+	}
+	if opts.OnProgress == nil {
+		opts.OnProgress = func(Progress) {}
+	}
+	if opts.OnQueryEnd == nil {
+		opts.OnQueryEnd = func(QueryEnd) {}
+	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Manager{opts: opts, log: log, sessions: map[string]*session{}, queries: map[string]*query{}}
+}
+
+type session struct {
+	id  string
+	drv driver.Driver
+	cfg driver.ConnConfig // kept in memory only, to reopen a lost connection
+
+	mu      sync.Mutex // held while a statement runs
+	conn    driver.Conn
+	running *query
+}
+
+// Connect opens a session. The connection is opened now so that bad
+// credentials fail here rather than on the first query.
+func (m *Manager) Connect(ctx context.Context, driverName string, cfg driver.ConnConfig) (SessionInfo, error) {
+	drv, err := driver.Lookup(driverName)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	conn, err := drv.Open(ctx, cfg)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	s := &session{id: newID(), drv: drv, cfg: cfg, conn: conn}
+	m.mu.Lock()
+	m.sessions[s.id] = s
+	m.mu.Unlock()
+	m.log.Info("session opened", "session", s.id, "driver", driverName)
+	return SessionInfo{
+		ID:            s.id,
+		Driver:        driverName,
+		ServerVersion: conn.ServerVersion(),
+		ProcessID:     conn.ProcessID(),
+		Capabilities:  drv.Capabilities(),
+	}, nil
+}
+
+// TestResult describes a connection that Test opened and closed.
+type TestResult struct {
+	ServerVersion string `json:"serverVersion"`
+	// ConnectMs is how long opening the connection took, authentication
+	// included.
+	ConnectMs float64 `json:"connectMs"`
+}
+
+// Test opens a connection and closes it again, without starting a session,
+// to show that the settings work.
+func (m *Manager) Test(ctx context.Context, driverName string, cfg driver.ConnConfig) (TestResult, error) {
+	drv, err := driver.Lookup(driverName)
+	if err != nil {
+		return TestResult{}, err
+	}
+	started := time.Now()
+	conn, err := drv.Open(ctx, cfg)
+	if err != nil {
+		return TestResult{}, err
+	}
+	res := TestResult{
+		ServerVersion: conn.ServerVersion(),
+		ConnectMs:     float64(time.Since(started).Microseconds()) / 1000,
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = conn.Close(closeCtx)
+	return res, nil
+}
+
+// Disconnect cancels the session's running query and closes it.
+func (m *Manager) Disconnect(ctx context.Context, sessionID string) error {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	delete(m.sessions, sessionID)
+	m.mu.Unlock()
+	if !ok {
+		return ErrNoSession
+	}
+	m.mu.Lock()
+	if q := s.running; q != nil {
+		q.cancel()
+	}
+	m.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn == nil {
+		return nil
+	}
+	err := s.conn.Close(ctx)
+	s.conn = nil
+	return err
+}
+
+type query struct {
+	id      string
+	session *session
+	cancel  context.CancelFunc
+	started time.Time
+	typed   bool
+
+	mu        sync.Mutex
+	state     State
+	cols      []driver.Column
+	spool     *spool
+	truncated bool
+	tag       string
+	err       string
+	elapsed   time.Duration
+	closed    bool
+}
+
+// Run starts sql in a session and returns its query ID at once. Columns,
+// row counts and the outcome arrive through OnProgress.
+func (m *Manager) Run(sessionID, sql string) (string, error) {
+	return m.run(sessionID, sql, nil, true)
+}
+
+// run starts sql; typed marks SQL the user wrote, which goes to OnQueryEnd.
+func (m *Manager) run(sessionID, sql string, args []any, typed bool) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[sessionID]
+	if !ok {
+		return "", ErrNoSession
+	}
+	if s.running != nil {
+		return "", ErrBusy
+	}
+	// The query outlives the call that started it; only Cancel stops it.
+	ctx, cancel := context.WithCancel(context.Background())
+	q := &query{id: newID(), session: s, cancel: cancel, started: time.Now(), state: StateRunning, typed: typed}
+	s.running = q
+	m.queries[q.id] = q
+	go m.execute(ctx, q, sql, args)
+	return q.id, nil
+}
+
+// MaxBrowseRows caps the rows Browse reads, to keep a stray click on a huge
+// table from spooling all of it.
+const MaxBrowseRows = 100_000
+
+// Browse starts reading rows of a table or view, like Run: those matching
+// sel's filters, ordered by sel.OrderBy (usually the primary key).
+func (m *Manager) Browse(sessionID string, sel driver.Select) (string, error) {
+	if sel.Name == "" {
+		return "", errors.New("browse: no table name")
+	}
+	if sel.Limit < 1 || sel.Limit > MaxBrowseRows {
+		return "", fmt.Errorf("browse: limit must be between 1 and %d", MaxBrowseRows)
+	}
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return "", ErrNoSession
+	}
+	sql, args, err := s.drv.Dialect().SelectRows(sel)
+	if err != nil {
+		return "", err
+	}
+	return m.run(sessionID, sql, args, false)
+}
+
+// Cancel stops a running query. It returns at once; the query's final
+// progress reports StateCancelled.
+func (m *Manager) Cancel(queryID string) error {
+	q, err := m.query(queryID)
+	if err != nil {
+		return err
+	}
+	q.cancel()
+	return nil
+}
+
+// Rows reads a window of a query's result.
+func (m *Manager) Rows(queryID string, offset, limit int64) ([][]*string, error) {
+	q, err := m.query(queryID)
+	if err != nil {
+		return nil, err
+	}
+	q.mu.Lock()
+	sp := q.spool
+	q.mu.Unlock()
+	if sp == nil {
+		return [][]*string{}, nil
+	}
+	return sp.read(offset, limit)
+}
+
+// Objects lists the session's tables, views, functions and procedures.
+func (m *Manager) Objects(ctx context.Context, sessionID string) ([]driver.Object, error) {
+	var objs []driver.Object
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		objs, err = c.Objects(ctx)
+		return err
+	})
+	return objs, err
+}
+
+// Definition returns the source of a function or procedure from Objects.
+func (m *Manager) Definition(ctx context.Context, sessionID string, o driver.Object) (string, error) {
+	if !o.Kind.IsRoutine() {
+		return "", driver.ErrNoDefinition
+	}
+	var def string
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		def, err = c.Definition(ctx, o)
+		return err
+	})
+	return def, err
+}
+
+// Columns describes the columns of a table or view from Objects.
+func (m *Manager) Columns(ctx context.Context, sessionID string, o driver.Object) ([]driver.TableColumn, error) {
+	if o.Kind.IsRoutine() {
+		return nil, driver.ErrNoColumns
+	}
+	var cols []driver.TableColumn
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		cols, err = c.Columns(ctx, o)
+		return err
+	})
+	return cols, err
+}
+
+// Schema describes the tables of a schema, for the schema viewer.
+func (m *Manager) Schema(ctx context.Context, sessionID, schema string) (driver.SchemaInfo, error) {
+	if schema == "" {
+		return driver.SchemaInfo{}, errors.New("schema: no schema name")
+	}
+	var info driver.SchemaInfo
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		info, err = c.Schema(ctx, schema)
+		return err
+	})
+	return info, err
+}
+
+// References lists the foreign keys pointing at the table o.
+func (m *Manager) References(ctx context.Context, sessionID string, o driver.Object) ([]driver.Reference, error) {
+	if o.Kind.IsRoutine() {
+		return nil, driver.ErrNoColumns
+	}
+	var refs []driver.Reference
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		refs, err = c.References(ctx, o)
+		return err
+	})
+	return refs, err
+}
+
+// MaxCount and MaxCounts bound CountRows: how far one count goes, and how
+// many one call makes.
+const (
+	MaxCount  = 10_000
+	MaxCounts = 50
+)
+
+// CountRows counts the rows matching each Select, up to max+1; see
+// driver.Conn.CountRows.
+func (m *Manager) CountRows(ctx context.Context, sessionID string, sels []driver.Select, max int64) ([]int64, error) {
+	if max < 1 || max > MaxCount {
+		return nil, fmt.Errorf("count: max must be between 1 and %d", MaxCount)
+	}
+	if len(sels) > MaxCounts {
+		return nil, fmt.Errorf("count: at most %d at once", MaxCounts)
+	}
+	for _, s := range sels {
+		if s.Name == "" {
+			return nil, errors.New("count: no table name")
+		}
+	}
+	var counts []int64
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		counts, err = c.CountRows(ctx, sels, max)
+		return err
+	})
+	return counts, err
+}
+
+// withIdleConn runs a short catalog call on the session's connection. It
+// returns ErrBusy while a statement runs rather than waiting for it, since
+// that can take minutes.
+func (m *Manager) withIdleConn(ctx context.Context, sessionID string, f func(driver.Conn) error) error {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	busy := ok && s.running != nil
+	m.mu.Unlock()
+	if !ok {
+		return ErrNoSession
+	}
+	if busy {
+		return ErrBusy
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Disconnect removes the session before taking its lock to close it; if
+	// that happened while we waited, reconnecting would leak a connection.
+	m.mu.Lock()
+	open := m.sessions[sessionID] == s
+	m.mu.Unlock()
+	if !open {
+		return ErrNoSession
+	}
+	if err := m.ensureConn(ctx, s); err != nil {
+		return err
+	}
+	return f(s.conn)
+}
+
+// Progress returns a query's current state.
+func (m *Manager) Progress(queryID string) (Progress, error) {
+	q, err := m.query(queryID)
+	if err != nil {
+		return Progress{}, err
+	}
+	return q.progress(), nil
+}
+
+// CloseQuery cancels a query if it is running and releases its result.
+func (m *Manager) CloseQuery(queryID string) error {
+	m.mu.Lock()
+	q, ok := m.queries[queryID]
+	delete(m.queries, queryID)
+	m.mu.Unlock()
+	if !ok {
+		return ErrNoQuery
+	}
+	q.cancel()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.closed = true
+	// A running query closes its own spool when it ends.
+	if q.state != StateRunning && q.spool != nil {
+		return q.spool.close()
+	}
+	return nil
+}
+
+// Shutdown cancels every query and closes every session.
+func (m *Manager) Shutdown(ctx context.Context) {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.sessions))
+	for id := range m.sessions {
+		ids = append(ids, id)
+	}
+	qids := make([]string, 0, len(m.queries))
+	for id := range m.queries {
+		qids = append(qids, id)
+	}
+	m.mu.Unlock()
+	for _, id := range qids {
+		_ = m.CloseQuery(id)
+	}
+	for _, id := range ids {
+		_ = m.Disconnect(ctx, id)
+	}
+}
+
+func (m *Manager) query(id string) (*query, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q, ok := m.queries[id]
+	if !ok {
+		return nil, ErrNoQuery
+	}
+	return q, nil
+}
+
+func (q *query) progress() Progress {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	p := Progress{
+		QueryID:   q.id,
+		State:     q.state,
+		Columns:   q.cols,
+		Truncated: q.truncated,
+		Tag:       q.tag,
+		Error:     q.err,
+		ElapsedMs: float64(time.Since(q.started).Microseconds()) / 1000,
+	}
+	if q.state != StateRunning {
+		p.ElapsedMs = float64(q.elapsed.Microseconds()) / 1000
+	}
+	if q.spool != nil {
+		p.Rows = q.spool.readable()
+	}
+	return p
+}
+
+// firstFlushRows is how many rows are made readable before the first
+// progress event, so the grid can paint its first screen at once.
+const firstFlushRows = 100
+
+// flushInterval is how often streamed rows are made readable.
+const flushInterval = 50 * time.Millisecond
+
+// execute runs a query to its end, then frees the session and reports the
+// outcome, in that order, so a caller reacting to the final progress can run
+// the next statement at once.
+func (m *Manager) execute(ctx context.Context, q *query, sql string, args []any) {
+	s := q.session
+	s.mu.Lock()
+	m.stream(ctx, q, sql, args)
+	s.mu.Unlock()
+	m.mu.Lock()
+	s.running = nil
+	m.mu.Unlock()
+	p := q.progress()
+	m.opts.OnProgress(p)
+	if q.typed {
+		m.opts.OnQueryEnd(QueryEnd{SessionID: s.id, SQL: sql, Started: q.started, Progress: p})
+	}
+	m.log.Info("query ended", "query", q.id, "state", p.State, "elapsedMs", p.ElapsedMs)
+}
+
+// stream runs the statement and spools its rows. It holds the session lock.
+func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) {
+	s := q.session
+	finish := func(state State, tag string, err error) {
+		q.mu.Lock()
+		if state == StateFailed && ctx.Err() != nil {
+			state = StateCancelled
+		}
+		q.state, q.tag, q.elapsed = state, tag, time.Since(q.started)
+		if err != nil && state == StateFailed {
+			q.err = err.Error()
+		}
+		closeSpool := q.closed && q.spool != nil
+		q.mu.Unlock()
+		if closeSpool {
+			_ = q.spool.close()
+		}
+	}
+
+	if err := m.ensureConn(ctx, s); err != nil {
+		finish(StateFailed, "", err)
+		return
+	}
+	stream, err := s.conn.Query(ctx, sql, args...)
+	if err != nil {
+		finish(StateFailed, "", err)
+		return
+	}
+	defer stream.Close()
+
+	cols := stream.Columns()
+	var sp *spool
+	if len(cols) > 0 {
+		sp, err = newSpool(m.opts.SpoolDir, len(cols), m.opts.MaxSpoolBytes)
+		if err != nil {
+			finish(StateFailed, "", err)
+			return
+		}
+	}
+	q.mu.Lock()
+	q.cols, q.spool = cols, sp
+	q.mu.Unlock()
+
+	var (
+		lastFlush, lastEmit = time.Now(), time.Time{}
+		rows                int64
+		firstSent           bool
+	)
+	for stream.Next() {
+		if sp == nil {
+			continue // a statement without columns should not yield rows
+		}
+		if err := sp.append(stream.Row()); err != nil {
+			if errors.Is(err, errSpoolFull) {
+				q.mu.Lock()
+				q.truncated = true
+				q.mu.Unlock()
+				break
+			}
+			finish(StateFailed, "", err)
+			return
+		}
+		rows++
+		if rows == firstFlushRows || (rows%64 == 0 && time.Since(lastFlush) >= flushInterval) {
+			if err := sp.flush(); err != nil {
+				finish(StateFailed, "", err)
+				return
+			}
+			lastFlush = time.Now()
+			if !firstSent || time.Since(lastEmit) >= m.opts.ProgressInterval {
+				firstSent, lastEmit = true, time.Now()
+				m.opts.OnProgress(q.progress())
+			}
+		}
+	}
+	if sp != nil {
+		if err := sp.flush(); err != nil {
+			finish(StateFailed, "", err)
+			return
+		}
+	}
+	truncated := q.progress().Truncated
+	if !truncated {
+		if err := stream.Err(); err != nil {
+			finish(StateFailed, "", err)
+			return
+		}
+	}
+	if err := stream.Close(); err != nil && !truncated {
+		finish(StateFailed, "", err)
+		return
+	}
+	tag := stream.Result().Tag
+	if truncated {
+		tag = fmt.Sprintf("%s (truncated after %d rows)", tag, rows)
+	}
+	finish(StateDone, tag, nil)
+}
+
+// ensureConn reopens the session's connection if it was lost, for example
+// after a cancel that the server did not acknowledge in time.
+func (m *Manager) ensureConn(ctx context.Context, s *session) error {
+	if s.conn != nil && !s.conn.IsClosed() {
+		return nil
+	}
+	if s.conn != nil {
+		_ = s.conn.Close(ctx)
+		s.conn = nil
+	}
+	conn, err := s.drv.Open(ctx, s.cfg)
+	if err != nil {
+		return err
+	}
+	s.conn = conn
+	m.log.Info("session reconnected", "session", s.id)
+	return nil
+}
+
+func newID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}

@@ -1,0 +1,25 @@
+# Local PostgreSQL for the spike. Development only: the credentials are not secret.
+#   docker compose up -d --wait
+# The first start runs scripts/seed.sql, which creates big_table with one
+# million rows (about 30 seconds).
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: rida
+      POSTGRES_PASSWORD: rida
+      POSTGRES_DB: rida
+    ports:
+      - "127.0.0.1:${RIDA_PG_PORT:-5432}:5432"
+    volumes:
+      - ./scripts/seed.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rida -d rida && psql -U rida -d rida -tAc 'SELECT 1 FROM big_table LIMIT 1' | grep -q 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+volumes:
+  pgdata:

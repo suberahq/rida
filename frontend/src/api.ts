@@ -1,0 +1,149 @@
+// Thin wrappers over the generated Wails bindings, plus the progress event
+// stream. Everything that crosses into Go goes through this file.
+import { Events } from "@wailsio/runtime";
+import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
+import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
+import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
+import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
+import type { ConnectForm, ConnectResult } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type { Progress, SessionInfo } from "../bindings/github.com/suberahq/rida/internal/core/models";
+import type {
+  Column,
+  ColumnRef,
+  $Object as DbObject,
+  Filter,
+  ForeignKey,
+  IndexInfo,
+  Reference,
+  SchemaInfo,
+  Select,
+  TableColumn,
+  TableInfo,
+} from "../bindings/github.com/suberahq/rida/internal/driver/models";
+import { FilterOp, ObjectKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
+import type { Connection, HistoryEntry } from "../bindings/github.com/suberahq/rida/internal/store/models";
+import { Environment } from "../bindings/github.com/suberahq/rida/internal/store/models";
+import { HistoryAdded, QueryProgress } from "../bindings/events";
+
+export type {
+  Column,
+  ColumnRef,
+  Connection,
+  HistoryEntry,
+  ConnectForm,
+  ConnectResult,
+  DbObject,
+  Filter,
+  Progress,
+  Reference,
+  SchemaInfo,
+  Select,
+  SessionInfo,
+  TableColumn,
+  TableInfo,
+};
+export { Environment, FilterOp, ObjectKind };
+
+/** SchemaInfo with every list present, as api.schema returns it. */
+export interface SchemaData {
+  name: string;
+  tables: SchemaTable[];
+  foreignKeys: (Omit<ForeignKey, "columns" | "refColumns"> & { columns: string[]; refColumns: string[] })[];
+}
+export interface SchemaTable extends Omit<TableInfo, "columns" | "indexes"> {
+  columns: TableColumn[];
+  indexes: (Omit<IndexInfo, "columns"> & { columns: string[] })[];
+}
+
+/** A row as display text; null is SQL NULL. */
+export type Row = (string | null)[];
+
+export const api = {
+  drivers: async () => (await Connections.Drivers()) ?? [],
+  saved: async () => (await Connections.Saved()) ?? [],
+  connect: (f: ConnectForm) => Connections.Connect(f),
+  /** Saves the connection without connecting; an empty password keeps the saved one. */
+  save: (f: ConnectForm) => Connections.Save(f),
+  /** Connects with the form's settings and disconnects again; saves nothing. */
+  test: (f: ConnectForm) => Connections.Test(f),
+  /** Saves a copy of a connection, password included, named "<name> copy". */
+  duplicate: (id: string) => Connections.Duplicate(id),
+  /** Removes a saved connection and its keychain password. */
+  remove: (id: string) => Connections.Delete(id),
+  disconnect: (sessionId: string) => Connections.Disconnect(sessionId),
+
+  run: (sessionId: string, sql: string) => Queries.Run(sessionId, sql),
+  cancel: (queryId: string) => Queries.Cancel(queryId),
+  close: (queryId: string) => Queries.Close(queryId),
+  /**
+   * Starts reading up to limit rows of a table or view that match all the
+   * filters, ordered by orderBy; returns the query ID, like run.
+   */
+  browse: (sessionId: string, o: DbObject, filters: Filter[], orderBy: string[], limit: number) =>
+    Queries.Browse(sessionId, { schema: o.schema, name: o.name, filters, orderBy, limit }),
+  /** Every table of a schema with its columns, indexes, sizes and DDL, and the foreign keys between them. */
+  schema: async (sessionId: string, schema: string): Promise<SchemaData> => {
+    const s = await Queries.Schema(sessionId, schema);
+    return {
+      name: s.name,
+      tables: (s.tables ?? []).map((t) => ({
+        ...t,
+        columns: t.columns ?? [],
+        indexes: (t.indexes ?? []).map((ix) => ({ ...ix, columns: ix.columns ?? [] })),
+      })),
+      foreignKeys: (s.foreignKeys ?? []).map((fk) => ({ ...fk, columns: fk.columns ?? [], refColumns: fk.refColumns ?? [] })),
+    };
+  },
+  /** The foreign keys in any table that point at the table o. */
+  references: async (sessionId: string, o: DbObject): Promise<Reference[]> =>
+    (await Queries.References(sessionId, o)) ?? [],
+  /** Counts rows matching each select's filters, up to max+1; -1 where a count timed out or failed. */
+  countRows: async (sessionId: string, sels: Select[], max: number): Promise<number[]> =>
+    (await Queries.CountRows(sessionId, sels, max)) ?? [],
+  /** The columns of a table or view, in their defined order. */
+  columns: async (sessionId: string, o: DbObject): Promise<TableColumn[]> => (await Queries.Columns(sessionId, o)) ?? [],
+  /** The source of a function or procedure from objects. */
+  definition: (sessionId: string, o: DbObject) => Queries.Definition(sessionId, o),
+  /** Tables, views, functions and procedures, sorted by schema and name. */
+  objects: async (sessionId: string): Promise<DbObject[]> => (await Queries.Objects(sessionId)) ?? [],
+  rows: async (queryId: string, offset: number, limit: number): Promise<Row[]> =>
+    ((await Queries.Rows(queryId, offset, limit)) ?? []).map((r) => r ?? []),
+
+  bench: Bench,
+  history: {
+    /** Every recorded statement, newest first. */
+    list: async (): Promise<HistoryEntry[]> => (await HistorySvc.List()) ?? [],
+    clear: () => HistorySvc.Clear(),
+  },
+};
+
+/** Calls l with each statement as history records it. */
+export function onHistoryAdded(l: (e: HistoryEntry) => void): () => void {
+  return Events.On(HistoryAdded, (ev) => l(ev.data));
+}
+
+type Listener = (p: Progress) => void;
+
+// Progress can arrive before Run's promise resolves, so the latest progress
+// of every query is kept until someone asks for it.
+const latest = new Map<string, Progress>();
+const listeners = new Set<Listener>();
+
+Events.On(QueryProgress, (ev) => {
+  const p = ev.data;
+  latest.set(p.queryId, p);
+  for (const l of listeners) l(p);
+});
+
+export function onProgress(l: Listener): () => void {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export function lastProgress(queryId: string): Progress | undefined {
+  return latest.get(queryId);
+}
+
+export function forgetProgress(queryId: string) {
+  latest.delete(queryId);
+}

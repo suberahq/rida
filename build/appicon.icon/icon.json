@@ -1,0 +1,31 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.05490,0.41961,0.65882,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "rida-wolf.svg",
+          "name" : "rida-wolf",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "specular" : true
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}

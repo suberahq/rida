@@ -1,0 +1,90 @@
+# Runs the spike's benchmark (RIDA_BENCH=1) on hosted runners and uploads one
+# JSON report per platform. Hosted runners are virtual machines without a GPU,
+# so treat the numbers as a floor; measure on real hardware for decisions.
+name: Bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WAILS_VERSION: v3.1.0
+
+jobs:
+  bench:
+    name: Bench (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Start PostgreSQL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_USER=rida -e POSTGRES_PASSWORD=rida -e POSTGRES_DB=rida postgres:19-alpine
+          until docker exec pg pg_isready -U rida -d rida; do sleep 1; done
+          sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev xvfb postgresql-client
+      - name: Start PostgreSQL (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install postgresql@18
+          brew services start postgresql@18
+          export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
+          echo "$(brew --prefix postgresql@18)/bin" >> "$GITHUB_PATH"
+          until pg_isready -h localhost; do sleep 1; done
+          psql -h localhost -d postgres -c "CREATE ROLE rida LOGIN SUPERUSER PASSWORD 'rida'" -c "CREATE DATABASE rida OWNER rida"
+      - name: Start PostgreSQL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The image ships PostgreSQL as a disabled service; user postgres, password root.
+          $svc = Get-Service -Name postgresql*
+          Set-Service -InputObject $svc -Status Running -StartupType Automatic
+          "$env:PGBIN" | Out-File -FilePath $env:GITHUB_PATH -Append
+          $env:PGPASSWORD = "root"
+          & "$env:PGBIN\psql" -h localhost -U postgres -c "CREATE ROLE rida LOGIN SUPERUSER PASSWORD 'rida'" -c "CREATE DATABASE rida OWNER rida"
+      - name: Seed one million rows
+        shell: bash
+        run: psql "postgresql://rida:rida@localhost:5432/rida" -v ON_ERROR_STOP=1 -f scripts/seed.sql
+        env:
+          PGPASSWORD: rida
+
+      - name: Install the Wails CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
+      - name: Build
+        run: wails3 build
+
+      - name: Run the benchmark
+        shell: bash
+        env:
+          RIDA_BENCH: "1"
+          RIDA_BENCH_OUT: bench-${{ runner.os }}.json
+        run: |
+          case "$RUNNER_OS" in
+            # WebKitGTK's bubblewrap sandbox needs user namespaces, which
+            # containers and Ubuntu 24.04's AppArmor policy may refuse. Benchmark only.
+            Linux)   WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 GTK_A11Y=none \
+                       xvfb-run -a -s "-screen 0 1440x900x24" ./bin/rida ;;
+            Windows) ./bin/rida.exe ;;
+            *)       ./bin/rida ;;
+          esac
+          cat "$RIDA_BENCH_OUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-${{ runner.os }}
+          path: bench-*.json

@@ -1,0 +1,308 @@
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { Column, Row } from "../api";
+import type { RowCache } from "./rowCache";
+
+export const ROW_HEIGHT = 31;
+const HEADER_HEIGHT = 34;
+const OVERSCAN_ROWS = 8;
+const OVERSCAN_COLS = 2;
+const MAX_CELL_CHARS = 300;
+/**
+ * Browsers cap an element's height near 33.5 million pixels (WebKit and
+ * Chromium) or 17.9 million (Firefox). Beyond MAX_SCROLL_PX the scrollbar is
+ * scaled, so any row count fits.
+ */
+const MAX_SCROLL_PX = 15_000_000;
+
+export interface GridProps {
+  columns: Column[];
+  rowCount: number;
+  cache: RowCache;
+  /** Called once, on the first frame that shows real rows. */
+  onFirstRows?: () => void;
+  scrollerRef?: React.RefObject<HTMLDivElement | null>;
+  /** The highlighted row, or null. */
+  selectedRow?: number | null;
+  /** Called when a row is clicked, or moved to with the arrow keys. */
+  onSelectRow?: (index: number) => void;
+}
+
+interface Viewport {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Grid is a virtualized, read-only result grid. Only the visible rows and
+ * columns are in the DOM, and rows come from a bounded RowCache.
+ */
+export function Grid({ columns, rowCount, cache, onFirstRows, scrollerRef, selectedRow, onSelectRow }: GridProps) {
+  const ownRef = useRef<HTMLDivElement>(null);
+  const ref = scrollerRef ?? ownRef;
+  const [vp, setVp] = useState<Viewport>({ top: 0, left: 0, width: 0, height: 0 });
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const frame = useRef(0);
+  const firstRowsSent = useRef(false);
+
+  // Re-render when a block arrives.
+  useEffect(() => cache.onChange(rerender), [cache]);
+
+  // Track size and scroll, at most once per animation frame.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () =>
+      setVp({ top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight });
+    const onScroll = () => {
+      if (frame.current) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        read();
+      });
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, [ref]);
+
+  const gutter = 0;
+  const widths = useColumnWidths(columns, cache, rowCount);
+  const offsets = useMemo(() => {
+    const o = [0];
+    for (const w of widths) o.push(o[o.length - 1] + w);
+    return o;
+  }, [widths]);
+  const totalWidth = gutter + offsets[offsets.length - 1];
+
+  const { virtualHeight, firstVisible, frac } = verticalWindow(vp.top, vp.height, rowCount);
+  const visibleCount = Math.ceil(Math.max(0, vp.height - HEADER_HEIGHT) / ROW_HEIGHT) + 1;
+  const start = Math.max(0, firstVisible - OVERSCAN_ROWS);
+  const end = Math.min(rowCount, firstVisible + visibleCount + OVERSCAN_ROWS);
+  const blockTop = vp.top - frac - (firstVisible - start) * ROW_HEIGHT;
+
+  // Visible columns.
+  let c0 = 0;
+  while (c0 < widths.length && gutter + offsets[c0 + 1] < vp.left) c0++;
+  let c1 = c0;
+  while (c1 < widths.length && gutter + offsets[c1] < vp.left + vp.width) c1++;
+  c0 = Math.max(0, c0 - OVERSCAN_COLS);
+  c1 = Math.min(widths.length, c1 + OVERSCAN_COLS);
+
+  useEffect(() => {
+    if (rowCount > 0) cache.request(start, end, rowCount);
+  });
+
+  const rows: React.ReactNode[] = [];
+  for (let i = start; i < end; i++) {
+    rows.push(
+      <GridRow
+        key={i % 256}
+        index={i}
+        row={cache.get(i)}
+        top={(i - start) * ROW_HEIGHT}
+        width={totalWidth}
+        gutter={gutter}
+        c0={c0}
+        c1={c1}
+        offsets={offsets}
+        widths={widths}
+        selected={i === selectedRow}
+        onSelect={onSelectRow}
+      />,
+    );
+  }
+
+  const showsRows = rowCount > 0 && cache.get(firstVisible) !== undefined;
+  useLayoutEffect(() => {
+    if (showsRows && !firstRowsSent.current && onFirstRows) {
+      firstRowsSent.current = true;
+      requestAnimationFrame(() => onFirstRows());
+    }
+  });
+
+  const header: React.ReactNode[] = [];
+  for (let c = c0; c < c1; c++) {
+    header.push(
+      <div
+        key={c}
+        role="columnheader"
+        aria-colindex={c + 1}
+        className="grid-hcell"
+        style={{ left: gutter + offsets[c], width: widths[c] }}
+        title={`${columns[c].name} (${columns[c].type})`}
+      >
+        <span className="grid-hname">{columns[c].name}</span>
+        <span className="grid-htype">{columns[c].type}</span>
+      </div>,
+    );
+  }
+
+  // Arrow keys move the selection and keep it on screen.
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (!onSelectRow || rowCount === 0 || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    e.preventDefault();
+    const from = selectedRow ?? (e.key === "ArrowDown" ? firstVisible - 1 : firstVisible + 1);
+    const next = Math.min(rowCount - 1, Math.max(0, from + (e.key === "ArrowDown" ? 1 : -1)));
+    onSelectRow(next);
+    const el = ref.current;
+    if (el) {
+      const top = scrollTopForRow(next, el.scrollTop, el.clientHeight, rowCount);
+      if (top !== el.scrollTop) el.scrollTop = top;
+    }
+  }
+
+  return (
+    <div
+      className="grid-scroller"
+      ref={ref}
+      tabIndex={0}
+      role="grid"
+      aria-rowcount={rowCount + 1}
+      aria-colcount={columns.length}
+      onKeyDown={onKeyDown}
+    >
+      <div className="grid-content" style={{ height: HEADER_HEIGHT + virtualHeight, width: totalWidth }}>
+        <div className="grid-header" role="row" aria-rowindex={1} style={{ height: HEADER_HEIGHT, width: totalWidth }}>
+          {header}
+        </div>
+        <div className="grid-block" style={{ transform: `translateY(${HEADER_HEIGHT + blockTop}px)`, width: totalWidth }}>
+          {rows}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * verticalWindow maps a scroll offset to the rows on screen. When the content
+ * is taller than the browser allows, the scroll range is scaled to it.
+ */
+export function verticalWindow(scrollTop: number, clientHeight: number, rowCount: number) {
+  const contentHeight = rowCount * ROW_HEIGHT;
+  const virtualHeight = Math.min(contentHeight, MAX_SCROLL_PX);
+  const bodyHeight = Math.max(0, clientHeight - HEADER_HEIGHT);
+  const maxScroll = Math.max(0, virtualHeight - bodyHeight);
+  const contentMax = Math.max(0, contentHeight - bodyHeight);
+  const pos = maxScroll > 0 ? (Math.min(Math.max(scrollTop, 0), maxScroll) / maxScroll) * contentMax : 0;
+  const firstVisible = Math.floor(pos / ROW_HEIGHT);
+  const lastVisible = Math.min(rowCount, Math.ceil((pos + bodyHeight) / ROW_HEIGHT));
+  return { virtualHeight, firstVisible, lastVisible, frac: pos - firstVisible * ROW_HEIGHT };
+}
+
+/**
+ * scrollTopForRow returns the scroll offset that brings a row fully on
+ * screen, moving as little as possible: scrollTop itself if it already is.
+ */
+export function scrollTopForRow(index: number, scrollTop: number, clientHeight: number, rowCount: number): number {
+  const contentHeight = rowCount * ROW_HEIGHT;
+  const virtualHeight = Math.min(contentHeight, MAX_SCROLL_PX);
+  const bodyHeight = Math.max(0, clientHeight - HEADER_HEIGHT);
+  const maxScroll = Math.max(0, virtualHeight - bodyHeight);
+  const contentMax = Math.max(0, contentHeight - bodyHeight);
+  if (maxScroll === 0) return scrollTop;
+  const pos = (Math.min(Math.max(scrollTop, 0), maxScroll) / maxScroll) * contentMax;
+  const rowTop = index * ROW_HEIGHT;
+  let want = pos;
+  if (rowTop < pos) want = rowTop;
+  else if (rowTop + ROW_HEIGHT > pos + bodyHeight) want = rowTop + ROW_HEIGHT - bodyHeight;
+  if (want === pos) return scrollTop;
+  // Content positions map back to scroll offsets through the same scale.
+  return Math.round((Math.min(want, contentMax) / contentMax) * maxScroll);
+}
+
+interface GridRowProps {
+  index: number;
+  row: Row | undefined;
+  top: number;
+  width: number;
+  gutter: number;
+  c0: number;
+  c1: number;
+  offsets: number[];
+  widths: number[];
+  selected: boolean;
+  onSelect?: (index: number) => void;
+}
+
+function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, selected, onSelect }: GridRowProps) {
+  const cells: React.ReactNode[] = [];
+  for (let c = c0; c < c1; c++) {
+    const v = row?.[c];
+    const right = row !== undefined && v !== null && v !== undefined && NUMERIC.test(v);
+    cells.push(
+      <div
+        key={c}
+        role="gridcell"
+        aria-colindex={c + 1}
+        className={v === null ? "grid-cell grid-null" : "grid-cell"}
+        style={{ left: gutter + offsets[c], width: widths[c], justifyContent: right ? "flex-end" : undefined }}
+      >
+        {row === undefined ? (
+          <span className="grid-skeleton" />
+        ) : (
+          <span>{v === null ? "NULL" : v!.length > MAX_CELL_CHARS ? v!.slice(0, MAX_CELL_CHARS) + "…" : v}</span>
+        )}
+      </div>,
+    );
+  }
+  return (
+    <div
+      className={selected ? "grid-row selected" : "grid-row"}
+      role="row"
+      style={{ top, width, height: ROW_HEIGHT }}
+      aria-rowindex={index + 2}
+      aria-selected={onSelect ? selected : undefined}
+      onClick={onSelect && (() => onSelect(index))}
+    >
+      {cells}
+    </div>
+  );
+}
+
+/** Numbers are right-aligned, as in the design. */
+const NUMERIC = /^-?\d+(\.\d+)?$/;
+
+const CHAR_PX = 7.3;
+
+/** Widths from the header and the first rows, fixed once those rows arrive. */
+function useColumnWidths(columns: Column[], cache: RowCache, rowCount: number): number[] {
+  const [widths, setWidths] = useState<number[]>(() => columns.map((c) => headerWidth(c)));
+  const settled = useRef(false);
+  useEffect(() => {
+    settled.current = false;
+    setWidths(columns.map((c) => headerWidth(c)));
+  }, [columns]);
+  useEffect(() => {
+    const check = () => {
+      if (settled.current || cache.get(0) === undefined) return;
+      settled.current = true;
+      const sample = Math.min(rowCount, 100);
+      setWidths(
+        columns.map((c, i) => {
+          let chars = 0;
+          for (let r = 0; r < sample; r++) {
+            const v = cache.get(r)?.[i];
+            chars = Math.max(chars, v == null ? 4 : Math.min(v.length, 60));
+          }
+          return Math.max(headerWidth(c), Math.min(420, Math.ceil(chars * CHAR_PX) + 26));
+        }),
+      );
+    };
+    check();
+    return cache.onChange(check);
+  }, [cache, columns, rowCount]);
+  return widths;
+}
+
+function headerWidth(c: Column): number {
+  return Math.max(80, Math.ceil((c.name.length + c.type.length + 1) * CHAR_PX) + 30);
+}

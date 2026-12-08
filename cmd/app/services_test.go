@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/store"
+)
+
+// The name is checked before the database is contacted, so a bad name never
+// leaves an open session behind an error. Port 1 refuses connections: an
+// error other than the name error means Connect tried the database first.
+func TestConnectChecksNameFirst(t *testing.T) {
+	conns, err := store.NewConnections(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conns.Save(store.Connection{ID: "a", Name: "Production", Driver: "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	s := &ConnectionService{mgr: core.NewManager(core.Options{}), conns: conns, secrets: &store.MemorySecrets{}}
+	form := ConnectForm{Driver: "postgres", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 1, Database: "x", User: "x"}
+
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"", store.ErrNameRequired},
+		{"  ", store.ErrNameRequired},
+		{"production", store.ErrNameTaken},
+	} {
+		form.Name = tc.name
+		if _, err := s.Connect(context.Background(), form); !errors.Is(err, tc.want) {
+			t.Errorf("Connect(name %q) = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func newTestService(t *testing.T) (*ConnectionService, *store.Connections, *store.MemorySecrets) {
+	t.Helper()
+	conns, err := store.NewConnections(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := &store.MemorySecrets{}
+	return &ConnectionService{mgr: core.NewManager(core.Options{}), conns: conns, secrets: secrets}, conns, secrets
+}
+
+func TestSaveRenamesWithoutConnecting(t *testing.T) {
+	s, conns, secrets := newTestService(t)
+	// Port 1 refuses connections, so Save succeeding shows it never connected.
+	form := ConnectForm{Name: "Local", Driver: "postgres", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 1, User: "u", Password: "pw"}
+	res, err := s.Save(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.Connection.ID
+	if id == "" || res.Connection.Name != "Local" {
+		t.Fatalf("Save = %+v, want a new ID and the name Local", res.Connection)
+	}
+	if p, _ := secrets.Get(res.Connection.SecretKey()); p != "pw" {
+		t.Fatalf("keychain has %q, want the typed password", p)
+	}
+
+	// Rename. An empty password keeps the saved one.
+	form.ConnectionID, form.Name, form.Password = id, "  Renamed  ", ""
+	res, err = s.Save(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Connection.ID != id || res.Connection.Name != "Renamed" {
+		t.Errorf("Save = %+v, want ID %s named Renamed", res.Connection, id)
+	}
+	all, err := conns.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].Name != "Renamed" {
+		t.Errorf("saved %+v, want one connection named Renamed", all)
+	}
+	if p, _ := secrets.Get(res.Connection.SecretKey()); p != "pw" {
+		t.Errorf("keychain has %q after a rename, want the original password", p)
+	}
+}
+
+func TestSaveRejectsBadNames(t *testing.T) {
+	s, _, _ := newTestService(t)
+	if _, err := s.Save(ConnectForm{Name: "Production", Driver: "postgres", Environment: store.EnvProduction}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"", store.ErrNameRequired},
+		{"PRODUCTION", store.ErrNameTaken},
+	} {
+		if _, err := s.Save(ConnectForm{Name: tc.name, Driver: "postgres", Environment: store.EnvLocal}); !errors.Is(err, tc.want) {
+			t.Errorf("Save(name %q) = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestEnvironmentRequired(t *testing.T) {
+	s, _, _ := newTestService(t)
+	for _, env := range []store.Environment{"", "qa"} {
+		f := ConnectForm{Name: "x", Driver: "postgres", Environment: env}
+		if _, err := s.Save(f); !errors.Is(err, ErrEnvironmentRequired) {
+			t.Errorf("Save(environment %q) = %v, want ErrEnvironmentRequired", env, err)
+		}
+		if _, err := s.Connect(context.Background(), f); !errors.Is(err, ErrEnvironmentRequired) {
+			t.Errorf("Connect(environment %q) = %v, want ErrEnvironmentRequired", env, err)
+		}
+	}
+}
+
+func TestDeleteRemovesPassword(t *testing.T) {
+	s, conns, secrets := newTestService(t)
+	res, err := s.Save(ConnectForm{Name: "Doomed", Driver: "postgres", Environment: store.EnvLocal, Password: "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Connection
+	if _, err := s.Delete(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := conns.List(); len(all) != 0 {
+		t.Errorf("connections after Delete = %+v", all)
+	}
+	if _, err := secrets.Get(c.SecretKey()); !errors.Is(err, store.ErrSecretNotFound) {
+		t.Errorf("password after Delete: %v, want ErrSecretNotFound", err)
+	}
+	if _, err := s.Delete(c.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Delete again = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDuplicateCopiesPassword(t *testing.T) {
+	s, conns, secrets := newTestService(t)
+	res, err := s.Save(ConnectForm{Name: "Prod", Driver: "postgres", Environment: store.EnvProduction, Host: "db", Password: "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := res.Connection
+	dup, err := s.Duplicate(orig.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dup.Connection
+	if d.ID == orig.ID || d.Name != "Prod copy" || d.Host != "db" || d.Environment != store.EnvProduction {
+		t.Errorf("Duplicate = %+v", d)
+	}
+	if p, err := secrets.Get(d.SecretKey()); err != nil || p != "pw" {
+		t.Errorf("copy's password = %q, %v", p, err)
+	}
+	if all, _ := conns.List(); len(all) != 2 {
+		t.Errorf("connections after Duplicate = %d, want 2", len(all))
+	}
+	// Without a saved password, the copy has none either.
+	res, _ = s.Save(ConnectForm{Name: "Bare", Driver: "postgres", Environment: store.EnvLocal})
+	dup, err = s.Duplicate(res.Connection.ID)
+	if err != nil || dup.KeychainError != "" {
+		t.Fatalf("Duplicate(no password) = %+v, %v", dup, err)
+	}
+	if _, err := secrets.Get(dup.Connection.SecretKey()); !errors.Is(err, store.ErrSecretNotFound) {
+		t.Errorf("copy of a connection without password has one: %v", err)
+	}
+}
+
+func TestTestConnection(t *testing.T) {
+	s, conns, _ := newTestService(t)
+	// Port 1 refuses: an error, and nothing saved.
+	if _, err := s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "127.0.0.1", Port: 1, User: "x"}); err == nil {
+		t.Error("Test on a refused port succeeded")
+	}
+	if all, _ := conns.List(); len(all) != 0 {
+		t.Errorf("Test saved %+v", all)
+	}
+	if os.Getenv("RIDA_TEST_PG") != "1" {
+		t.Skip("set RIDA_TEST_PG=1 to test against PostgreSQL")
+	}
+	res, err := s.Test(context.Background(), ConnectForm{Driver: "postgres", Host: "localhost", Port: 5432, Database: "rida", User: "rida", Password: "rida"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ServerVersion == "" || res.ConnectMs <= 0 {
+		t.Errorf("Test = %+v", res)
+	}
+}

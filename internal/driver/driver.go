@@ -1,0 +1,261 @@
+// Package driver defines the contract between the core and database engines.
+//
+// The core never imports a database library. Each engine lives in its own
+// package under internal/driver, implements Driver, and registers itself with
+// Register from an init function. The core and the UI ask a driver what it
+// supports through Capabilities; they never branch on the engine name.
+package driver
+
+import (
+	"context"
+	"errors"
+)
+
+// ConnConfig holds what is needed to open a connection. Password is filled in
+// from the OS keychain just before Open and must never be logged or persisted.
+type ConnConfig struct {
+	Host     string
+	Port     int
+	Database string
+	User     string
+	Password string
+	// Options carries engine-specific settings, such as sslmode for Postgres.
+	Options map[string]string
+}
+
+// Capabilities declares what an engine supports. Add a field here rather than
+// checking the engine name anywhere outside its own package.
+type Capabilities struct {
+	// Transactions is true when Begin is supported.
+	Transactions bool
+	// Explain is true when Explain returns a plan.
+	Explain bool
+	// Schemas is true when the engine has namespaces between database and table.
+	Schemas bool
+	// ServerCancel is true when cancelling a query's context stops it on the
+	// server, not only in this process.
+	ServerCancel bool
+	// TransactionalDDL is true when DDL can be rolled back inside a transaction.
+	TransactionalDDL bool
+}
+
+// Driver is one database engine.
+type Driver interface {
+	// Name is the registry key, for example "postgres".
+	Name() string
+	Open(ctx context.Context, cfg ConnConfig) (Conn, error)
+	Capabilities() Capabilities
+	Dialect() Dialect
+}
+
+// Dialect covers the SQL differences the core needs to generate statements.
+// It grows as features need it.
+type Dialect interface {
+	QuoteIdent(name string) string
+	// SelectRows builds the statement for sel and its arguments. Filter
+	// values are always arguments, never part of the SQL text.
+	SelectRows(sel Select) (sql string, args []any, err error)
+}
+
+// Select reads rows of one table or view.
+type Select struct {
+	// Schema is empty for engines without schemas.
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+	// Filters must all hold (AND).
+	Filters []Filter `json:"filters"`
+	// OrderBy lists columns to sort by, ascending; none means no particular
+	// order.
+	OrderBy []string `json:"orderBy"`
+	Limit   int      `json:"limit"`
+}
+
+// Filter is one condition on a column, built from parts rather than typed
+// SQL so values can be sent as parameters.
+type Filter struct {
+	Column string   `json:"column"`
+	Op     FilterOp `json:"op"`
+	// Value is in the engine's text form ("42", "2026-12-08", "true"),
+	// unused by IsNull and NotNull.
+	Value string `json:"value"`
+}
+
+// FilterOp is a comparison a Filter makes.
+type FilterOp string
+
+const (
+	OpEq FilterOp = "="
+	OpNe FilterOp = "<>"
+	OpLt FilterOp = "<"
+	OpLe FilterOp = "<="
+	OpGt FilterOp = ">"
+	OpGe FilterOp = ">="
+	// OpContains matches values whose text contains Value, ignoring case.
+	OpContains FilterOp = "contains"
+	OpIsNull   FilterOp = "is null"
+	OpNotNull  FilterOp = "is not null"
+)
+
+// TakesValue reports whether the operator compares against Filter.Value.
+func (op FilterOp) TakesValue() bool { return op != OpIsNull && op != OpNotNull }
+
+// ErrBadFilter is returned for a filter with an unknown operator or no
+// column.
+var ErrBadFilter = errors.New("driver: bad filter")
+
+// Conn is one session with a database. A Conn runs one statement at a time;
+// callers serialise access.
+//
+// Cancellation is through the context passed to each call: a driver whose
+// Capabilities report ServerCancel must stop the statement on the server when
+// that context is cancelled.
+type Conn interface {
+	// Query runs sql and streams its rows. The stream is bound to ctx for its
+	// whole life: cancelling ctx stops the statement and ends the stream.
+	// A statement that returns no rows yields a stream with no columns, whose
+	// Result reports what it did.
+	Query(ctx context.Context, sql string, args ...any) (RowStream, error)
+	// ServerVersion is a short human-readable version string.
+	ServerVersion() string
+	// ProcessID identifies this session on the server, or 0 when the engine
+	// has no such notion. Used by diagnostics and tests.
+	ProcessID() uint32
+	// Objects lists the tables, views, functions and procedures the user can
+	// see, sorted by schema and name, leaving out the engine's own catalogs
+	// and objects that belong to extensions.
+	Objects(ctx context.Context) ([]Object, error)
+	// Definition returns the source of a function or procedure from Objects.
+	Definition(ctx context.Context, o Object) (string, error)
+	// Columns describes the columns of a table or view from Objects, in
+	// their defined order.
+	Columns(ctx context.Context, o Object) ([]TableColumn, error)
+	// Schema describes every table of a schema: columns, indexes, sizes,
+	// statistics, DDL, and the foreign keys between them.
+	Schema(ctx context.Context, schema string) (SchemaInfo, error)
+	// References lists the foreign keys in any table that point at the
+	// table o, sorted by schema, table and key name.
+	References(ctx context.Context, o Object) ([]Reference, error)
+	// CountRows counts the rows matching each Select's filters, ignoring
+	// its order and limit. A count stops at max+1, so anything above max
+	// reads as max+1. Each count has a short time limit; one that runs out,
+	// or that fails, is -1. Outside the engine's own errors, it returns
+	// ErrInTransaction while the session is inside a transaction, since a
+	// failed count would abort it.
+	CountRows(ctx context.Context, sels []Select, max int64) ([]int64, error)
+	// IsClosed reports whether the connection is lost and must be reopened.
+	IsClosed() bool
+	Close(ctx context.Context) error
+}
+
+// ObjectKind is what a database object is.
+type ObjectKind string
+
+const (
+	KindTable            ObjectKind = "table"
+	KindView             ObjectKind = "view"
+	KindMaterializedView ObjectKind = "materializedView"
+	KindFunction         ObjectKind = "function"
+	KindProcedure        ObjectKind = "procedure"
+)
+
+// IsRoutine reports whether k is a function or procedure, which have a
+// Definition rather than rows.
+func (k ObjectKind) IsRoutine() bool { return k == KindFunction || k == KindProcedure }
+
+// ErrNoDefinition is returned by Definition for objects without one.
+var ErrNoDefinition = errors.New("driver: this object has no definition")
+
+// ErrInTransaction is returned by calls that would disturb a transaction
+// the user opened.
+var ErrInTransaction = errors.New("driver: the session is inside a transaction")
+
+// Reference is a foreign key pointing at a table: rows of Schema.Table
+// whose Columns equal the table's RefColumns, pairwise.
+type Reference struct {
+	Schema string `json:"schema"`
+	Table  string `json:"table"`
+	// Name is the foreign key constraint's name.
+	Name       string   `json:"name"`
+	Columns    []string `json:"columns"`
+	RefColumns []string `json:"refColumns"`
+}
+
+// ErrNoColumns is returned by Columns for objects without columns.
+var ErrNoColumns = errors.New("driver: this object has no columns")
+
+// TableColumn describes a column of a table or view.
+type TableColumn struct {
+	Name string `json:"name"`
+	// Type is the engine's own type name, short where it has one ("int8").
+	Type       string `json:"type"`
+	NotNull    bool   `json:"notNull"`
+	PrimaryKey bool   `json:"primaryKey"`
+	// References is the column a foreign key on this column points to, or
+	// nil. With several foreign keys on the column, it is the first by name.
+	References *ColumnRef `json:"references"`
+}
+
+// ColumnRef names a column of another table.
+type ColumnRef struct {
+	Schema string `json:"schema"`
+	Table  string `json:"table"`
+	Column string `json:"column"`
+}
+
+// Object is a table, view, function or procedure, for the schema browser.
+type Object struct {
+	// Schema is empty for engines without schemas (see Capabilities.Schemas).
+	Schema string     `json:"schema"`
+	Name   string     `json:"name"`
+	Kind   ObjectKind `json:"kind"`
+	// RowEstimate is the engine's estimate of the row count, from statistics
+	// rather than a count, or -1 when it has none. Tables only.
+	RowEstimate int64 `json:"rowEstimate"`
+	// Signature lists a routine's argument types, such as "bigint, numeric",
+	// to tell overloads apart. Empty for tables and views.
+	Signature string `json:"signature"`
+	// Language is a routine's language, such as "sql" or "plpgsql".
+	Language string `json:"language"`
+	// Ref identifies the object to its driver, for Definition. Opaque.
+	Ref string `json:"ref"`
+}
+
+// Column describes one result column.
+type Column struct {
+	Name string `json:"name"`
+	// Type is the engine's own type name, for display only.
+	Type string `json:"type"`
+}
+
+// RowStream is a forward-only cursor over a result set.
+//
+// Rows are returned as display text so that the core can spool and serve
+// them without knowing engine types. A nil cell is SQL NULL; an empty, non-nil
+// cell is the empty string.
+type RowStream interface {
+	Columns() []Column
+	// Next advances to the next row and reports whether there is one. It
+	// returns false at the end of the result or on error; check Err.
+	Next() bool
+	// Row returns the current row. The slices are only valid until the next
+	// call to Next or Close.
+	Row() [][]byte
+	Err() error
+	// Result describes what the statement did, once Next has returned false.
+	Result() Result
+	// Close releases the stream. It is safe to call more than once and after
+	// Next has returned false.
+	Close() error
+}
+
+// Result is the outcome of a finished statement.
+type Result struct {
+	// Tag is the engine's completion tag, for example "UPDATE 3".
+	Tag string `json:"tag"`
+	// RowsAffected is the number of rows the statement changed, or -1 when not
+	// reported.
+	RowsAffected int64 `json:"rowsAffected"`
+}
+
+// ErrUnknownDriver is returned by Lookup for an unregistered name.
+var ErrUnknownDriver = errors.New("driver: unknown driver")
