@@ -1,0 +1,26 @@
+---
+import { Image } from "astro:assets";
+import type { ImageMetadata } from "astro";
+
+interface Props {
+  id?: string;
+  eyebrow: string;
+  title: string;
+  image: ImageMetadata;
+  alt: string;
+  /** Puts the picture on the left. */
+  flip?: boolean;
+}
+const { id, eyebrow, title, image, alt, flip = false } = Astro.props;
+---
+
+<section class:list={["feature", { flip }]} id={id}>
+  <div class="feature-text">
+    <p class="eyebrow">{eyebrow}</p>
+    <h3>{title}</h3>
+    <slot />
+  </div>
+  <figure class="shot">
+    <Image src={image} alt={alt} widths={[800, 1280, 1600]} sizes="(max-width: 900px) 100vw, 760px" loading="lazy" />
+  </figure>
+</section>

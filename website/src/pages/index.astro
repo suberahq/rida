@@ -1,0 +1,383 @@
+---
+import { Image } from "astro:assets";
+import Layout from "../layouts/Layout.astro";
+import Feature from "../components/Feature.astro";
+
+import logo from "../../../assets/brand/rida-logo.svg";
+import logoOnDark from "../../../assets/brand/rida-logo-on-dark.svg";
+import mark from "../../../assets/brand/rida-mark.svg";
+import table from "../../../docs/screenshots/table.png";
+// The Ask panel, cropped from docs/screenshots/ask-*.png (see README.md).
+import askResults from "../assets/ask-results-panel.png";
+import askSaved from "../assets/ask-saved-query-panel.png";
+import boards from "../../../docs/screenshots/boards.png";
+import rows from "../../../docs/screenshots/production-commit.png";
+import plan from "../../../docs/screenshots/plan.png";
+import activity from "../../../docs/screenshots/activity.png";
+import importShot from "../../../docs/screenshots/import.png";
+import masking from "../../../docs/screenshots/column-masking.png";
+
+const repo = "https://github.com/suberahq/rida";
+const year = new Date().getFullYear();
+---
+
+<Layout
+  title="Rida: the database client that is safe to hand to an agent"
+  description="Rida is a fast, keyboard-first PostgreSQL client for macOS, Windows and Linux. Ask your data questions in plain words, see every change before it runs, and keep your queries as files you own. Free and open source."
+>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a href="#" class="brand" aria-label="Rida, back to the top">
+        <img src={logo.src} alt="Rida" width="104" height="32" class="logo-light" />
+        <img src={logoOnDark.src} alt="" width="104" height="32" class="logo-dark" />
+      </a>
+      <nav aria-label="Sections">
+        <a href="#ask">Ask Rida</a>
+        <a href="#features">Features</a>
+        <a href="#safety">Safety</a>
+        <a href="#start">Get started</a>
+      </nav>
+      <a class="btn small" href={repo}>GitHub</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-text">
+        <p class="pill">Open source · PostgreSQL · macOS, Windows and Linux</p>
+        <h1>The database client that is safe to hand to an agent.</h1>
+        <p class="lede">
+          Rida opens a table of millions of rows as fast as a small one, answers questions about your data with the AI
+          model you choose, and checks every change against the database before anything runs. Nothing writes unless you
+          saw it and said yes.
+        </p>
+        <div class="cta">
+          <a class="btn primary" href="#start">Get started</a>
+          <a class="btn" href={repo}>View the code on GitHub</a>
+        </div>
+        <p class="fine">Free under the Apache 2.0 license. No account, no telemetry.</p>
+      </div>
+      <div class="wrap">
+        <figure class="shot hero-shot">
+          <Image
+            src={table}
+            alt="Rida browsing the orders table, with one row's details and the rows that point at it"
+            widths={[800, 1280, 1600]}
+            sizes="(max-width: 1180px) 100vw, 1120px"
+            loading="eager"
+            fetchpriority="high"
+          />
+        </figure>
+      </div>
+    </section>
+
+    <section class="benefits wrap" aria-labelledby="benefits-title">
+      <h2 id="benefits-title" class="section-title">What changes when your team uses Rida</h2>
+      <div class="cards">
+        <article class="card">
+          <span class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"></path></svg>
+          </span>
+          <h3>Answers without a ticket</h3>
+          <p>
+            Ask "how did paid revenue move by week?" and get the numbers and a chart, from read-only queries you can open,
+            copy and keep. No waiting for someone who knows the schema.
+          </p>
+        </article>
+        <article class="card">
+          <span class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg>
+          </span>
+          <h3>Fewer bad writes</h3>
+          <p>
+            Edits show the exact SQL first and are checked against types, constraints and foreign keys before they are
+            sent. On production, you type the connection's name to commit.
+          </p>
+        </article>
+        <article class="card">
+          <span class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M9 14h6M9 17h4"></path></svg>
+          </span>
+          <h3>Queries you own</h3>
+          <p>
+            Saved queries are plain <code>.sql</code> files and boards are YAML. Review them in pull requests and share
+            them in git, not in a vendor's cloud.
+          </p>
+        </article>
+        <article class="card">
+          <span class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"></path></svg>
+          </span>
+          <h3>Fast on big tables</h3>
+          <p>
+            Rows stream from a server-side cursor into a virtualized grid, so the window never freezes. Cancel any
+            query on the server with <kbd>Esc</kbd>.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="ask" id="ask" aria-labelledby="ask-title">
+      <div class="wrap">
+        <div class="ask-head">
+          <p class="eyebrow on-dark">Ask Rida</p>
+          <h2 id="ask-title">AI that reads your data. You do the writing.</h2>
+          <p class="lede on-dark">
+            Ask about your data in plain words, or describe a change. Ask Rida reads the tables it needs, runs read-only
+            queries in a transaction with a 10 second limit, and shows you every step.
+          </p>
+        </div>
+        <div class="ask-grid">
+          <figure class="shot panel">
+            <Image
+              src={askResults}
+              alt="Ask Rida answering how paid revenue moved by week: the query it ran, with its SQL colored and a Copy button, and its rows drawn as a line"
+              widths={[440, 883]}
+              sizes="(max-width: 900px) 92vw, 440px"
+              loading="lazy"
+            />
+          </figure>
+          <ul class="ask-points">
+            <li>
+              <b>Results as charts.</b> A date and a number becomes a line, a few labels become bars, one value becomes a
+              big number. Switch any chart to its table.
+            </li>
+            <li>
+              <b>Every query in reach.</b> Each step shows its SQL with Copy, Open in a query tab and Save as a saved
+              query.
+            </li>
+            <li>
+              <b>Saved queries it writes for you.</b> Ask for "a weekly report I can run again" and get a saved query
+              with typed parameters, checked by the database's planner. One click saves it; one more puts it on a board.
+            </li>
+            <li>
+              <b>Changes come back as SQL.</b> A change is one statement, already planned, that you open, review and run
+              yourself. It never says it changed something, because it can't.
+            </li>
+          </ul>
+        </div>
+        <div class="ask-grid flip">
+          <ul class="ask-points">
+            <li>
+              <b>Your model, your rules.</b> Ollama on your own computer, Anthropic, OpenAI, or any OpenAI-compatible
+              gateway. API keys live in the system keychain.
+            </li>
+            <li>
+              <b>Production stays local.</b> Production connections use only models on your computer unless you allow
+              more.
+            </li>
+            <li>
+              <b>Sensitive columns masked.</b> Emails, names and secrets are replaced on your computer before rows reach a
+              model, and Rida suggests which columns to mask.
+            </li>
+            <li>
+              <b>See what was sent.</b> The last request is shown part by part, with its exact text.
+            </li>
+          </ul>
+          <figure class="shot panel">
+            <Image
+              src={askSaved}
+              alt="A saved query Ask Rida wrote, with weeks and currency parameters, planned without errors and ready to save"
+              widths={[440, 883]}
+              sizes="(max-width: 900px) 92vw, 440px"
+              loading="lazy"
+            />
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <div class="wrap" id="features">
+      <h2 class="section-title center">Everything you open a database client for, done carefully</h2>
+
+      <Feature
+        eyebrow="Boards"
+        title="Your numbers on one screen, from queries you already have"
+        image={boards}
+        alt="A board: four numbers compared with the period before, revenue by day as a line, top customers, unpaid orders and orders by status"
+      >
+        <p>
+          Put saved queries side by side. Each tile runs read-only and picks how to show itself from its rows: a number
+          with the change since the period before, a line, bars, a ranked list or a table. Shared parameters sit above
+          the tiles, the board refreshes while it is open, and a tile can warn when a value crosses a limit.
+        </p>
+        <p class="note">Boards are YAML files, so they are reviewed and shared like code.</p>
+      </Feature>
+
+      <Feature
+        flip
+        eyebrow="Edit rows"
+        title="See what fails before it runs"
+        image={rows}
+        alt="Reviewing a delete on a production connection: the commit waits for the connection's name to be typed"
+      >
+        <p>
+          Every field edits by its type: a list for an enum, <code>NULL</code> as a choice, JSON you can format. Rida
+          shows the <code>UPDATE</code> it will run and checks it against the database first: types, check constraints,
+          foreign keys, and rows elsewhere that would stop a delete. It names the triggers that fire and what a cascade
+          takes with it.
+        </p>
+        <p class="note">
+          Changes commit in one transaction, never overwrite a row someone else changed, and can save an undo script.
+        </p>
+      </Feature>
+
+      <Feature
+        eyebrow="Explain"
+        title="Find out why a query is slow, and what fixes it"
+        image={plan}
+        alt="A query's plan: the scan of orders takes 72% of the time and discards most rows, with an index suggested"
+      >
+        <p>
+          Each step of the plan shows its share of the time, the rows it read and kept, and anything that spilled to
+          disk. The plan check names the slowest step and what stands out, like a full scan that throws away most of what
+          it reads, with the index that would help.
+        </p>
+      </Feature>
+
+      <Feature
+        flip
+        eyebrow="Activity"
+        title="When something is stuck, see who is holding it"
+        image={activity}
+        alt="The activity monitor: a session left idle in a transaction holds a row that two others wait for"
+      >
+        <p>
+          Sessions refresh every two seconds, troublemakers first: who blocks whom, who waits for a lock, and
+          transactions left open. Cancel a statement or end a session. The monitor has its own connection, so it answers
+          even while your query is still running.
+        </p>
+      </Feature>
+
+      <Feature
+        eyebrow="Import"
+        title="CSV and Excel in, with every row checked first"
+        image={importShot}
+        alt="Importing a workbook into customers: columns matched to the table, with checks on every row"
+      >
+        <p>
+          Drop a CSV or an <code>.xlsx</code> workbook. Rida finds the header, reads local dates and numbers, matches
+          columns, and checks every row against the table before writing anything. Rows go in one transaction, and the
+          skipped ones come back with a reason each.
+        </p>
+      </Feature>
+
+      <Feature
+        flip
+        eyebrow="Column masking"
+        title="Share structure with AI, not your customers' data"
+        image={masking}
+        alt="Settings, Column masking: masked columns, how each is replaced, and a column suggested as a person's name"
+      >
+        <p>
+          Choose how each sensitive column is replaced: a realistic fake value, stars, or just its type. Replacement
+          happens on your computer, a value gets the same stand-in each time while Rida runs, so counts and joins still
+          make sense, and you can preview it before you rely on it.
+        </p>
+      </Feature>
+
+      <h3 class="more-title">And the details that save you time every day</h3>
+      <ul class="more">
+        <li><b>Connection tests that explain.</b> A failure names the step, DNS, port, TLS or login, and what to try.</li>
+        <li><b>Jump anywhere with <kbd>⌘ K</kbd>.</b> Tables, views, functions, saved queries and pages.</li>
+        <li><b>Filters without SQL.</b> AND and OR groups, "in the last 7 days", with a count before you apply.</li>
+        <li><b>Cell viewers.</b> JSON as a tree with its path as SQL, images, files, and foreign keys you pick by name.</li>
+        <li><b>Bound parameters.</b> <code>:name</code> in a query becomes an input, sent as a value, never pasted in.</li>
+        <li><b>History of every statement.</b> When, where, how long and how many rows, searchable.</li>
+        <li><b>Schema at a glance.</b> Tables and their relations, plus every other object and who may do what.</li>
+        <li><b>Structure changes, previewed.</b> See the SQL and its cost first; it runs all or nothing.</li>
+        <li><b>Light and dark.</b> Density, font size and accent are yours; it fits a narrow window too.</li>
+      </ul>
+    </div>
+
+    <section class="people wrap" aria-labelledby="people-title">
+      <h2 id="people-title" class="section-title center">Built for the people who live in their databases</h2>
+      <div class="cards three">
+        <article class="card">
+          <h3>Developers</h3>
+          <p>
+            Browse and fix data without writing <code>UPDATE</code> by hand, follow foreign keys in a click, and keep the
+            queries you need in the repository next to your code.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Data and analytics engineers</h3>
+          <p>
+            Explain slow queries, load files without a script, and turn the queries you run every Monday into a board
+            the whole team opens.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Whoever is on call</h3>
+          <p>
+            See what is blocking production in seconds, end the right session, and know nothing you click will change
+            data without a typed confirmation.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="safety" id="safety" aria-labelledby="safety-title">
+      <div class="wrap safety-inner">
+        <div>
+          <p class="eyebrow">Safety by design</p>
+          <h2 id="safety-title">Built for databases that matter</h2>
+          <p class="lede">
+            These rules hold throughout the code, not just in the settings. You can read every line of it.
+          </p>
+        </div>
+        <ul class="checks">
+          <li><b>Passwords live only in the system keychain,</b> never in Rida's files, logs or history.</li>
+          <li><b>Nothing logs your SQL,</b> its parameters, passwords or connection strings.</li>
+          <li><b>No telemetry.</b> Rida talks to your databases, and to AI providers you add, when you use them.</li>
+          <li><b>AI reads, you write.</b> Ask Rida runs read-only statements; prompts and API keys are never logged.</li>
+          <li><b>Production asks twice.</b> There, commits and ended sessions wait for you to type a name or number.</li>
+          <li><b>Every write is all or nothing,</b> and never overwrites a row someone else changed.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="start wrap" id="start" aria-labelledby="start-title">
+      <div>
+        <p class="eyebrow">Get started</p>
+        <h2 id="start-title">Build it, connect, and open your first table</h2>
+        <p>
+          Rida is early and works with PostgreSQL today. Build it from source with Go, Node.js, Docker, GNU Make and the
+          Wails v3 CLI. <code>make package</code> makes an installer for your system: a <code>.dmg</code>, an AppImage,
+          <code>.deb</code> or <code>.rpm</code>, or a Windows installer.
+        </p>
+        <p>
+          <code>make db-up</code> starts PostgreSQL in Docker with a million-row table to try it on.
+        </p>
+        <div class="cta">
+          <a class="btn primary" href={repo}>Get Rida on GitHub</a>
+          <a class="btn" href={`${repo}#getting-started`}>Read the full guide</a>
+        </div>
+      </div>
+      <pre class="terminal" aria-label="Commands to build and start Rida"><code><span class="prompt">$</span> git clone https://github.com/suberahq/rida.git
+<span class="prompt">$</span> cd rida
+<span class="prompt">$</span> make tools   <span class="comment"># the Wails CLI pinned in go.mod</span>
+<span class="prompt">$</span> make deps    <span class="comment"># Go modules and frontend packages</span>
+<span class="prompt">$</span> make run     <span class="comment"># build and start Rida</span></code></pre>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <img src={mark.src} alt="" width="36" height="36" />
+        <p>
+          <b>Rida</b> is Estonian for "row". The wolf is Estonia's national animal.<br />
+          Made by <a href="https://suberahq.com">Subera OÜ</a>.
+        </p>
+      </div>
+      <nav class="foot-links" aria-label="Project">
+        <a href={repo}>GitHub</a>
+        <a href={`${repo}/blob/main/LICENSE`}>Apache 2.0 license</a>
+        <a href={`${repo}/blob/main/SECURITY.md`}>Report a security problem</a>
+        <a href="https://suberahq.com">suberahq.com</a>
+      </nav>
+      <p class="copy">© {year} Subera OÜ</p>
+    </div>
+  </footer>
+</Layout>
