@@ -3773,3 +3773,189 @@ textarea.re-input {
 .stat-value.bad {
   color: var(--danger);
 }
+
+/* Activity: the server's sessions, locks and slow statements. */
+.activity-page {
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.activity-empty {
+  padding: 20px;
+}
+.activity-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.activity-tabs .btn {
+  margin-bottom: 6px;
+}
+.activity-tab {
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+.activity-tab.on {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.activity-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: auto;
+}
+.activity-main {
+  flex: 999 1 600px;
+  min-width: 0;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.activity-main > .re-card {
+  margin: 12px;
+}
+.activity-scroll {
+  overflow-x: auto;
+}
+.activity-table {
+  min-width: 700px;
+}
+.activity-row {
+  display: grid;
+  grid-template-columns: 130px 120px 130px 80px minmax(260px, 1fr);
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid #edeff1;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+.activity-row.locks {
+  grid-template-columns: 130px minmax(200px, 1.2fr) 110px 80px minmax(220px, 1fr);
+}
+.activity-row > span {
+  padding: 8px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.activity-row:hover:not(.activity-head) {
+  background: #f3f8fc;
+}
+.activity-row.picked,
+.activity-row.picked:hover {
+  background: #e6f1f8;
+}
+.activity-head {
+  background: #f6f7f8;
+  border-bottom-color: var(--border);
+  font-weight: 600;
+  cursor: default;
+}
+.activity-none {
+  padding: 12px;
+  margin: 0;
+}
+.activity-note {
+  padding: 10px 12px;
+  margin: 0;
+}
+.you-tag {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+}
+.state-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #edeff1;
+  font-family: var(--sans);
+  font-weight: 600;
+}
+.state-pill.active {
+  background: #eaf5ec;
+  color: var(--ok);
+}
+.state-pill.waiting {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.state-pill.idle-tx {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.activity-side {
+  flex: 1 1 340px;
+  max-width: 100%;
+  min-height: 100%;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.activity-side > p {
+  margin: 0;
+  line-height: 1.45;
+}
+.activity-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.activity-title > span:last-child {
+  font-size: 13px;
+}
+.activity-side .sql-text {
+  max-height: 220px;
+  overflow: auto;
+}
+.activity-kv dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.activity-kv dd.bad {
+  display: block;
+}
+.re-card.bad-soft {
+  background: var(--danger-soft);
+  border-color: #e5b4ae;
+  color: #6b2a22;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.activity-confirm .field {
+  font-weight: 400;
+}
+.activity-foot-note {
+  line-height: 1.45;
+}

@@ -45,6 +45,8 @@ type Capabilities struct {
 	EditStructure bool
 	// EditRows is true when CheckRows and ApplyRows work.
 	EditRows bool
+	// Activity is true when connections are ActivityConns.
+	Activity bool
 }
 
 // Driver is one database engine.

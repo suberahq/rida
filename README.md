@@ -140,6 +140,17 @@ in the table, which you can skip, update or stop on. The rows go in one
 transaction, and afterwards you can save an undo script and the skipped rows
 with the reason for each. Files are read on your computer.
 
+### See what the server is doing
+
+<img src="docs/screenshots/activity.png" alt="The activity monitor: a session left idle in a transaction holds a row that two others wait for" width="900">
+
+**Activity** lists the server's sessions every two seconds, the ones causing
+trouble first: a session blocking others, sessions waiting for a lock, and
+transactions left open. Pick one to see its statement, the locks it holds
+and who it blocks, then cancel its statement or end the session. Ending a
+session on production asks you to type its number first. The monitor uses a
+connection of its own, so it answers while a query in Rida is still running.
+
 ### Every statement, remembered
 
 <img src="docs/screenshots/history.png" alt="Query history filtered to today, with one statement's details" width="900">

@@ -122,6 +122,13 @@ type session struct {
 	mu      sync.Mutex // held while a statement runs
 	conn    driver.Conn
 	running *query
+
+	// monitor is a second connection for the activity monitor, opened on
+	// first use, so it works while conn runs a statement. monClosed is set
+	// once the session is closed, so that none is opened after.
+	monMu     sync.Mutex
+	monitor   driver.ActivityConn
+	monClosed bool
 }
 
 // Connect opens a session. The connection is opened now so that bad
@@ -193,6 +200,13 @@ func (m *Manager) Disconnect(ctx context.Context, sessionID string) error {
 		q.cancel()
 	}
 	m.mu.Unlock()
+	s.monMu.Lock()
+	s.monClosed = true
+	if s.monitor != nil {
+		_ = s.monitor.Close(ctx)
+		s.monitor = nil
+	}
+	s.monMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.conn == nil {
@@ -939,4 +953,70 @@ func newID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// ErrNoActivity is returned when the engine cannot list the server's
+// sessions.
+var ErrNoActivity = errors.New("this database cannot list its sessions")
+
+// Activity lists the server's sessions, for the activity monitor. It runs
+// on the session's monitor connection, so it answers while the session
+// runs a statement.
+func (m *Manager) Activity(ctx context.Context, sessionID string) (driver.Activity, error) {
+	var a driver.Activity
+	err := m.withMonitor(ctx, sessionID, func(c driver.ActivityConn) (err error) {
+		a, err = c.Activity(ctx)
+		return err
+	})
+	return a, err
+}
+
+// CancelStatement stops the statement the server session pid runs.
+func (m *Manager) CancelStatement(ctx context.Context, sessionID string, pid int32) error {
+	return m.withMonitor(ctx, sessionID, func(c driver.ActivityConn) error {
+		return c.CancelStatement(ctx, pid)
+	})
+}
+
+// EndSession closes the server session pid, rolling back its transaction.
+func (m *Manager) EndSession(ctx context.Context, sessionID string, pid int32) error {
+	return m.withMonitor(ctx, sessionID, func(c driver.ActivityConn) error {
+		return c.EndSession(ctx, pid)
+	})
+}
+
+// withMonitor runs f on the session's monitor connection, opening it, or
+// opening it again if it was lost.
+func (m *Manager) withMonitor(ctx context.Context, sessionID string, f func(driver.ActivityConn) error) error {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return ErrNoSession
+	}
+	if !s.drv.Capabilities().Activity {
+		return ErrNoActivity
+	}
+	s.monMu.Lock()
+	defer s.monMu.Unlock()
+	if s.monClosed {
+		return ErrNoSession
+	}
+	if s.monitor != nil && s.monitor.IsClosed() {
+		_ = s.monitor.Close(ctx)
+		s.monitor = nil
+	}
+	if s.monitor == nil {
+		conn, err := s.drv.Open(ctx, s.cfg)
+		if err != nil {
+			return err
+		}
+		ac, ok := conn.(driver.ActivityConn)
+		if !ok {
+			_ = conn.Close(ctx)
+			return ErrNoActivity
+		}
+		s.monitor = ac
+	}
+	return f(s.monitor)
 }

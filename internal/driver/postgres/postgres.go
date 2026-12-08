@@ -47,6 +47,7 @@ func (pgDriver) Capabilities() driver.Capabilities {
 		ServerLog:        true,
 		EditStructure:    true,
 		EditRows:         true,
+		Activity:         true,
 	}
 }
 

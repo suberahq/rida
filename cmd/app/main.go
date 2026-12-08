@@ -86,6 +86,7 @@ func main() {
 			application.NewService(&SavedService{s: saved}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),
 			application.NewService(imports),
+			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
 			application.NewService(bench),
 		},
 		Assets: application.AssetOptions{

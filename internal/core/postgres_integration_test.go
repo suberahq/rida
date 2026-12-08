@@ -2,9 +2,12 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,5 +153,51 @@ func TestCancelSleepingQuery(t *testing.T) {
 	}
 	if a := activity(); a != "gone" && a[:5] != "idle:" {
 		t.Errorf("backend still busy after cancel: %s", a)
+	}
+}
+
+// TestActivityWhileBusy checks the activity monitor answers while the
+// session runs a statement, can stop it, and goes with the session.
+func TestActivityWhileBusy(t *testing.T) {
+	cfg := pgConfig(t)
+	ev := events{ch: make(chan core.Progress, 64)}
+	m := core.NewManager(core.Options{OnProgress: ev.on, SpoolDir: t.TempDir()})
+	defer m.Shutdown(context.Background())
+	ctx := context.Background()
+	work, err := m.Connect(ctx, "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qid, err := m.Run(work.ID, "SELECT pg_sleep(60)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := int32(work.ProcessID)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a, err := m.Activity(ctx, work.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(a.Sessions, func(s driver.ServerSession) bool { return s.PID == pid })
+		if i >= 0 && a.Sessions[i].State == "active" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the session's query never showed as active")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := m.CancelStatement(ctx, work.ID, pid); err != nil {
+		t.Fatal(err)
+	}
+	if p := ev.await(t, qid, ended); p.State != core.StateFailed || !strings.Contains(p.Error, "canceling statement") {
+		t.Errorf("query ended %s: %s", p.State, p.Error)
+	}
+	if err := m.Disconnect(ctx, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Activity(ctx, work.ID); !errors.Is(err, core.ErrNoSession) {
+		t.Errorf("activity after disconnect: %v", err)
 	}
 }

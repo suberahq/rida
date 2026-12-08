@@ -17,6 +17,7 @@ import { CommandBar, type CommandBarHandle } from "./CommandBar";
 import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
+import { ActivityView } from "./ActivityView";
 import { ObjectsSidebar } from "./ObjectsSidebar";
 import { Rail, type Section } from "./Rail";
 import { initialValues } from "./saved";
@@ -619,6 +620,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
             busy={busy}
             onOpenSql={(sql) => newQuery(sql)}
           />
+          <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
         </div>
 
         <footer className={`statusbar${onTabs ? "" : " hidden"}`} ref={setStatusEl} />

@@ -6,6 +6,7 @@ import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/conne
 import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
 import * as ImportSvc from "../bindings/github.com/suberahq/rida/cmd/app/importservice";
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
+import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monitorservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
 import type {
@@ -55,6 +56,8 @@ import type {
   RowChange,
   RowProblem,
   RowsPlan,
+  ServerSession,
+  SessionLock,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import { FilterOp, ObjectKind, RowChangeKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import type {
@@ -259,6 +262,20 @@ export const api = {
   },
   /** Row edits from the table browser. */
   /** Importing rows from a file into a table. Files are read in Go, on this computer. */
+  monitor: {
+    /** Every session on the server, as the monitor's own connection sees them. */
+    activity: async (sessionId: string): Promise<ServerActivity> => {
+      const a = await MonitorSvc.Activity(sessionId);
+      return {
+        truncated: a.truncated,
+        sessions: (a.sessions ?? []).map((x) => ({ ...x, blockedBy: x.blockedBy ?? [], locks: x.locks ?? [] })),
+      };
+    },
+    /** Stops a session's statement; the session stays. */
+    cancelStatement: (sessionId: string, pid: number) => MonitorSvc.CancelStatement(sessionId, pid),
+    /** Ends a session; on production, confirm is its number, typed. */
+    endSession: (sessionId: string, pid: number, confirm: string) => MonitorSvc.EndSession(sessionId, pid, confirm),
+  },
   imports: {
     /** Asks for a file and reads it; null when cancelled. */
     choose: async () => importFile(await ImportSvc.Choose()),
@@ -462,3 +479,13 @@ export function lastProgress(queryId: string): Progress | undefined {
 export function forgetProgress(queryId: string) {
   latest.delete(queryId);
 }
+
+export type ServerSessionData = Omit<ServerSession, "blockedBy" | "locks"> & {
+  blockedBy: number[];
+  locks: SessionLock[];
+};
+export interface ServerActivity {
+  sessions: ServerSessionData[];
+  truncated: boolean;
+}
+export type { SessionLock };

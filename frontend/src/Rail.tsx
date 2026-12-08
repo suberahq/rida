@@ -1,7 +1,7 @@
 import { WolfMark } from "./Welcome";
 
 /** The sections of the app the rail switches between, as in the design. */
-export type Section = "tables" | "query" | "saved" | "schema" | "history" | "logs";
+export type Section = "tables" | "query" | "saved" | "schema" | "history" | "logs" | "activity";
 
 const ICONS: Record<Section, React.ReactNode> = {
   tables: (
@@ -26,6 +26,7 @@ const ICONS: Record<Section, React.ReactNode> = {
     </>
   ),
   logs: <path d="M5 7h14M5 12h14M5 17h9" />,
+  activity: <path d="M3 12h4l2-6 4 12 2-6h6" />,
 };
 
 export const SECTIONS: { section: Section; label: string; title: string }[] = [
@@ -43,6 +44,11 @@ export const SECTIONS: { section: Section; label: string; title: string }[] = [
     title: "Statements you have run, on every connection",
   },
   { section: "logs", label: "Logs", title: "The server's log and Rida's own" },
+  {
+    section: "activity",
+    label: "Activity",
+    title: "The server's sessions, what they hold and wait for",
+  },
 ];
 
 /** The dark rail down the left edge: the mark, then one button per section. */
