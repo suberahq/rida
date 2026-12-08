@@ -29,6 +29,7 @@ import { BoardsView } from "./BoardsView";
 import { isRoutine, sameObject } from "./objects";
 import type { RefLink } from "./referencedBy";
 import { SchemaView } from "./SchemaView";
+import { ResizeHandle, useSize } from "./resize";
 import { StructureView } from "./StructureView";
 import { ImportView } from "./ImportView";
 import { MOD, TabView, tabTitle, type SavedTabRef, type TabHandle, type TabSpec } from "./TabView";
@@ -110,6 +111,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const [askDraft, setAskDraft] = useState<{ text: string; n: number } | null>(null);
   // In a narrow window the tables list hides, and opens over the tabs.
   const [listOpen, setListOpen] = useState(false);
+  // Side panel widths, dragged at their inner edge and kept across launches.
+  const objectsW = useSize("objects-width", 230, 170, 560);
+  const rowPanelW = useSize("row-panel-width", 320, 260, 900);
+  const askW = useSize("ask-width", 440, 340, 1000);
   const [settingsPage, setSettingsPage] = useState<{ page: "ai"; n: number } | null>(null);
 
   // Pending changes in each tab, summed for the app so closing can ask first.
@@ -376,7 +381,17 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
 
   const busy = runningId !== null;
   return (
-    <div className="app-shell" onKeyDown={onKeyDown}>
+    <div
+      className="app-shell"
+      onKeyDown={onKeyDown}
+      style={
+        {
+          "--objects-w": `${objectsW.size}px`,
+          "--row-panel-w": `${rowPanelW.size}px`,
+          "--ask-w": `${askW.size}px`,
+        } as React.CSSProperties
+      }
+    >
       <Rail current={section} onSelect={show} />
       <div className="workspace">
         <header className="topbar">
@@ -501,6 +516,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   }}
                 />
               )}
+              {showObjects && (
+                <ResizeHandle
+                  edge="right"
+                  className="gap objects-resize"
+                  label="Tables list width"
+                  size={objectsW.size}
+                  min={objectsW.min}
+                  max={() => Math.min(560, window.innerWidth - 520)}
+                  onSize={objectsW.set}
+                  onReset={objectsW.reset}
+                />
+              )}
               <div className="workspace-main" onMouseDown={() => listOpen && setListOpen(false)}>
                 <div className="tabs" role="tablist" aria-label="Open tabs">
                   {tabs.map((t) => {
@@ -571,6 +598,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                         if (h) handles.current.set(t.id, h);
                       }}
                       tab={t}
+                      rowPanel={rowPanelW}
                       session={session}
                       active={onTabs && t.id === activeId && !showImport}
                       busyElsewhere={runningId !== null && runningId !== t.id}
@@ -745,6 +773,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               sessionId={session.id}
             />
           </div>
+          {asking && (
+            <ResizeHandle
+              edge="left"
+              className="gap"
+              label="Ask Rida width"
+              size={askW.size}
+              min={askW.min}
+              max={() => window.innerWidth - 560}
+              onSize={askW.set}
+              onReset={askW.reset}
+            />
+          )}
           {asking && (
             <AskPanel
               sessionId={session.id}

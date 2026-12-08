@@ -395,6 +395,11 @@ Each empty or failed screen says what happened and what you can do next:
 - **Functions.** Read a function's source and arguments, see what it uses and
   what uses it, and try it read-only.
 - **Logs.** Read the server's log and Rida's own activity.
+- **Resize what you look at.** Drag the line under the query editor, a
+  column's edge, a row's lower edge (every row grows, and long text wraps),
+  or the edge of the tables list, the row details or Ask Rida. A
+  double-click puts it back, or fits a column to its values. Sizes are kept;
+  a table's column widths are kept for that table.
 
 <img src="docs/screenshots/welcome.png" alt="The welcome screen with recent connections" width="900">
 

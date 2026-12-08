@@ -605,7 +605,7 @@ textarea {
   font-weight: 600;
 }
 .objects {
-  flex: 0 0 230px;
+  flex: 0 0 var(--objects-w, 230px);
   min-width: 0;
   overflow-y: auto;
   background: var(--chrome);
@@ -696,6 +696,11 @@ textarea {
   border-radius: 8px;
   overflow: hidden;
   display: flex;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  min-height: 66px;
+  /* A smaller window takes room from the editor before the results. */
+  max-height: calc(100% - 150px);
 }
 .editor-card:focus-within {
   border-color: var(--accent);
@@ -710,14 +715,20 @@ textarea {
   overflow: hidden;
   background: var(--bg);
 }
+/* Room to follow the text to its end, past a horizontal scrollbar. */
+.line-numbers::after {
+  content: "";
+  display: block;
+  height: 24px;
+}
 .editor-card textarea {
   flex: 1;
-  min-height: 120px;
-  height: 132px;
+  min-height: 0;
+  height: auto;
   padding: 10px 12px 10px 0;
   border: 0;
   outline: none;
-  resize: vertical;
+  resize: none;
   line-height: 22px;
   white-space: pre;
   font-family: var(--mono);
@@ -1000,7 +1011,8 @@ textarea {
   white-space: nowrap;
 }
 .row-panel {
-  flex: 0 0 320px;
+  flex: 0 0 var(--row-panel-w, 320px);
+  max-width: calc(100% - 360px);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -4818,8 +4830,8 @@ textarea.re-input {
   display: flex;
 }
 .ask-panel {
-  flex: 0 0 440px;
-  max-width: 50%;
+  flex: 0 0 var(--ask-w, 440px);
+  max-width: calc(100% - 560px);
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -5530,6 +5542,7 @@ button.ask-step-head:hover {
   }
   .tab-view > .row-panel {
     flex: 0 1 auto;
+    max-width: none;
     max-height: 46%;
     border-left: 0;
     border-top: 1px solid var(--control-border);
@@ -6222,4 +6235,157 @@ button.ask-step-head:hover {
 .row-history-note {
   padding-top: 12px;
   line-height: 1.45;
+}
+
+/* Drag handles on the edges of resizable boxes. */
+.resize-handle {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+  outline: none;
+}
+.resize-handle.left,
+.resize-handle.right {
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+}
+.resize-handle.left {
+  left: -4px;
+}
+.resize-handle.right {
+  right: -4px;
+}
+.resize-handle.bottom {
+  left: 0;
+  right: 0;
+  height: 8px;
+  bottom: -4px;
+  cursor: row-resize;
+}
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.resize-handle.left::after,
+.resize-handle.right::after {
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+}
+.resize-handle.bottom::after {
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 2px;
+}
+.resize-handle:hover::after,
+.resize-handle.dragging::after,
+.resize-handle:focus-visible::after {
+  opacity: 1;
+  transition-delay: 0.15s;
+}
+.resize-handle.dragging::after,
+.resize-handle:focus-visible::after {
+  transition-delay: 0s;
+}
+html.resizing,
+html.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+html.resizing-row,
+html.resizing-row * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+/* Between the query editor and its results: a strip with a grip. */
+.resize-handle.editor-resize {
+  position: relative;
+  bottom: auto;
+  flex: 0 0 auto;
+  height: 10px;
+  margin: 0 12px;
+}
+.resize-handle.editor-resize::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: 2px;
+  background: var(--control-border);
+}
+.resize-handle.editor-resize::after {
+  top: 4px;
+}
+.resize-handle.editor-resize:hover::before,
+.resize-handle.editor-resize.dragging::before {
+  background: var(--accent);
+}
+
+/* Grid: a column's right edge sets its width; a row's lower edge sets
+   every row's height. Both sit inside their box, which clips. */
+.grid-hcell .resize-handle.grid-col-resize {
+  right: 0;
+  width: 7px;
+}
+.grid-hcell .resize-handle.grid-col-resize::after {
+  left: auto;
+  right: 0;
+}
+.grid-row .resize-handle.grid-row-resize {
+  bottom: 0;
+  height: 4px;
+}
+.grid-row .resize-handle.grid-row-resize::after {
+  top: auto;
+  bottom: 0;
+}
+/* Taller rows wrap their text over the lines that fit. */
+.grid-scroller.wrapped .grid-cell {
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.grid-scroller.wrapped .grid-cell > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--grid-lines);
+  line-clamp: var(--grid-lines);
+  line-height: 18px;
+}
+.grid-scroller.wrapped .grid-cell[style*="flex-end"] > span {
+  margin-left: auto;
+}
+
+/* A handle between two side-by-side boxes, over both their borders. */
+.resize-handle.gap {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  right: auto;
+  align-self: stretch;
+  flex: 0 0 8px;
+  margin: 0 -4px;
+  z-index: 6;
+}
+.resize-handle.gap::after {
+  left: 3px;
+}
+@media (max-width: 900px) {
+  .resize-handle.gap {
+    display: none;
+  }
 }

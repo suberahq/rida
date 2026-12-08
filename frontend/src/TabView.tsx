@@ -62,6 +62,7 @@ import { RoutineView } from "./RoutineView";
 import { paramNames, paramTypes } from "./saved";
 import { ParamFields } from "./SavedView";
 import { Grid } from "./grid/Grid";
+import { ResizeHandle, useStoredSize, type StoredSize } from "./resize";
 import { RowCache } from "./grid/rowCache";
 import { displayName, fmtEstimate, isRoutine } from "./objects";
 import { useReferencedBy, type RefLink } from "./referencedBy";
@@ -144,6 +145,8 @@ export interface TabHandle {
 
 interface Props {
   tab: TabSpec;
+  /** The row details' width, shared by every tab and dragged at its left edge. */
+  rowPanel?: StoredSize;
   session: SessionInfo;
   active: boolean;
   /** Another tab's query is running; this one waits rather than cancel it. */
@@ -184,6 +187,11 @@ export const ended = (p: Progress | null | undefined) =>
 
 const isBusy = (err: unknown) =>
   String(err instanceof Error ? err.message : err).includes("already running");
+
+/** The query editor's height at first, its least, and the least left for results. */
+const EDITOR_HEIGHT = 136;
+const EDITOR_MIN = 66;
+const RESULTS_MIN = 150;
 
 /**
  * TabView is one tab: a query editor with its results, a table or view's
@@ -928,6 +936,15 @@ export const TabView = forwardRef<TabHandle, Props>(
           : 0;
     const state = progress?.state ?? (current ? "running" : "");
     const lineCount = Math.max(1, sql.split("\n").length);
+    // The editor's height is dragged at its lower edge and kept for every tab.
+    const [editorH, setEditorH, resetEditorH] = useStoredSize(
+      "editor-height",
+      EDITOR_HEIGHT,
+      EDITOR_MIN,
+      4000,
+    );
+    const tabMainRef = useRef<HTMLDivElement>(null);
+    const lineNumbersRef = useRef<HTMLDivElement>(null);
 
     let body: React.ReactNode;
     if (pending) {
@@ -955,6 +972,10 @@ export const TabView = forwardRef<TabHandle, Props>(
       body = (
         <Grid
           key={current.id}
+          layoutKey={
+            table ? `grid:${table.schema}.${table.name}` : `grid:tab:${tab.id}`
+          }
+          persistLayout={!!table}
           columns={columns}
           rowCount={progress?.rows ?? 0}
           cache={current.cache}
@@ -1155,11 +1176,15 @@ export const TabView = forwardRef<TabHandle, Props>(
           />
         ) : (
           <>
-            <div className="tab-main">
+            <div className="tab-main" ref={tabMainRef}>
               {tab.kind === "query" && (
                 <>
-                  <div className="editor-card">
-                    <div className="line-numbers m" aria-hidden="true">
+                  <div className="editor-card" style={{ height: editorH }}>
+                    <div
+                      className="line-numbers m"
+                      aria-hidden="true"
+                      ref={lineNumbersRef}
+                    >
                       {Array.from({ length: lineCount }, (_, i) => (
                         <div key={i}>{i + 1}</div>
                       ))}
@@ -1167,6 +1192,12 @@ export const TabView = forwardRef<TabHandle, Props>(
                     <textarea
                       value={sql}
                       onChange={(e) => setSql(e.target.value)}
+                      onScroll={(e) => {
+                        // The line numbers follow the text.
+                        if (lineNumbersRef.current)
+                          lineNumbersRef.current.scrollTop =
+                            e.currentTarget.scrollTop;
+                      }}
                       spellCheck={false}
                       autoCapitalize="off"
                       autoCorrect="off"
@@ -1174,6 +1205,18 @@ export const TabView = forwardRef<TabHandle, Props>(
                       placeholder="SELECT …"
                     />
                   </div>
+                  <ResizeHandle
+                    edge="bottom"
+                    className="editor-resize"
+                    label="Editor height"
+                    size={editorH}
+                    min={EDITOR_MIN}
+                    max={() =>
+                      (tabMainRef.current?.clientHeight ?? 600) - RESULTS_MIN
+                    }
+                    onSize={setEditorH}
+                    onReset={resetEditorH}
+                  />
                   {queryParams.length > 0 && (
                     <div className="params-bar" aria-label="Parameters">
                       <ParamFields
@@ -1384,6 +1427,20 @@ export const TabView = forwardRef<TabHandle, Props>(
                 </div>
               )}
             </div>
+            {shownPick && props.rowPanel && (
+              <ResizeHandle
+                edge="left"
+                className="gap"
+                label="Row details width"
+                size={props.rowPanel.size}
+                min={props.rowPanel.min}
+                max={() =>
+                  (tabMainRef.current?.parentElement?.clientWidth ?? 1200) - 360
+                }
+                onSize={props.rowPanel.set}
+                onReset={props.rowPanel.reset}
+              />
+            )}
             {shownPick && (
               <RowDetails
                 row={shownPick}

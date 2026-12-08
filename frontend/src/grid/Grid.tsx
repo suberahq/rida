@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import type { Column, Row } from "../api";
 import type { RowCache } from "./rowCache";
 import { rowHeight, useSettings } from "../settings";
+import { loadLayout, ResizeHandle, saveLayout } from "../resize";
 
 export const ROW_HEIGHT = 31;
 const HEADER_HEIGHT = 34;
@@ -43,7 +44,24 @@ export interface GridProps {
   onSelectCol?: (col: number) => void;
   /** Called with Space on the focused cell, or a double-click, to open its viewer. */
   onOpenCell?: (row: number, col: number) => void;
+  /** Where dragged column widths and row height are kept; without it they last until the grid goes. */
+  layoutKey?: string;
+  /** Keep them across launches, as for a table; a query's last for this run. */
+  persistLayout?: boolean;
 }
+
+/** Column widths and row height the user dragged. */
+interface GridLayout {
+  widths: Record<string, number>;
+  rowHeight?: number;
+}
+
+const MIN_COL = 48;
+const MAX_COL = 1200;
+/** Rows grow to at most this many times their height for the density. */
+const MAX_ROW_FACTOR = 6;
+/** The line height of wrapped text in a taller row. */
+const LINE_PX = 18;
 
 interface Viewport {
   top: number;
@@ -71,9 +89,27 @@ export function Grid({
   selectedCol,
   onSelectCol,
   onOpenCell,
+  layoutKey,
+  persistLayout = false,
 }: GridProps) {
   const { density, nullText } = useSettings();
-  const rowH = rowHeight(density);
+  const baseRowH = rowHeight(density);
+  const [layout, setLayout] = useState<GridLayout>(
+    () => (layoutKey && loadLayout<GridLayout>(layoutKey, persistLayout)) || { widths: {} },
+  );
+  const updateLayout = (f: (l: GridLayout) => GridLayout) =>
+    setLayout((l) => {
+      const next = f(l);
+      if (layoutKey) {
+        const empty = Object.keys(next.widths).length === 0 && next.rowHeight === undefined;
+        saveLayout(layoutKey, empty ? undefined : next, persistLayout);
+      }
+      return next;
+    });
+  const maxRowH = baseRowH * MAX_ROW_FACTOR;
+  const rowH = Math.min(maxRowH, Math.max(baseRowH, layout.rowHeight ?? baseRowH));
+  // Taller rows wrap their text over as many lines as fit.
+  const lines = Math.max(1, Math.floor((rowH - 10) / LINE_PX));
   const ownRef = useRef<HTMLDivElement>(null);
   const ref = scrollerRef ?? ownRef;
   const [vp, setVp] = useState<Viewport>({ top: 0, left: 0, width: 0, height: 0 });
@@ -110,7 +146,29 @@ export function Grid({
   }, [ref]);
 
   const gutter = 0;
-  const widths = useColumnWidths(columns, cache, rowCount);
+  const autoWidths = useColumnWidths(columns, cache, rowCount);
+  const widths = useMemo(
+    () => autoWidths.map((w, i) => layout.widths[columns[i]?.name] ?? w),
+    [autoWidths, layout.widths, columns],
+  );
+  const setWidth = (name: string, w: number) => updateLayout((l) => ({ ...l, widths: { ...l.widths, [name]: w } }));
+  // A double-click fits the column to its header and the rows read so far.
+  const fitWidth = (c: number) => {
+    let chars = 0;
+    const sample = Math.min(rowCount, 500);
+    for (let r = 0; r < sample; r++) {
+      const v = cache.get(r)?.[c];
+      if (v !== undefined) chars = Math.max(chars, v === null ? nullText.length : Math.min(v.length, MAX_CELL_CHARS));
+    }
+    setWidth(columns[c].name, Math.min(MAX_COL, Math.max(headerWidth(columns[c]), Math.ceil(chars * CHAR_PX) + 26)));
+  };
+  const rowHandle = {
+    size: rowH,
+    min: baseRowH,
+    max: maxRowH,
+    onSize: (h: number) => updateLayout((l) => ({ ...l, rowHeight: h })),
+    onReset: () => updateLayout((l) => ({ ...l, rowHeight: undefined })),
+  };
   const offsets = useMemo(() => {
     const o = [0];
     for (const w of widths) o.push(o[o.length - 1] + w);
@@ -159,6 +217,7 @@ export function Grid({
         onSelect={onSelectRow}
         onSelectCol={onSelectCol}
         onOpenCell={onOpenCell}
+        rowHandle={rowHandle}
       />,
     );
   }
@@ -199,6 +258,17 @@ export function Grid({
             {sort!.length > 1 ? at + 1 : ""}
           </span>
         )}
+        <ResizeHandle
+          edge="right"
+          className="grid-col-resize"
+          label={`Width of ${name}`}
+          size={widths[c]}
+          min={MIN_COL}
+          max={MAX_COL}
+          onSize={(w) => setWidth(name, w)}
+          onReset={() => fitWidth(c)}
+          noTab
+        />
       </div>,
     );
   }
@@ -238,7 +308,8 @@ export function Grid({
 
   return (
     <div
-      className="grid-scroller"
+      className={`grid-scroller${lines > 1 ? " wrapped" : ""}`}
+      style={lines > 1 ? ({ "--grid-lines": lines } as React.CSSProperties) : undefined}
       ref={ref}
       tabIndex={0}
       role="grid"
@@ -322,6 +393,8 @@ interface GridRowProps {
   onSelect?: (index: number, how?: SelectHow) => void;
   onSelectCol?: (col: number) => void;
   onOpenCell?: (row: number, col: number) => void;
+  /** The handle on the row's lower edge that sets every row's height. */
+  rowHandle?: { size: number; min: number; max: number; onSize: (h: number) => void; onReset: () => void };
 }
 
 /** The column of the cell an event happened in, or -1. */
@@ -348,6 +421,7 @@ function GridRow({
   onSelect,
   onSelectCol,
   onOpenCell,
+  rowHandle,
 }: GridRowProps) {
   const cells: React.ReactNode[] = [];
   for (let c = c0; c < c1; c++) {
@@ -396,6 +470,7 @@ function GridRow({
       }
     >
       {cells}
+      {rowHandle && <ResizeHandle edge="bottom" className="grid-row-resize" label="Row height" {...rowHandle} noTab />}
     </div>
   );
 }
