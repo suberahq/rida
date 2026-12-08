@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -259,4 +260,88 @@ func TestRows(t *testing.T) {
 		t.Errorf("locked = %v", err)
 	}
 	collect(t, mustQuery(t, busy, "ROLLBACK"))
+}
+
+func TestRowsBatch(t *testing.T) {
+	if os.Getenv("RIDA_TEST_PG") != "1" {
+		t.Skip("set RIDA_TEST_PG=1 to test against PostgreSQL")
+	}
+	c := open(t)
+	ctx := context.Background()
+	s := "rida_batch_test_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	exec := func(sql string) [][]string {
+		t.Helper()
+		return collect(t, mustQuery(t, c, strings.ReplaceAll(sql, "S.", s+".")))
+	}
+	exec(`CREATE SCHEMA ` + s)
+	t.Cleanup(func() { exec(`DROP SCHEMA ` + s + ` CASCADE`) })
+	exec(`CREATE TABLE S.customers (id int PRIMARY KEY)`)
+	exec(`CREATE TABLE S.orders (id int PRIMARY KEY, customer_id int REFERENCES S.customers,
+		status text NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled')), total numeric NOT NULL CHECK (total >= 0))`)
+	exec(`CREATE TABLE S.items (id serial PRIMARY KEY, order_id int REFERENCES S.orders ON DELETE CASCADE)`)
+	exec(`INSERT INTO S.customers SELECT g FROM generate_series(1, 10) g`)
+	exec(`INSERT INTO S.orders SELECT g, 1 + g % 10, 'pending', g FROM generate_series(1, 400) g`)
+	exec(`INSERT INTO S.items (order_id) SELECT 1 + g % 5 FROM generate_series(1, 20) g`)
+	objs, err := c.Objects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := objs[slices.IndexFunc(objs, func(o driver.Object) bool { return o.Schema == s && o.Name == "orders" })]
+
+	str := func(v string) *string { return &v }
+	original := func(id int) map[string]*string {
+		return map[string]*string{"id": str(strconv.Itoa(id)), "customer_id": str(strconv.Itoa(1 + id%10)),
+			"status": str("pending"), "total": str(strconv.Itoa(id))}
+	}
+	// 300 updates setting status; three of them also break something else.
+	var changes []driver.RowChange
+	for id := 1; id <= 300; id++ {
+		values := map[string]*string{"status": str("cancelled")}
+		switch id {
+		case 50:
+			values["total"] = str("-1")
+		case 120:
+			values["customer_id"] = str("99")
+		case 200:
+			values["total"] = str("x")
+		}
+		changes = append(changes, driver.RowChange{Kind: driver.RowUpdate, Key: map[string]string{"id": strconv.Itoa(id)},
+			Values: values, Original: original(id)})
+	}
+	// And five deletes, of orders that have items.
+	for id := 1; id <= 5; id++ {
+		changes = append(changes, driver.RowChange{Kind: driver.RowDelete, Key: map[string]string{"id": strconv.Itoa(id + 300)},
+			Original: original(id + 300)})
+	}
+	exec(`UPDATE S.items SET order_id = order_id + 300`)
+
+	started := time.Now()
+	p, err := c.CheckRows(ctx, orders, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("checking %d changes took %v", len(changes), took)
+	}
+	var got []string
+	for _, pr := range p.Problems {
+		got = append(got, fmt.Sprintf("%d %s", pr.Change, pr.Column))
+	}
+	if want := []string{"49 total", "119 customer_id", "199 total"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("problems = %v, want %v (%+v)", got, want, p.Problems)
+	}
+	if !reflect.DeepEqual(p.Effects, []string{"Also deletes 20 rows in " + s + ".items (ON DELETE CASCADE)."}) {
+		t.Errorf("effects = %q", p.Effects)
+	}
+
+	// Without the bad ones, all of it commits.
+	ok := slices.Delete(slices.Clone(changes), 199, 200)
+	ok = slices.Delete(ok, 119, 120)
+	ok = slices.Delete(ok, 49, 50)
+	if _, err := c.ApplyRows(ctx, orders, ok, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := exec(`SELECT count(*) FILTER (WHERE status = 'cancelled'), count(*) FROM S.orders`); got[0][0] != "297" || got[0][1] != "395" {
+		t.Errorf("after commit: %v", got)
+	}
 }

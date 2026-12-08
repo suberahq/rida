@@ -536,6 +536,19 @@ export function RowEditor(props: Props) {
             <button className="btn" onClick={() => setDraft({})} disabled={Object.keys(draft).length === 0 || deleting}>
               Discard changes
             </button>
+            {insert && (
+              <button
+                className="btn"
+                onClick={() => {
+                  keep();
+                  props.onTarget({ mode: "insert", n: Date.now(), from: {} });
+                }}
+                disabled={!dirty || problems.length > 0}
+                title="Keep this row as pending and start another"
+              >
+                Add and new
+              </button>
+            )}
             <button className="btn" onClick={keep} disabled={!dirty}>
               Add to pending changes
             </button>
@@ -581,7 +594,9 @@ function Field({ info: f, insert, value, original, problem, disabled, onChange, 
     ? "NULL"
     : isDefault
       ? f.default
-        ? `default: ${f.default}`
+        ? f.primaryKey
+          ? nextFrom(f.default)
+          : `default: ${f.default}`
         : f.notNull
           ? "required"
           : "NULL"
@@ -662,6 +677,7 @@ function Field({ info: f, insert, value, original, problem, disabled, onChange, 
 
   const hints: React.ReactNode[] = [];
   if (problem) hints.push(<span className="bad">{problem}</span>);
+  if (isDefault && f.primaryKey && f.default) hints.push(<>Filled by the database</>);
   if (changed && !insert)
     hints.push(
       <>
@@ -739,6 +755,14 @@ function Field({ info: f, insert, value, original, problem, disabled, onChange, 
       )}
     </div>
   );
+}
+
+/** What fills in a key: "next from orders_id_seq", or the identity. */
+function nextFrom(def: string): string {
+  const seq = /^nextval\('([^']+)'/.exec(def);
+  if (seq) return `next from ${seq[1]}`;
+  if (def.includes("identity")) return "next from the identity";
+  return `default: ${def}`;
 }
 
 /** The column that best names a row in the list: name, title, email, status… */

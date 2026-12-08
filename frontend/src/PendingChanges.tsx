@@ -12,7 +12,8 @@ interface Props {
   environment: string;
   pending: PendingChange[];
   busyElsewhere: boolean;
-  onRevert: (id: string) => void;
+  /** Drops changes from the pending ones. */
+  onRevert: (ids: string[]) => void;
   onDiscardAll: () => void;
   /** Opens a change in the row editor. */
   onEdit: (p: PendingChange) => void;
@@ -40,6 +41,8 @@ export function PendingChanges(props: Props) {
   const [commitError, setCommitError] = useState("");
   const [saveUndo, setSaveUndo] = useState(true);
   const [retry, setRetry] = useState(0);
+  // Groups whose statements are all shown.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const included = pending.filter((p) => !left.has(p.id));
   const includedKey = JSON.stringify(included.map((p) => p.change));
@@ -138,65 +141,104 @@ export function PendingChanges(props: Props) {
       <div className="re-body">
         <main className="pending-list">
           {pending.length === 0 && <div className="empty">Nothing is waiting.</div>}
-          {pending.map((p) => {
-            const on = !left.has(p.id);
-            const i = included.indexOf(p);
-            const probs = problemsOf(p);
-            const n = fieldCount(p.change);
+          {cards(pending).map((items) => {
+            const first = items[0];
+            const group = items.length > 1 || first.group ? first.group : undefined;
+            const on = items.some((p) => !left.has(p.id));
+            const statements = items
+              .map((p) => included.indexOf(p))
+              .filter((i) => i >= 0)
+              .map((i) => fresh?.statements[i] ?? "");
+            const probs = items.flatMap((p) => problemsOf(p).map((x) => ({ ...x, label: p.label })));
+            const n = fieldCount(first.change);
+            const open = expanded.has(group?.id ?? first.id);
+            const shown = open ? statements : statements.slice(0, 3);
+            const title = group ? plural(items.length, "row") : first.label;
             return (
               <section
-                key={p.id}
+                key={group?.id ?? first.id}
                 className={`pending-card${on ? "" : " left-out"}`}
-                aria-label={`${kindLabel(p.change.kind)} ${p.label}`}
+                aria-label={`${kindLabel(first.change.kind)} ${title}`}
               >
                 <div className="pending-card-head">
                   <input
                     type="checkbox"
                     checked={on}
-                    aria-label={`Include ${table.name} · ${p.label}`}
+                    aria-label={`Include ${table.name} · ${title}`}
                     onChange={(e) =>
                       setLeft((s) => {
                         const next = new Set(s);
-                        if (e.target.checked) next.delete(p.id);
-                        else next.add(p.id);
+                        for (const p of items) {
+                          if (e.target.checked) next.delete(p.id);
+                          else next.add(p.id);
+                        }
                         return next;
                       })
                     }
                   />
-                  <span className={`pill kind-${p.change.kind}`}>{kindLabel(p.change.kind)}</span>
+                  <span className={`pill kind-${first.change.kind}`}>{kindLabel(first.change.kind)}</span>
                   <span className="strong">
-                    {table.name} · {p.label}
+                    {table.name} · {title}
                   </span>
                   <div className="spacer" />
                   <span className="muted">
-                    {p.change.kind === RowChangeKind.RowDelete
-                      ? "whole row"
-                      : p.change.kind === RowChangeKind.RowInsert && n === 0
-                        ? "all defaults"
-                        : plural(n, "field")}
+                    {group
+                      ? group.label
+                      : first.change.kind === RowChangeKind.RowDelete
+                        ? "whole row"
+                        : first.change.kind === RowChangeKind.RowInsert && n === 0
+                          ? "all defaults"
+                          : plural(n, "field")}
                   </span>
-                  <button className="btn small" onClick={() => props.onEdit(p)}>
-                    Edit
-                  </button>
-                  <button className="btn small" onClick={() => props.onRevert(p.id)}>
+                  {!group && (
+                    <button className="btn small" onClick={() => props.onEdit(first)}>
+                      Edit
+                    </button>
+                  )}
+                  <button className="btn small" onClick={() => props.onRevert(items.map((p) => p.id))}>
                     Revert
                   </button>
                 </div>
-                {on && fresh && i >= 0 ? (
-                  <SqlText sql={fresh.statements[i] ?? ""} />
+                {on && fresh && statements.length > 0 ? (
+                  <>
+                    <SqlText sql={shown.join("\n")} />
+                    {statements.length > 3 && (
+                      <p className="muted pending-more">
+                        {open ? "" : `… and ${plural(statements.length - 3, "more statement")}. `}
+                        <button
+                          className="link"
+                          onClick={() =>
+                            setExpanded((s) => {
+                              const next = new Set(s);
+                              const id = group?.id ?? first.id;
+                              if (next.has(id)) next.delete(id);
+                              else next.add(id);
+                              return next;
+                            })
+                          }
+                        >
+                          {open ? "Show fewer" : "Show all"}
+                        </button>
+                      </p>
+                    )}
+                  </>
                 ) : on ? (
                   <p className="muted">{checking ? "Checking…" : ""}</p>
                 ) : (
-                  <p className="muted">Left out of this commit; it stays pending.</p>
+                  <p className="muted">
+                    Left out of this commit; {items.length > 1 ? "they stay" : "it stays"} pending.
+                  </p>
                 )}
                 {probs.length > 0 && (
                   <ul className="pending-problems">
-                    {probs.map((x, j) => (
+                    {probs.slice(0, 8).map((x, j) => (
                       <li key={j}>
+                        {group && <span className="m">{x.label}: </span>}
                         {x.column && !x.message.startsWith(x.column) && <span className="m">{x.column}: </span>}
                         {x.message}
                       </li>
                     ))}
+                    {probs.length > 8 && <li>and {probs.length - 8} more</li>}
                   </ul>
                 )}
               </section>
@@ -293,4 +335,24 @@ export function PendingChanges(props: Props) {
       </footer>
     </div>
   );
+}
+
+/** The pending changes as cards: one per change, and one per group made together. */
+function cards(pending: PendingChange[]): PendingChange[][] {
+  const out: PendingChange[][] = [];
+  const byGroup = new Map<string, PendingChange[]>();
+  for (const p of pending) {
+    if (!p.group) {
+      out.push([p]);
+      continue;
+    }
+    const g = byGroup.get(p.group.id);
+    if (g) g.push(p);
+    else {
+      const items = [p];
+      byGroup.set(p.group.id, items);
+      out.push(items);
+    }
+  }
+  return out;
 }

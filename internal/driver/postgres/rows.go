@@ -363,6 +363,7 @@ func (c *pgConn) CheckRows(ctx context.Context, o driver.Object, changes []drive
 
 func (c *pgConn) checkRows(ctx context.Context, t *rowTable, changes []driver.RowChange) (driver.RowsPlan, error) {
 	p := driver.RowsPlan{Statements: []string{}, Problems: []driver.RowProblem{}, Triggers: []string{}, Effects: []string{}}
+	bad := map[int]bool{}
 	for i, ch := range changes {
 		switch ch.Kind {
 		case driver.RowInsert, driver.RowUpdate, driver.RowDelete:
@@ -370,12 +371,17 @@ func (c *pgConn) checkRows(ctx context.Context, t *rowTable, changes []driver.Ro
 			return p, fmt.Errorf("change %d: unknown kind %q", i+1, ch.Kind)
 		}
 		p.Statements = append(p.Statements, t.preview(ch))
-		p.Problems = append(p.Problems, t.shape(i, ch)...)
+		if probs := t.shape(i, ch); len(probs) > 0 {
+			p.Problems = append(p.Problems, probs...)
+			bad[i] = true
+		}
 	}
 	p.Triggers = t.firing(changes)
 
 	// The rest reads the database, inside a read-only transaction with a
-	// short time limit so a slow check never holds anything up.
+	// short time limit so a slow check never holds anything up. Each kind of
+	// check is one query for all the changes, so checking 500 rows costs
+	// about what checking one does.
 	if _, err := c.conn.Exec(ctx, "BEGIN READ ONLY", pgx.QueryExecModeSimpleProtocol); err != nil {
 		return p, err
 	}
@@ -383,203 +389,396 @@ func (c *pgConn) checkRows(ctx context.Context, t *rowTable, changes []driver.Ro
 	if _, err := c.conn.Exec(ctx, "SET LOCAL statement_timeout = '3s'", pgx.QueryExecModeSimpleProtocol); err != nil {
 		return p, err
 	}
-	for i, ch := range changes {
-		if slices.ContainsFunc(p.Problems, func(pr driver.RowProblem) bool { return pr.Change == i }) {
-			continue
-		}
-		probs, effects, err := c.checkRow(ctx, t, i, ch)
-		if err != nil {
-			return p, err
-		}
-		p.Problems = append(p.Problems, probs...)
-		p.Effects = append(p.Effects, effects...)
+	add := func(i int, col, msg string) {
+		p.Problems = append(p.Problems, driver.RowProblem{Change: i, Column: col, Message: msg})
+		bad[i] = true
 	}
+	if err := c.checkTypes(ctx, t, changes, bad, add); err != nil {
+		return p, err
+	}
+	// Values of the wrong type would fail the casts below.
+	good := map[int]bool{}
+	for i, ch := range changes {
+		if !bad[i] && ch.Kind != driver.RowDelete {
+			good[i] = true
+		}
+	}
+	if err := c.checkConstraints(ctx, t, changes, good, add); err != nil {
+		return p, err
+	}
+	if err := c.checkForeignKeys(ctx, t, changes, good, add); err != nil {
+		return p, err
+	}
+	effects, err := c.checkDeletes(ctx, t, changes, bad, add)
+	if err != nil {
+		return p, err
+	}
+	p.Effects = append(p.Effects, effects...)
+	slices.SortStableFunc(p.Problems, func(a, b driver.RowProblem) int { return a.Change - b.Change })
 	return p, nil
 }
 
-// checkRow checks one change against the database: that its values read
-// as their columns' types, that the row keeps every check constraint, that
-// its foreign keys point at rows that exist and, for a delete, what other
-// rows it takes with it or is held back by.
-func (c *pgConn) checkRow(ctx context.Context, t *rowTable, i int, ch driver.RowChange) ([]driver.RowProblem, []string, error) {
-	var probs []driver.RowProblem
-	var effects []string
-	add := func(col, msg string) { probs = append(probs, driver.RowProblem{Change: i, Column: col, Message: msg}) }
+// changedAny is whether an update sets any of cols; an insert sets them all.
+func changedAny(ch driver.RowChange, cols []string) bool {
+	if ch.Kind == driver.RowInsert {
+		return true
+	}
+	return slices.ContainsFunc(cols, func(col string) bool { _, ok := ch.Values[col]; return ok })
+}
 
-	if ch.Kind == driver.RowDelete {
-		for _, ref := range t.refs {
-			n, err := c.countReferencing(ctx, t, ref, ch.Key, ch.Original)
-			if err != nil {
-				return nil, nil, err
-			}
-			if n == 0 {
+// valuesFrom is ROWS FROM over one text array per column, numbered: the
+// way to send many rows of values in one query. The columns are named c1,
+// c2… and the row number n.
+func valuesFrom(width int) string {
+	var fns, names []string
+	for j := 1; j <= width; j++ {
+		fns = append(fns, fmt.Sprintf("unnest($%d::text[])", j))
+		names = append(names, fmt.Sprintf("c%d", j))
+	}
+	return "ROWS FROM (" + strings.Join(fns, ", ") + ") WITH ORDINALITY AS x(" + strings.Join(names, ", ") + ", n)"
+}
+
+// columnArgs turns rows of values into one array per column, for valuesFrom.
+func columnArgs(rows [][]*string, width int) []any {
+	args := make([]any, width)
+	for j := range width {
+		col := make([]*string, len(rows))
+		for r, row := range rows {
+			col[r] = row[j]
+		}
+		args[j] = col
+	}
+	return args
+}
+
+// checkTypes finds values that do not read as their column's type, each
+// distinct value once. pg_input_error_info is PostgreSQL 16 and later;
+// before that, the commit reports a bad value instead.
+func (c *pgConn) checkTypes(ctx context.Context, t *rowTable, changes []driver.RowChange, bad map[int]bool, add func(int, string, string)) error {
+	if c.serverMajor() < 16 {
+		return nil
+	}
+	type value struct{ v, typ string }
+	type use struct {
+		change int
+		col    string
+		at     int
+	}
+	at := map[value]int{}
+	var vals, types []string
+	var uses []use
+	for i, ch := range changes {
+		if bad[i] || ch.Kind == driver.RowDelete {
+			continue
+		}
+		for _, col := range t.columnsOf(ch.Values) {
+			v := ch.Values[col.name]
+			if v == nil {
 				continue
 			}
-			rows := plural(n, "row")
-			switch ref.onDelete {
-			case 'c':
-				effects = append(effects, fmt.Sprintf("Also deletes %s in %s (ON DELETE CASCADE).", rows, ref.table))
-			case 'n':
-				effects = append(effects, fmt.Sprintf("Sets %s to NULL in %s.", strings.Join(ref.childCols, ", "), rows+" of "+ref.table))
-			case 'd':
-				effects = append(effects, fmt.Sprintf("Sets %s to its default in %s.", strings.Join(ref.childCols, ", "), rows+" of "+ref.table))
-			default:
-				verb, they := "point", "they do"
-				if n == 1 {
-					verb, they = "points", "it does"
-				}
-				add("", fmt.Sprintf("%s in %s %s at this row (%s), so it cannot be deleted while %s.", rows, ref.table, verb, ref.name, they))
+			k := value{*v, col.typ}
+			j, ok := at[k]
+			if !ok {
+				j = len(vals)
+				at[k] = j
+				vals, types = append(vals, *v), append(types, col.typ)
 			}
+			uses = append(uses, use{i, col.name, j})
 		}
-		return probs, effects, nil
 	}
+	if len(vals) == 0 {
+		return nil
+	}
+	msgs := make([]*string, len(vals))
+	rows, err := c.conn.Query(ctx, `SELECT x.n, (pg_catalog.pg_input_error_info(x.v, x.t)).message
+		FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS x(v, t, n)`, vals, types)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var n int
+		var msg *string
+		if err := rows.Scan(&n, &msg); err != nil {
+			rows.Close()
+			return err
+		}
+		msgs[n-1] = msg
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range uses {
+		if m := msgs[u.at]; m != nil {
+			add(u.change, u.col, fmt.Sprintf("%s is not a valid %s: %s.", strconv.Quote(vals[u.at]), types[u.at], strings.TrimSuffix(*m, ".")))
+		}
+	}
+	return nil
+}
 
-	// Types, all at once. pg_input_error_info is PostgreSQL 16 and later;
-	// before that, the commit reports a bad value instead.
-	cols := t.columnsOf(ch.Values)
-	var vals, types, names []string
-	for _, col := range cols {
-		if v := ch.Values[col.name]; v != nil {
-			vals, types, names = append(vals, *v), append(types, col.typ), append(names, col.name)
-		}
-	}
-	typesOK := true
-	if len(vals) > 0 && c.serverMajor() >= 16 {
-		rows, err := c.conn.Query(ctx, `SELECT x.n, (pg_catalog.pg_input_error_info(x.v, x.t)).message
-			FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS x(v, t, n)`, vals, types)
-		if err != nil {
-			return nil, nil, err
-		}
-		for rows.Next() {
-			var n int
-			var msg *string
-			if err := rows.Scan(&n, &msg); err != nil {
-				rows.Close()
-				return nil, nil, err
-			}
-			if msg != nil {
-				typesOK = false
-				add(names[n-1], fmt.Sprintf("%s is not a valid %s: %s.", strconv.Quote(vals[n-1]), types[n-1], strings.TrimSuffix(*msg, ".")))
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, nil, err
-		}
-	}
-	if !typesOK {
-		return probs, nil, nil
-	}
-
-	row := after(ch)
-	changed := func(cols []string) bool {
-		return slices.ContainsFunc(cols, func(col string) bool { _, ok := ch.Values[col]; return ok })
-	}
-
-	// Check constraints, on the row as the change leaves it.
+// checkConstraints evaluates the check constraints each change could
+// break, on the rows as the changes leave them, in one query.
+func (c *pgConn) checkConstraints(ctx context.Context, t *rowTable, changes []driver.RowChange, good map[int]bool, add func(int, string, string)) error {
 	var checks []rowCheck
 	for _, k := range t.checks {
-		if ch.Kind == driver.RowInsert || changed(k.cols) {
-			checks = append(checks, k)
+		for i := range good {
+			if changedAny(changes[i], k.cols) {
+				checks = append(checks, k)
+				break
+			}
 		}
 	}
-	if len(checks) > 0 {
-		var sel []string
-		var args []any
-		for _, col := range t.cols {
-			v, ok := row[col.name]
-			if !ok {
-				v = nil
-			}
-			args = append(args, v)
-			sel = append(sel, fmt.Sprintf("CAST($%d::text AS %s) AS %s", len(args), col.typ, sqlName(col.name)))
+	if len(checks) == 0 {
+		return nil
+	}
+	// Only the columns the checks read are sent.
+	var cols []rowCol
+	for _, col := range t.cols {
+		if slices.ContainsFunc(checks, func(k rowCheck) bool { return slices.Contains(k.cols, col.name) }) {
+			cols = append(cols, col)
 		}
-		var exprs []string
-		for _, k := range checks {
-			exprs = append(exprs, "coalesce("+k.expr+", true)")
+	}
+	var order []int
+	var rows [][]*string
+	for i := range changes {
+		if !good[i] {
+			continue
 		}
-		sql := "SELECT " + strings.Join(exprs, ", ") + " FROM (SELECT " + strings.Join(sel, ", ") + ") AS r"
-		ok := make([]bool, len(checks))
-		ptrs := make([]any, len(checks))
-		for j := range ok {
-			ptrs[j] = &ok[j]
+		row := after(changes[i])
+		vals := make([]*string, len(cols))
+		for j, col := range cols {
+			vals[j] = row[col.name]
 		}
-		if err := c.conn.QueryRow(ctx, sql, args...).Scan(ptrs...); err != nil {
-			return nil, nil, err
+		order, rows = append(order, i), append(rows, vals)
+	}
+	var sel, exprs []string
+	for j, col := range cols {
+		sel = append(sel, fmt.Sprintf("CAST(x.c%d AS %s) AS %s", j+1, col.typ, sqlName(col.name)))
+	}
+	for _, k := range checks {
+		exprs = append(exprs, "coalesce("+k.expr+", true)")
+	}
+	sql := "SELECT r.n, " + strings.Join(exprs, ", ") + " FROM (SELECT x.n, " + strings.Join(sel, ", ") +
+		" FROM " + valuesFrom(len(cols)) + ") AS r"
+	res, err := c.conn.Query(ctx, sql, columnArgs(rows, len(cols))...)
+	if err != nil {
+		return err
+	}
+	defer res.Close()
+	ok := make([]bool, len(checks))
+	dst := make([]any, len(checks)+1)
+	var n int
+	dst[0] = &n
+	for j := range ok {
+		dst[j+1] = &ok[j]
+	}
+	for res.Next() {
+		if err := res.Scan(dst...); err != nil {
+			return err
 		}
+		i := order[n-1]
+		ch := changes[i]
 		for j, k := range checks {
-			if !ok[j] {
-				col := ""
-				for _, kc := range k.cols {
-					if _, ok := ch.Values[kc]; ok {
-						col = kc
-						break
-					}
-				}
-				add(col, fmt.Sprintf("Breaks the check constraint %s: %s.", k.name, tidyExpr(k.expr)))
+			if ok[j] || !changedAny(ch, k.cols) {
+				continue
 			}
+			col := ""
+			for _, kc := range k.cols {
+				if _, set := ch.Values[kc]; set {
+					col = kc
+					break
+				}
+			}
+			add(i, col, fmt.Sprintf("Breaks the check constraint %s: %s.", k.name, tidyExpr(k.expr)))
 		}
 	}
+	return res.Err()
+}
 
-	// Foreign keys whose columns the change sets must point at a row.
+// checkForeignKeys finds foreign key values that point at no row, each
+// distinct value once per key. A NULL in a foreign key points nowhere, and
+// that is allowed.
+func (c *pgConn) checkForeignKeys(ctx context.Context, t *rowTable, changes []driver.RowChange, good map[int]bool, add func(int, string, string)) error {
 	for _, fk := range t.fks {
-		if ch.Kind == driver.RowUpdate && !changed(fk.cols) {
+		at := map[string]int{}
+		var tuples [][]*string
+		uses := map[int][]int{} // tuple → changes
+		for i := range changes {
+			if !good[i] || !changedAny(changes[i], fk.cols) {
+				continue
+			}
+			row := after(changes[i])
+			tuple := make([]*string, len(fk.cols))
+			null := false
+			for j, col := range fk.cols {
+				tuple[j] = row[col]
+				null = null || tuple[j] == nil
+			}
+			if null {
+				continue
+			}
+			var parts []string
+			for _, v := range tuple {
+				parts = append(parts, *v)
+			}
+			k := strings.Join(parts, "\x00")
+			j, ok := at[k]
+			if !ok {
+				j = len(tuples)
+				at[k] = j
+				tuples = append(tuples, tuple)
+			}
+			uses[j] = append(uses[j], i)
+		}
+		if len(tuples) == 0 {
 			continue
 		}
 		var conds []string
-		var args []any
-		skip := false
-		for j, col := range fk.cols {
-			v := row[col]
-			if v == nil {
-				skip = true // a NULL in a foreign key points nowhere, and that is allowed
-				break
+		for j, rc := range fk.refCols {
+			conds = append(conds, fmt.Sprintf("p.%s = CAST(x.c%d AS %s)", sqlName(rc), j+1, fk.refTypes[j]))
+		}
+		sql := "SELECT x.n, EXISTS (SELECT 1 FROM " + fk.table + " AS p WHERE " + strings.Join(conds, " AND ") +
+			") FROM " + valuesFrom(len(fk.cols))
+		res, err := c.conn.Query(ctx, sql, columnArgs(tuples, len(fk.cols))...)
+		if err != nil {
+			return err
+		}
+		for res.Next() {
+			var n int
+			var exists bool
+			if err := res.Scan(&n, &exists); err != nil {
+				res.Close()
+				return err
 			}
-			args = append(args, *v)
-			conds = append(conds, fmt.Sprintf("%s = CAST($%d::text AS %s)", sqlName(fk.refCols[j]), len(args), fk.refTypes[j]))
-		}
-		if skip {
-			continue
-		}
-		var exists bool
-		sql := "SELECT EXISTS (SELECT 1 FROM " + fk.table + " WHERE " + strings.Join(conds, " AND ") + ")"
-		if err := c.conn.QueryRow(ctx, sql, args...).Scan(&exists); err != nil {
-			return nil, nil, err
-		}
-		if !exists {
+			if exists {
+				continue
+			}
 			var vals []string
-			for j, col := range fk.cols {
-				vals = append(vals, fk.refCols[j]+" = "+*row[col])
+			for j := range fk.cols {
+				vals = append(vals, fk.refCols[j]+" = "+*tuples[n-1][j])
 			}
-			add(fk.cols[0], fmt.Sprintf("No row in %s has %s.", fk.table, strings.Join(vals, ", ")))
+			for _, i := range uses[n-1] {
+				add(i, fk.cols[0], fmt.Sprintf("No row in %s has %s.", fk.table, strings.Join(vals, ", ")))
+			}
+		}
+		res.Close()
+		if err := res.Err(); err != nil {
+			return err
 		}
 	}
-	return probs, nil, nil
+	return nil
 }
 
-// countReferencing counts, up to 1,000, the rows of ref.table pointing at
-// the row with this key.
-func (c *pgConn) countReferencing(ctx context.Context, t *rowTable, ref rowFK, key map[string]string, original map[string]*string) (int64, error) {
-	var conds []string
-	var args []any
-	for j, child := range ref.childCols {
-		parent := ref.keyCols[j]
-		var v *string
-		if k, ok := key[parent]; ok {
-			v = &k
-		} else {
-			v = original[parent]
+// checkDeletes counts, for each delete, the rows elsewhere pointing at the
+// row: a problem when their key holds the row back, an effect when it
+// cascades or clears them. Each table pointing here is one query; the
+// effects are summed over the deletes.
+func (c *pgConn) checkDeletes(ctx context.Context, t *rowTable, changes []driver.RowChange, bad map[int]bool, add func(int, string, string)) ([]string, error) {
+	var deletes []int
+	for i, ch := range changes {
+		if ch.Kind == driver.RowDelete && !bad[i] {
+			deletes = append(deletes, i)
 		}
-		if v == nil {
-			return 0, nil
-		}
-		args = append(args, *v)
-		conds = append(conds, fmt.Sprintf("%s = CAST($%d::text AS %s)", sqlName(child), len(args), t.cols[t.byName[parent]].typ))
 	}
-	var n int64
-	sql := "SELECT count(*) FROM (SELECT 1 FROM " + ref.table + " WHERE " + strings.Join(conds, " AND ") + " LIMIT 1000) AS r"
-	err := c.conn.QueryRow(ctx, sql, args...).Scan(&n)
-	return n, err
+	if len(deletes) == 0 {
+		return nil, nil
+	}
+	var effects []string
+	for _, ref := range t.refs {
+		var order []int
+		var rows [][]*string
+		for _, i := range deletes {
+			ch := changes[i]
+			vals := make([]*string, len(ref.keyCols))
+			null := false
+			for j, parent := range ref.keyCols {
+				if k, ok := ch.Key[parent]; ok {
+					vals[j] = &k
+				} else {
+					vals[j] = ch.Original[parent]
+				}
+				null = null || vals[j] == nil
+			}
+			if !null {
+				order, rows = append(order, i), append(rows, vals)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		var conds []string
+		for j, child := range ref.childCols {
+			conds = append(conds, fmt.Sprintf("r.%s = CAST(x.c%d AS %s)", sqlName(child), j+1, t.cols[t.byName[ref.keyCols[j]]].typ))
+		}
+		sql := "SELECT x.n, (SELECT count(*) FROM (SELECT 1 FROM " + ref.table + " AS r WHERE " + strings.Join(conds, " AND ") +
+			" LIMIT 1000) AS s) FROM " + valuesFrom(len(ref.keyCols))
+		res, err := c.conn.Query(ctx, sql, columnArgs(rows, len(ref.keyCols))...)
+		if err != nil {
+			return nil, err
+		}
+		var total int64
+		capped := false
+		for res.Next() {
+			var n int
+			var count int64
+			if err := res.Scan(&n, &count); err != nil {
+				res.Close()
+				return nil, err
+			}
+			if count == 0 {
+				continue
+			}
+			total += count
+			capped = capped || count >= 1000
+			if ref.onDelete == 'c' || ref.onDelete == 'n' || ref.onDelete == 'd' {
+				continue
+			}
+			verb, they := "point", "they do"
+			if count == 1 {
+				verb, they = "points", "it does"
+			}
+			add(order[n-1], "", fmt.Sprintf("%s in %s %s at this row (%s), so it cannot be deleted while %s.",
+				plural(count, "row"), ref.table, verb, ref.name, they))
+		}
+		res.Close()
+		if err := res.Err(); err != nil {
+			return nil, err
+		}
+		if total == 0 {
+			continue
+		}
+		amount := countRows(total, capped)
+		switch ref.onDelete {
+		case 'c':
+			effects = append(effects, fmt.Sprintf("Also deletes %s in %s (ON DELETE CASCADE).", amount, ref.table))
+		case 'n':
+			effects = append(effects, fmt.Sprintf("Sets %s to NULL in %s of %s.", strings.Join(ref.childCols, ", "), amount, ref.table))
+		case 'd':
+			effects = append(effects, fmt.Sprintf("Sets %s to its default in %s of %s.", strings.Join(ref.childCols, ", "), amount, ref.table))
+		}
+	}
+	return effects, nil
+}
+
+// countRows is "2 rows", "12,400 rows", or "1,000 or more rows" when a
+// count stopped at its limit.
+func countRows(n int64, capped bool) string {
+	s := thousands(n)
+	if capped {
+		s += " or more"
+	}
+	if n == 1 && !capped {
+		return s + " row"
+	}
+	return s + " rows"
+}
+
+func thousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 var (
@@ -799,9 +998,16 @@ func (c *pgConn) ApplyRows(ctx context.Context, o driver.Object, changes []drive
 	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = '%dms'", max(lockWait.Milliseconds(), 1))); err != nil {
 		return res, err
 	}
+	// All the statements go in one round trip; the results are read in order
+	// and the first that fails, or matches no row, stops the commit.
+	batch := &pgx.Batch{}
+	for _, ch := range changes {
+		sql, args := t.statement(ch)
+		batch.Queue(sql, args...)
+	}
+	results := tx.SendBatch(ctx, batch)
 	var undo []string
 	for i, ch := range changes {
-		sql, args := t.statement(ch)
 		var affected int64
 		inserted := map[string]string{}
 		if ch.Kind == driver.RowInsert {
@@ -810,17 +1016,18 @@ func (c *pgConn) ApplyRows(ctx context.Context, o driver.Object, changes []drive
 			for j := range keys {
 				ptrs[j] = &keys[j]
 			}
-			err = tx.QueryRow(ctx, sql, args...).Scan(ptrs...)
+			err = results.QueryRow().Scan(ptrs...)
 			for j, k := range t.key {
 				inserted[k] = keys[j]
 			}
 			affected = 1
 		} else {
 			var tag pgconn.CommandTag
-			tag, err = tx.Exec(ctx, sql, args...)
+			tag, err = results.Exec()
 			affected = tag.RowsAffected()
 		}
 		if err != nil {
+			results.Close()
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
 				err = driver.ErrTableBusy
@@ -828,9 +1035,13 @@ func (c *pgConn) ApplyRows(ctx context.Context, o driver.Object, changes []drive
 			return res, &driver.RowError{Change: i, Err: err}
 		}
 		if affected != 1 {
+			results.Close()
 			return res, &driver.RowError{Change: i, Err: driver.ErrRowChanged}
 		}
 		undo = append(undo, t.undo(ch, inserted))
+	}
+	if err := results.Close(); err != nil {
+		return res, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return res, err

@@ -12,6 +12,8 @@ export interface PendingChange {
   change: RowChange;
   /** "row 48211", or "new row". */
   label: string;
+  /** Set for changes made together, which the review shows as one. */
+  group?: { id: string; label: string };
 }
 
 /** The row's primary key values, or null when one is missing or NULL. */
@@ -53,13 +55,61 @@ export function kindLabel(kind: RowChangeKind): string {
   return kind === RowChangeKind.RowInsert ? "Insert" : kind === RowChangeKind.RowDelete ? "Delete" : "Update";
 }
 
-/** Adds a change, replacing the one waiting for the same row. */
-export function upsertPending(list: PendingChange[], p: PendingChange): PendingChange[] {
+/**
+ * Adds a change, replacing the one waiting for the same row. With merge, an
+ * update joins the update already waiting for its row: a bulk change to one
+ * column keeps the edits made to the others.
+ */
+export function upsertPending(list: PendingChange[], p: PendingChange, merge = false): PendingChange[] {
   const i = list.findIndex((x) => sameRow(x, p));
   if (i < 0) return [...list, p];
+  const old = list[i];
+  const both = old.change.kind === RowChangeKind.RowUpdate && p.change.kind === RowChangeKind.RowUpdate;
   const next = list.slice();
-  next[i] = p;
+  next[i] =
+    merge && both
+      ? {
+          ...p,
+          change: {
+            ...p.change,
+            values: { ...old.change.values, ...p.change.values },
+            original: old.change.original,
+          },
+        }
+      : p;
   return next;
+}
+
+/** Adds many changes, as upsertPending does one at a time. */
+export function upsertAll(list: PendingChange[], ps: PendingChange[], merge = false): PendingChange[] {
+  return ps.reduce((acc, p) => upsertPending(acc, p, merge), list);
+}
+
+/** A row's values for a copy of it: what the database fills in itself, and the key, left out. */
+export function duplicateOf(fields: FieldInfo[], row: Record<string, Value>): Record<string, Value> {
+  const out: Record<string, Value> = {};
+  for (const f of fields) {
+    if (f.readOnly || f.primaryKey || !(f.name in row)) continue;
+    out[f.name] = row[f.name];
+  }
+  return out;
+}
+
+const plainIdent = /^[a-z_][a-z0-9_]*$/;
+
+/** A name as SQL, quoted when it needs to be. Reserved words are quoted by the server's preview; this is for summaries. */
+export function sqlIdent(name: string): string {
+  return plainIdent.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
+}
+
+const NUMBER = /^-?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
+
+/** A value as SQL, for reading: numbers and booleans bare in columns of those types. */
+export function sqlLiteral(v: Value | undefined, f?: FieldInfo): string {
+  if (v === null || v === undefined) return "NULL";
+  if (f?.kind === "number" && NUMBER.test(v)) return v;
+  if (f?.kind === "bool" && (v === "true" || v === "false")) return v;
+  return `'${v.replace(/'/g, "''")}'`;
 }
 
 /** Whether two changes are to the same existing row. */

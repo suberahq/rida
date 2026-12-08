@@ -26,10 +26,16 @@ import {
   type StructureData,
   type TableColumn,
 } from "./api";
+import { BulkEdit, MAX_BULK } from "./BulkEdit";
 import {
+  changeId,
+  duplicateOf,
   fieldInfo,
+  keyLabel,
   plural,
   rowKey,
+  rowMap,
+  upsertAll,
   upsertPending,
   type PendingChange,
 } from "./edits";
@@ -187,6 +193,11 @@ export const TabView = forwardRef<TabHandle, Props>(
     const [reviewing, setReviewing] = useState(false);
     const [structure, setStructure] = useState<StructureData | null>(null);
     const [structureN, setStructureN] = useState(0);
+    // Rows picked together for a bulk change: by index, with the row a
+    // Shift range runs to. The picked row is where a range starts.
+    const [selection, setSelection] = useState<Set<number>>(new Set());
+    const [lead, setLead] = useState<number | null>(null);
+    const [bulk, setBulk] = useState<Row[] | null>(null);
     const [filters, setFilters] = useState<Filter[]>(
       tab.kind === "object" ? tab.request.filters : [],
     );
@@ -315,6 +326,8 @@ export const TabView = forwardRef<TabHandle, Props>(
       const seq = ++openSeq.current;
       setFilters(withFilters);
       setPicked(null);
+      setSelection(new Set());
+      setLead(null);
       pickFirstRef.current = pickFirst;
       const later = () => {
         if (seq === openSeq.current)
@@ -368,6 +381,8 @@ export const TabView = forwardRef<TabHandle, Props>(
       setError("");
       setTimings({});
       setPicked(null);
+      setSelection(new Set());
+      setLead(null);
       setProgress(null);
       progressRef.current = null;
       const startedAt = performance.now();
@@ -472,7 +487,10 @@ export const TabView = forwardRef<TabHandle, Props>(
 
     // The editor and the review need the table's structure: its defaults,
     // generated columns and allowed values.
-    const needStructure = (!!editing || reviewing) && !!table && !structure;
+    const needStructure =
+      (!!editing || reviewing || !!bulk || selection.size > 1) &&
+      !!table &&
+      !structure;
     useEffect(() => {
       if (!needStructure || !table) return;
       if (busyElsewhere) return;
@@ -497,6 +515,135 @@ export const TabView = forwardRef<TabHandle, Props>(
     function editRow(index: number) {
       setReviewing(false);
       setEditing({ mode: "update", index });
+    }
+
+    /** The selected rows in grid order, reading any that left the cache. */
+    async function selectedRows(): Promise<Row[]> {
+      if (!current) return [];
+      const cur = current;
+      const idx = [...selection].sort((a, b) => a - b);
+      const missing = idx.filter((i) => !cur.cache.get(i));
+      const fetched = new Map<number, Row>();
+      for (let k = 0; k < missing.length;) {
+        let j = k;
+        while (j + 1 < missing.length && missing[j + 1] === missing[j] + 1) j++;
+        const rows = await api.rows(
+          cur.id,
+          missing[k],
+          missing[j] - missing[k] + 1,
+        );
+        rows.forEach((r, n) => fetched.set(missing[k] + n, r));
+        k = j + 1;
+      }
+      return idx
+        .map((i) => cur.cache.get(i) ?? fetched.get(i))
+        .filter((r): r is Row => !!r);
+    }
+
+    function withRows(fn: (rows: Row[]) => void) {
+      selectedRows()
+        .then(fn)
+        .catch((err) =>
+          props.onToast(
+            `Could not read the selected rows: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+    }
+
+    function openBulk() {
+      if (selection.size < 2) return;
+      withRows(setBulk);
+    }
+
+    /** Clears the selection after its rows went to the pending changes. */
+    function addSelected(changes: PendingChange[], what: string) {
+      setEdits((es) => upsertAll(es, changes, true));
+      setSelection(new Set());
+      setLead(null);
+      setBulk(null);
+      props.onToast(`${what}; review them before committing`);
+    }
+
+    function deleteSelected() {
+      withRows((rows) => {
+        const group = { id: `bulk:${Date.now()}`, label: "deleted together" };
+        const changes: PendingChange[] = [];
+        for (const r of rows) {
+          const key = rowKey(columns, r, keyCols);
+          if (!key) continue;
+          changes.push({
+            id: changeId(RowChangeKind.RowDelete, key),
+            change: {
+              kind: RowChangeKind.RowDelete,
+              key,
+              values: null,
+              original: rowMap(columns, r),
+            },
+            label: keyLabel(key),
+            group,
+          });
+        }
+        addSelected(
+          changes,
+          `Marked ${plural(changes.length, "row")} for deletion`,
+        );
+      });
+    }
+
+    function duplicateSelected() {
+      if (!fields) return;
+      withRows((rows) => {
+        const n = Date.now();
+        const group = { id: `bulk:${n}`, label: "copies of selected rows" };
+        const changes: PendingChange[] = rows.map((r, i) => ({
+          id: changeId(RowChangeKind.RowInsert, null, n + i),
+          change: {
+            kind: RowChangeKind.RowInsert,
+            key: null,
+            values: duplicateOf(fields, rowMap(columns, r)),
+            original: null,
+          },
+          label: "new row",
+          group,
+        }));
+        addSelected(
+          changes,
+          changes.length === 1
+            ? "Added 1 copy"
+            : `Added ${changes.length} copies`,
+        );
+      });
+    }
+
+    /** Grid shortcuts for editing; true when e was one. */
+    function onShortcut(e: React.KeyboardEvent): boolean {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.altKey && key === "e") {
+        e.preventDefault();
+        if (selection.size > 1) openBulk();
+        else if (shownPick) editRow(shownPick.index);
+        return true;
+      }
+      if (mod && !e.altKey && key === "n") {
+        e.preventDefault();
+        addRow();
+        return true;
+      }
+      if (mod && !e.altKey && key === "a") {
+        e.preventDefault();
+        const n = Math.min(progress?.rows ?? 0, BROWSE_ROWS);
+        setSelection(new Set(Array.from({ length: n }, (_, i) => i)));
+        setLead(null);
+        return true;
+      }
+      if (e.key === "Escape" && selection.size > 0) {
+        e.preventDefault();
+        setSelection(new Set());
+        setLead(null);
+        return true;
+      }
+      return false;
     }
 
     function addRow() {
@@ -603,9 +750,32 @@ export const TabView = forwardRef<TabHandle, Props>(
             if (first)
               setPicked({ queryId: current.id, index: 0, values: first });
           }}
-          selectedRow={shownPick?.index ?? null}
+          selectedRow={lead ?? shownPick?.index ?? null}
+          selection={selection}
           markOf={markOf}
-          onSelectRow={(index) => {
+          onSelectRow={(index, how) => {
+            if (how === "range" && editable && shownPick) {
+              // Shift: every row from the picked one to this one.
+              const next = new Set<number>();
+              const a = Math.min(shownPick.index, index);
+              const b = Math.max(shownPick.index, index);
+              for (let i = a; i <= b; i++) next.add(i);
+              setSelection(next);
+              setLead(index);
+              return;
+            }
+            if (how === "toggle" && editable) {
+              // Cmd or Ctrl: add the row to the selection, or take it out.
+              setSelection((sel) => {
+                const next = new Set(
+                  sel.size === 0 && shownPick ? [shownPick.index] : sel,
+                );
+                if (next.has(index)) next.delete(index);
+                else next.add(index);
+                return next;
+              });
+            } else setSelection(new Set());
+            setLead(null);
             // A row still loading has nothing to show yet.
             const values = current.cache.get(index);
             if (values) setPicked({ queryId: current.id, index, values });
@@ -748,6 +918,7 @@ export const TabView = forwardRef<TabHandle, Props>(
               <div
                 className="results"
                 onKeyDown={(e) => {
+                  if (editable && onShortcut(e)) return;
                   // E edits the picked row, as in the design.
                   if (
                     e.key === "e" &&
@@ -768,6 +939,50 @@ export const TabView = forwardRef<TabHandle, Props>(
               >
                 {body}
               </div>
+              {selection.size > 1 && (
+                <div
+                  className="selection-bar"
+                  role="toolbar"
+                  aria-label="Selected rows"
+                >
+                  <span className="pill sel">
+                    {plural(selection.size, "row")} selected
+                  </span>
+                  {selection.size > MAX_BULK && (
+                    <span className="warn">
+                      A commit takes at most {MAX_BULK} rows.
+                    </span>
+                  )}
+                  <div className="spacer" />
+                  <button
+                    className="btn small"
+                    onClick={openBulk}
+                    title={`Set a column of every selected row (${MOD} E)`}
+                  >
+                    Edit {plural(selection.size, "row")}{" "}
+                    <span className="kbd">{MOD} E</span>
+                  </button>
+                  <button
+                    className="btn small"
+                    onClick={duplicateSelected}
+                    disabled={!fields}
+                  >
+                    Duplicate
+                  </button>
+                  <button className="btn small danger" onClick={deleteSelected}>
+                    Delete
+                  </button>
+                  <button
+                    className="btn small"
+                    onClick={() => {
+                      setSelection(new Set());
+                      setLead(null);
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               {edits.length > 0 && (
                 <div className="pending-bar" role="status">
                   <span className="pill changed">
@@ -841,6 +1056,24 @@ export const TabView = forwardRef<TabHandle, Props>(
                 onFollow={props.onFollow}
               />
             )}
+            {bulk && table && tableColumns && (
+              <BulkEdit
+                session={session}
+                table={table}
+                columns={columns}
+                tableColumns={tableColumns}
+                fields={fields}
+                rows={bulk}
+                busyElsewhere={busyElsewhere}
+                onAdd={(changes) =>
+                  addSelected(
+                    changes,
+                    `Added ${plural(changes.length, "update")}`,
+                  )
+                }
+                onClose={() => setBulk(null)}
+              />
+            )}
             {reviewing && table && (
               <PendingChanges
                 session={session}
@@ -848,8 +1081,8 @@ export const TabView = forwardRef<TabHandle, Props>(
                 environment={props.environment}
                 pending={edits}
                 busyElsewhere={busyElsewhere}
-                onRevert={(id) =>
-                  setEdits((es) => es.filter((e) => e.id !== id))
+                onRevert={(ids) =>
+                  setEdits((es) => es.filter((e) => !ids.includes(e.id)))
                 }
                 onDiscardAll={() => {
                   setEdits([]);

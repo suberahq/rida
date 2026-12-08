@@ -14,6 +14,9 @@ const MAX_CELL_CHARS = 300;
  */
 const MAX_SCROLL_PX = 15_000_000;
 
+/** How a click picks a row: alone, added to or taken from the selection, or a range to it. */
+export type SelectHow = "toggle" | "range";
+
 export interface GridProps {
   columns: Column[];
   rowCount: number;
@@ -24,7 +27,9 @@ export interface GridProps {
   /** The highlighted row, or null. */
   selectedRow?: number | null;
   /** Called when a row is clicked, or moved to with the arrow keys. */
-  onSelectRow?: (index: number) => void;
+  onSelectRow?: (index: number, how?: SelectHow) => void;
+  /** Rows picked together for a bulk change, shown as selected. */
+  selection?: Set<number>;
   /** The pending edit to a row, to mark it: "update" or "delete". */
   markOf?: (row: Row) => string | undefined;
 }
@@ -48,6 +53,7 @@ export function Grid({
   scrollerRef,
   selectedRow,
   onSelectRow,
+  selection,
   markOf,
 }: GridProps) {
   const ownRef = useRef<HTMLDivElement>(null);
@@ -127,7 +133,7 @@ export function Grid({
         c1={c1}
         offsets={offsets}
         widths={widths}
-        selected={i === selectedRow}
+        selected={i === selectedRow || !!selection?.has(i)}
         mark={markOf && row ? markOf(row) : undefined}
         onSelect={onSelectRow}
       />,
@@ -165,7 +171,7 @@ export function Grid({
     e.preventDefault();
     const from = selectedRow ?? (e.key === "ArrowDown" ? firstVisible - 1 : firstVisible + 1);
     const next = Math.min(rowCount - 1, Math.max(0, from + (e.key === "ArrowDown" ? 1 : -1)));
-    onSelectRow(next);
+    onSelectRow(next, e.shiftKey ? "range" : undefined);
     const el = ref.current;
     if (el) {
       const top = scrollTopForRow(next, el.scrollTop, el.clientHeight, rowCount);
@@ -247,7 +253,7 @@ interface GridRowProps {
   widths: number[];
   selected: boolean;
   mark?: string;
-  onSelect?: (index: number) => void;
+  onSelect?: (index: number, how?: SelectHow) => void;
 }
 
 function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, selected, mark, onSelect }: GridRowProps) {
@@ -278,7 +284,13 @@ function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, sele
       style={{ top, width, height: ROW_HEIGHT }}
       aria-rowindex={index + 2}
       aria-selected={onSelect ? selected : undefined}
-      onClick={onSelect && (() => onSelect(index))}
+      onClick={
+        onSelect &&
+        ((e) => {
+          if (e.shiftKey) window.getSelection()?.removeAllRanges();
+          onSelect(index, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : undefined);
+        })
+      }
     >
       {cells}
     </div>

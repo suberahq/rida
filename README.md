@@ -108,6 +108,12 @@ database first: values that do not fit their type, broken check constraints,
 foreign keys that point nowhere, and rows elsewhere that would stop a delete.
 It names the triggers that fire and what a cascade takes with it.
 
+To change many rows at once, select them with <kbd>Shift</kbd> or <kbd>⌘</kbd>
+click (or <kbd>⌘ A</kbd>) and press <kbd>⌘ E</kbd>: set one column to one value,
+optionally only where it holds some value now. Selected rows can also be
+deleted or duplicated together. Checking hundreds of changes takes a few
+queries, not a few per row.
+
 Edits wait as pending changes, marked in the grid, until you review them and
 commit them in one transaction. A commit saves nothing if someone else
 changed one of the rows since you read it, and it can save an undo script.
@@ -218,6 +224,9 @@ are kept separately, on your computer.
 | <kbd>Esc</kbd> | Cancel the running query, on the server |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
 | <kbd>E</kbd> | Edit the picked row |
+| <kbd>⌘ N</kbd> / <kbd>Ctrl N</kbd> | Add a row |
+| <kbd>Shift</kbd> click, <kbd>⌘</kbd> click, <kbd>⌘ A</kbd> | Select rows for a bulk change |
+| <kbd>⌘ E</kbd> / <kbd>Ctrl E</kbd> | Edit the selected rows together |
 | <kbd>⌥ ↑</kbd> <kbd>⌥ ↓</kbd> / <kbd>Alt ↑</kbd> <kbd>Alt ↓</kbd> | Move between rows in the row editor |
 | <kbd>⌘ S</kbd> / <kbd>Ctrl S</kbd> | Commit pending row changes |
 
