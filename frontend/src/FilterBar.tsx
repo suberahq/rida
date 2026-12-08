@@ -99,7 +99,7 @@ export function FilterBar(props: Props) {
         </Fragment>
       ))}
       <button
-        className={`btn small${panel === "filter" ? " on" : ""}`}
+        className={`btn small${panel === "filter" ? " on" : ""}${filters.length === 0 ? " add" : ""}`}
         disabled={columns.length === 0}
         aria-expanded={panel === "filter"}
         onClick={() => toggle("filter")}

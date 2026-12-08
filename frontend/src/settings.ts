@@ -39,7 +39,7 @@ export const ACCENTS: { accent: Accent; label: string; light: Shades; night: Sha
   {
     accent: Accent.AccentBlue,
     label: "Rida blue",
-    light: { color: "#0e6ba8", dark: "#0a4f7d", soft: "#ddebf5", link: "#0e6ba8", linkStrong: "#0a4f7d" },
+    light: { color: "#0e6ba8", dark: "#0a4f7d", soft: "#e6f1f8", link: "#0e6ba8", linkStrong: "#0a4f7d" },
     night: { color: "#1670ae", dark: "#1d80c4", soft: "#17344a", link: "#7fbbe3", linkStrong: "#a9d0e8" },
   },
   {

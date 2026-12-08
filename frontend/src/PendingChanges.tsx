@@ -343,7 +343,7 @@ export function PendingChanges(props: Props) {
           Copy SQL
         </button>
         <button
-          className="btn primary"
+          className={`btn ${production ? "prod" : "primary"}`}
           onClick={commit}
           disabled={!canCommit}
           title={production && !confirmed ? `Type ${props.connectionName} to commit on production` : undefined}

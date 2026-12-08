@@ -157,7 +157,7 @@ export function UndoDialog({ sessionId, commitId, onClose, onDone }: Props) {
             Cancel
           </button>
           <button
-            className={`btn ${production ? "danger" : "primary"}`}
+            className={`btn ${production ? "prod" : "primary"}`}
             onClick={undo}
             disabled={!canUndo}
             title={production && !confirmed ? `Type ${review?.connection} to undo on production` : undefined}
