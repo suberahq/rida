@@ -34,6 +34,13 @@ import type {
   Select,
   TableColumn,
   TableInfo,
+  ColumnChange,
+  StructColumn,
+  StructConstraint,
+  StructIndex,
+  StructTrigger,
+  StructurePlan,
+  TableStructure,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import { FilterOp, ObjectKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import type {
@@ -69,6 +76,13 @@ export type {
   SessionInfo,
   TableColumn,
   TableInfo,
+  ColumnChange,
+  StructColumn,
+  StructConstraint,
+  StructIndex,
+  StructTrigger,
+  StructurePlan,
+  TableStructure,
 };
 export { Environment, FilterOp, ObjectKind };
 
@@ -154,7 +168,11 @@ export const api = {
         columns: t.columns ?? [],
         indexes: (t.indexes ?? []).map((ix) => ({ ...ix, columns: ix.columns ?? [] })),
       })),
-      foreignKeys: (s.foreignKeys ?? []).map((fk) => ({ ...fk, columns: fk.columns ?? [], refColumns: fk.refColumns ?? [] })),
+      foreignKeys: (s.foreignKeys ?? []).map((fk) => ({
+        ...fk,
+        columns: fk.columns ?? [],
+        refColumns: fk.refColumns ?? [],
+      })),
     };
   },
   /** A function or procedure's arguments, dependencies, grants and call stats. */
@@ -180,7 +198,8 @@ export const api = {
   countRows: async (sessionId: string, sels: Select[], max: number): Promise<number[]> =>
     (await Queries.CountRows(sessionId, sels, max)) ?? [],
   /** The columns of a table or view, in their defined order. */
-  columns: async (sessionId: string, o: DbObject): Promise<TableColumn[]> => (await Queries.Columns(sessionId, o)) ?? [],
+  columns: async (sessionId: string, o: DbObject): Promise<TableColumn[]> =>
+    (await Queries.Columns(sessionId, o)) ?? [],
   /** The source of a function or procedure from objects. */
   definition: (sessionId: string, o: DbObject) => Queries.Definition(sessionId, o),
   /** Tables, views, functions and procedures, sorted by schema and name. */
@@ -188,6 +207,31 @@ export const api = {
   rows: async (queryId: string, offset: number, limit: number): Promise<Row[]> =>
     ((await Queries.Rows(queryId, offset, limit)) ?? []).map((r) => r ?? []),
 
+  structure: {
+    /** A table's columns with their keys, and its indexes, constraints and triggers. */
+    read: async (sessionId: string, o: DbObject): Promise<StructureData> => {
+      const s = await Queries.Structure(sessionId, o);
+      return {
+        ...s,
+        columns: (s.columns ?? []).map((c) => ({ ...c, keys: c.keys ?? [], views: c.views ?? [] })),
+        indexes: s.indexes ?? [],
+        constraints: s.constraints ?? [],
+        triggers: s.triggers ?? [],
+        views: s.views ?? [],
+      };
+    },
+    /** What the changes would run and cost; changes nothing. */
+    plan: async (sessionId: string, o: DbObject, changes: ColumnChange[]) =>
+      planData(await Queries.PlanStructure(sessionId, o, changes)),
+    /** Runs the changes in one transaction; refused on production. */
+    apply: async (sessionId: string, o: DbObject, changes: ColumnChange[]) =>
+      planData(await Queries.ApplyStructure(sessionId, o, changes)),
+    /** Asks where to save the statements as a migration; "" when cancelled. */
+    saveMigration: (table: string, summary: string, statements: string[]) =>
+      Queries.SaveMigration(table, summary, statements),
+  },
+  /** Asks where to save a schema diagram as SVG; "" when cancelled. */
+  saveDiagram: (schema: string, svg: string) => Queries.SaveDiagram(schema, svg),
   bench: Bench,
   logs: {
     /** Reads the server's log from a cursor; the zero cursor starts near the end. */
@@ -223,6 +267,21 @@ export const api = {
     clear: () => HistorySvc.Clear(),
   },
 };
+
+/** A table's structure with its lists present. */
+export type StructColumnData = Omit<StructColumn, "keys" | "views"> & { keys: string[]; views: string[] };
+export type StructureData = Omit<TableStructure, "columns" | "indexes" | "constraints" | "triggers" | "views"> & {
+  columns: StructColumnData[];
+  indexes: StructIndex[];
+  constraints: StructConstraint[];
+  triggers: StructTrigger[];
+  views: string[];
+};
+export type PlanData = Omit<StructurePlan, "statements" | "warnings"> & { statements: string[]; warnings: string[] };
+
+function planData(p: StructurePlan): PlanData {
+  return { ...p, statements: p.statements ?? [], warnings: p.warnings ?? [] };
+}
 
 /** Calls l with each statement as history records it. */
 export function onHistoryAdded(l: (e: HistoryEntry) => void): () => void {

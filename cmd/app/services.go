@@ -231,6 +231,9 @@ func (s *ConnectionService) Disconnect(ctx context.Context, sessionID string) er
 // QueryService runs statements and serves result windows to the grid.
 type QueryService struct {
 	mgr *core.Manager
+	// history knows each session's saved connection, and so its
+	// environment.
+	history *historyRecorder
 }
 
 // Run starts sql and returns its query ID. Progress arrives as

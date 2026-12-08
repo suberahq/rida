@@ -66,7 +66,7 @@ func main() {
 		Description: "AI-native database client",
 		Services: []application.Service{
 			application.NewService(&ConnectionService{mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder}),
-			application.NewService(&QueryService{mgr: mgr}),
+			application.NewService(&QueryService{mgr: mgr, history: recorder}),
 			application.NewService(&HistoryService{h: history}),
 			application.NewService(&SavedService{s: saved}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),

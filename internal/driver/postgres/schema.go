@@ -92,7 +92,8 @@ SELECT i.indrelid::text, ic.relname, i.indisprimary, i.indisunique,
             THEN (SELECT coalesce(sum(pg_catalog.pg_relation_size(t.relid)), 0) FROM pg_catalog.pg_partition_tree(ic.oid) t)
             ELSE pg_catalog.pg_relation_size(ic.oid) END::int8,
        pg_catalog.pg_get_indexdef(i.indexrelid),
-       EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid)
+       EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid),
+       coalesce(pg_catalog.pg_stat_get_numscans(i.indexrelid), 0)
 FROM pg_catalog.pg_index i
 JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_catalog.pg_class c ON c.oid = i.indrelid` + schemaRelFilter + `
@@ -208,7 +209,7 @@ func (c *pgConn) Schema(ctx context.Context, schema string) (driver.SchemaInfo, 
 			ix  driver.IndexInfo
 			d   ddlIndex
 		)
-		if err := rows.Scan(&oid, &ix.Name, &ix.Primary, &ix.Unique, &ix.Columns, &ix.SizeBytes, &d.def, &d.backsConstraint); err != nil {
+		if err := rows.Scan(&oid, &ix.Name, &ix.Primary, &ix.Unique, &ix.Columns, &ix.SizeBytes, &d.def, &d.backsConstraint, &ix.Scans); err != nil {
 			return err
 		}
 		if p := parts[oid]; p != nil {

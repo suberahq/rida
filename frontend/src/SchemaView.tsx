@@ -1,6 +1,6 @@
 import { Clipboard } from "@wailsio/runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type DbObject, type SchemaData, type SchemaTable, type SessionInfo } from "./api";
+import { api, ObjectKind, type DbObject, type SchemaData, type SchemaTable, type SessionInfo } from "./api";
 import { fmtEstimate } from "./objects";
 import { CARD_W, edgePath, HEADER_H, layout, MAX_CARD_ROWS, ROW_H, type Box } from "./schemaLayout";
 import { SourceView } from "./TabView";
@@ -26,16 +26,21 @@ interface Props {
   objectsKey: number;
   onSchemaChange: (schema: string) => void;
   onOpen: (o: DbObject) => void;
-  /** Shows one table; a new n shows it again. */
+  /** Opens the structure editor on a table. */
+  onEditStructure: (o: DbObject) => void;
+  onToast: (text: string) => void;
+  /** Selects one table; a new n selects it again. */
   focus?: { name: string; n: number } | null;
 }
 
 const isBusy = (err: unknown) => String(err instanceof Error ? err.message : err).includes("already running");
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
- * SchemaView is the design's schema viewer: a schema's tables as a diagram
- * of foreign keys, or as lists of columns and indexes, or as DDL, with the
- * selected table's size, upkeep and structure beside it.
+ * SchemaView is the design's schema viewer: a schema's tables listed with
+ * their sizes, drawn as a diagram of foreign keys or listed by column,
+ * index or DDL, with the selected table's size, upkeep and structure
+ * beside them.
  */
 export function SchemaView(props: Props) {
   const { id, session, schema, schemas, active, busyElsewhere, objectsKey } = props;
@@ -45,24 +50,21 @@ export function SchemaView(props: Props) {
   const [readAt, setReadAt] = useState<number | null>(null);
   const [reloadN, setReloadN] = useState(0);
   const [view, setView] = useState<View>("diagram");
-  // The table the views show, with null for all of them; undefined until
-  // picked, which shows the first table.
-  const [scope, setScope] = useState<string | null | undefined>(props.focus?.name);
+  const [selected, setSelected] = useState<string | null>(props.focus?.name ?? null);
   // Set when a table is asked for, so a schema change in the same render
   // does not undo it.
   const justFocused = useRef(false);
   useEffect(() => {
     if (!props.focus) return;
-    setScope(props.focus.name);
+    setSelected(props.focus.name);
     justFocused.current = true;
   }, [props.focus?.n]);
-  // All tables: the table whose details are open.
-  const [selected, setSelected] = useState<string | null>(null);
-  // One table: whether its details are open.
-  const [details, setDetails] = useState(true);
+  // Only the selected table and those linked to it, for large schemas.
+  const [linkedOnly, setLinkedOnly] = useState(false);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [filter, setFilter] = useState("");
   const [zoom, setZoom] = useState(1);
   const [moved, setMoved] = useState<Map<string, Box>>(new Map());
-  const [copied, setCopied] = useState(false);
   const [, tick] = useState(0);
 
   // Read the schema; while another tab's query runs, wait for it.
@@ -85,24 +87,23 @@ export function SchemaView(props: Props) {
       .catch((err) => {
         if (!live) return;
         if (isBusy(err)) setTimeout(() => live && setReloadN((n) => n + 1), 200);
-        else setError(err instanceof Error ? err.message : String(err));
+        else setError(message(err));
       });
     return () => {
       live = false;
     };
   }, [session.id, schema, objectsKey, reloadN, busyElsewhere]);
 
-  // A new schema starts with its own layout, on the table asked for if any.
+  // A new schema starts afresh, on the table asked for if any.
   useEffect(() => {
-    if (!justFocused.current) setScope(undefined);
-    setSelected(null);
+    if (!justFocused.current) setSelected(null);
+    setHidden(new Set());
+    setMoved(new Map());
+    setLinkedOnly(false);
   }, [schema]);
   useEffect(() => {
     justFocused.current = false;
   });
-
-  // Each table, and all of them, start with their own layout.
-  useEffect(() => setMoved(new Map()), [schema, scope]);
 
   // Keep "read 2 min ago" current.
   useEffect(() => {
@@ -116,55 +117,89 @@ export function SchemaView(props: Props) {
     () => (info?.foreignKeys ?? []).filter((fk) => fk.refSchema === schema && byName.has(fk.refTable)),
     [info, schema, byName],
   );
-  // A table that has gone, after a refresh, falls back to the first.
-  const focus = scope === null ? null : ((scope ? byName.get(scope) : undefined) ?? tables[0] ?? null);
-  const focusName = focus?.object.name ?? null;
-  const focusFks = useMemo(
-    () => (focusName ? localFks.filter((fk) => fk.table === focusName || fk.refTable === focusName) : localFks),
-    [focusName, localFks],
-  );
-  // One table: it and the tables it is linked to, both ways.
+  const current = selected ? byName.get(selected) : undefined;
+  // What the diagram and lists show: every table not hidden, or the
+  // selected one and those linked to it.
   const shown = useMemo(() => {
-    if (!focus) return tables;
-    const names = new Set([focus.object.name]);
-    for (const fk of focusFks) names.add(fk.table).add(fk.refTable);
-    return tables.filter((t) => names.has(t.object.name));
-  }, [focus, focusFks, tables]);
-  const listed = focus ? [focus] : tables;
-  const current = focus ? (details ? focus : undefined) : selected ? byName.get(selected) : undefined;
-  const ddl = useMemo(() => listed.map((t) => t.ddl).join("\n"), [listed]);
-  const pick = (name: string | null) => {
-    setScope(name);
-    setDetails(true);
-  };
+    if (linkedOnly && current) {
+      const names = new Set([current.object.name]);
+      for (const fk of localFks)
+        if (fk.table === current.object.name || fk.refTable === current.object.name)
+          names.add(fk.table).add(fk.refTable);
+      return tables.filter((t) => names.has(t.object.name));
+    }
+    return tables.filter((t) => !hidden.has(t.object.name));
+  }, [linkedOnly, current, localFks, tables, hidden]);
+  const shownNames = useMemo(() => new Set(shown.map((t) => t.object.name)), [shown]);
+  const shownFks = useMemo(
+    () => localFks.filter((fk) => shownNames.has(fk.table) && shownNames.has(fk.refTable)),
+    [localFks, shownNames],
+  );
+  const base = useMemo(
+    () =>
+      layout(
+        new Map(shown.map((t) => [t.object.name, t.columns.length])),
+        shownFks.map((fk) => ({ from: fk.table, to: fk.refTable })),
+      ),
+    [shown, shownFks],
+  );
+  // What is shown starts with its own layout.
+  useEffect(() => setMoved(new Map()), [shownNames.size, linkedOnly]);
+  const box = (name: string) => moved.get(name) ?? base.get(name)!;
+  const ddl = useMemo(() => shown.map((t) => t.ddl).join("\n"), [shown]);
+  const totalBytes = tables.reduce((n, t) => n + t.size.totalBytes, 0);
+  const listed = tables.filter((t) => !filter || t.object.name.toLowerCase().includes(filter.toLowerCase()));
+
+  function toggleHidden(name: string) {
+    setHidden((h) => {
+      const next = new Set(h);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  async function copy(text: string, what: string) {
+    try {
+      await Clipboard.SetText(text);
+      props.onToast(`Copied ${what}`);
+    } catch (err) {
+      props.onToast(`Not copied: ${message(err)}`);
+    }
+  }
+
+  async function exportDiagram() {
+    try {
+      const svg = diagramSvg(shown, shownFks, box, current?.object.name ?? null);
+      const path = await api.saveDiagram(schema, svg);
+      if (path) props.onToast(`Saved to ${path}`);
+    } catch (err) {
+      props.onToast(`Not saved: ${message(err)}`);
+    }
+  }
 
   let body: React.ReactNode;
   if (error) body = <div className="message failed">{error}</div>;
   else if (!info)
     body = <div className="empty">{waiting ? "Waiting for the running query to finish…" : "Reading the schema…"}</div>;
   else if (tables.length === 0) body = <div className="empty">No tables in {schema}.</div>;
+  else if (shown.length === 0)
+    body = <div className="empty">Every table is hidden. Pick one on the left to show it.</div>;
   else if (view === "diagram")
     body = (
       <Diagram
         tables={shown}
-        fks={focusFks}
-        selected={focus ? focusName : selected}
-        onSelect={(name) => (focus ? name && pick(name) : setSelected(name))}
+        fks={shownFks}
+        box={box}
+        selected={selected}
+        onSelect={setSelected}
         zoom={zoom}
-        moved={moved}
-        onMove={(name, box) => setMoved((m) => new Map(m).set(name, box))}
+        onMove={(name, b) => setMoved((m) => new Map(m).set(name, b))}
       />
     );
-  else if (view === "columns")
-    body = <ColumnsList tables={listed} selected={focus ? null : selected} onSelect={setSelected} />;
-  else if (view === "indexes")
-    body =
-      focus && focus.indexes.length === 0 ? (
-        <div className="empty">{focusName} has no indexes.</div>
-      ) : (
-        <IndexesList tables={listed} selected={focus ? null : selected} onSelect={setSelected} />
-      );
-  else body = <SourceView text={ddl} label={`DDL of ${focusName ?? schema}`} />;
+  else if (view === "columns") body = <ColumnsList tables={shown} selected={selected} onSelect={setSelected} />;
+  else if (view === "indexes") body = <IndexesList tables={shown} selected={selected} onSelect={setSelected} />;
+  else body = <SourceView text={ddl} label={`DDL of ${schema}`} />;
 
   return (
     <div
@@ -174,41 +209,79 @@ export function SchemaView(props: Props) {
       aria-label="Schema"
       inert={!active}
     >
-      <div className="tab-main">
-        <div className="schema-bar">
-          <div className="segmented" role="group" aria-label="View">
-            {VIEWS.map((v) => (
-              <button key={v.view} aria-pressed={view === v.view} onClick={() => setView(v.view)}>
-                {v.label}
-              </button>
-            ))}
-          </div>
-          {schemas.length > 1 && (
+      <nav className="objects schema-nav" aria-label="Tables">
+        <div className="objects-tools">
+          <input
+            type="search"
+            placeholder="Filter tables"
+            aria-label="Filter tables"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </div>
+        <div className="group-label schema-nav-head">
+          {schemas.length > 1 ? (
             <select aria-label="Schema" value={schema} onChange={(e) => props.onSchemaChange(e.target.value)}>
               {schemas.map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
+          ) : (
+            <span>Schema · {schema}</span>
           )}
-          {info && tables.length > 0 && (
-            <select aria-label="Table" value={focusName ?? ""} onChange={(e) => pick(e.target.value || null)}>
-              <option value="">All tables</option>
-              {tables.map((t) => (
-                <option key={t.object.name} value={t.object.name}>
-                  {t.object.name}
-                </option>
-              ))}
-            </select>
-          )}
+          {info && <span>{fmtBytes(totalBytes)}</span>}
+        </div>
+        <div className="schema-nav-list">
+          {listed.map((t) => {
+            const name = t.object.name;
+            const isHidden = !shownNames.has(name);
+            return (
+              <button
+                key={name}
+                className={`objects-item${name === selected ? " selected" : ""}${isHidden ? " hidden-table" : ""}`}
+                aria-current={name === selected ? "true" : undefined}
+                onClick={() => {
+                  setSelected(name);
+                  if (hidden.has(name)) toggleHidden(name);
+                }}
+              >
+                <span className="objects-name">{name}</span>
+                <span className="m muted">{isHidden ? "hidden" : fmtBytes(t.size.totalBytes)}</span>
+              </button>
+            );
+          })}
+          {info && listed.length === 0 && <div className="objects-note">No table matches.</div>}
+        </div>
+      </nav>
+      <div className="tab-main">
+        <div className="schema-bar">
+          <div className="underline-tabs" role="tablist" aria-label="View">
+            {VIEWS.map((v) => (
+              <button key={v.view} role="tab" aria-selected={view === v.view} onClick={() => setView(v.view)}>
+                {v.label}
+              </button>
+            ))}
+          </div>
+          <div className="spacer" />
           {info && (
             <span className="muted">
-              {focus
-                ? `${plural(focus.columns.length, "column")} · ${plural(focus.indexes.length, "index", "indexes")} · ${linkText(shown.length - 1)}`
-                : `${plural(tables.length, "table")} · ${plural(localFks.length, "foreign key")}`}
+              {shown.length === tables.length
+                ? plural(tables.length, "table")
+                : `${shown.length.toLocaleString("en-US")} of ${plural(tables.length, "table")}`}{" "}
+              · {plural(shownFks.length, "foreign key")}
             </span>
           )}
-          <div className="spacer" />
-          {view === "diagram" && info && tables.length > 0 && (
+          {current && (
+            <button
+              className="btn small"
+              aria-pressed={linkedOnly}
+              onClick={() => setLinkedOnly((l) => !l)}
+              title={`Show only ${current.object.name} and the tables linked to it`}
+            >
+              Linked to {current.object.name} only
+            </button>
+          )}
+          {view === "diagram" && shown.length > 0 && (
             <>
               <button
                 className="btn small"
@@ -217,7 +290,7 @@ export function SchemaView(props: Props) {
               >
                 −
               </button>
-              <span className="muted zoom-level">{Math.round(zoom * 100)}%</span>
+              <span className="m zoom-level">{Math.round(zoom * 100)}%</span>
               <button
                 className="btn small"
                 aria-label="Zoom in"
@@ -228,21 +301,14 @@ export function SchemaView(props: Props) {
               <button className="btn small" onClick={() => setMoved(new Map())} disabled={moved.size === 0}>
                 Auto layout
               </button>
+              <button className="btn small" onClick={exportDiagram}>
+                Export diagram
+              </button>
             </>
           )}
-          {view === "ddl" && info && (
-            <button
-              className="btn small"
-              onClick={() =>
-                Clipboard.SetText(ddl)
-                  .then(() => {
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  })
-                  .catch((e) => setError(String(e)))
-              }
-            >
-              {copied ? "Copied" : focus ? "Copy DDL" : "Copy all DDL"}
+          {info && shown.length > 0 && (
+            <button className="btn small" onClick={() => copy(ddl, `the DDL of ${plural(shown.length, "table")}`)}>
+              Copy DDL
             </button>
           )}
         </div>
@@ -250,13 +316,11 @@ export function SchemaView(props: Props) {
         <div className="schema-foot muted">
           {view === "diagram" && (
             <span>
-              {focus
-                ? `${focusName} and the tables linked to it. Arrows point from a foreign key to the table it references; click a table to go to it.`
-                : "Arrows point from a foreign key to the table it references. Blue marks the selected table's links."}
+              Arrows point from a foreign key to the table it references. Drag a table by its name to move it.
             </span>
           )}
           <div className="spacer" />
-          {readAt && <span>Read {fmtAgo(new Date(readAt).toISOString())}</span>}
+          {readAt && <span>Schema read {fmtAgo(new Date(readAt).toISOString())}</span>}
           <button className="btn small" onClick={() => setReloadN((n) => n + 1)} disabled={!info && !error}>
             Refresh
           </button>
@@ -264,10 +328,16 @@ export function SchemaView(props: Props) {
       </div>
       {current && (
         <TableDetails
+          key={current.object.name}
           table={current}
-          onClose={() => (focus ? setDetails(false) : setSelected(null))}
+          hidden={!shownNames.has(current.object.name)}
+          onClose={() => setSelected(null)}
           onOpen={() => props.onOpen(current.object)}
-          onFocus={focus ? undefined : () => pick(current.object.name)}
+          onEditStructure={
+            current.object.kind === ObjectKind.KindTable ? () => props.onEditStructure(current.object) : undefined
+          }
+          onCopyDDL={() => copy(current.ddl, `the DDL of ${current.object.name}`)}
+          onToggleHidden={linkedOnly ? undefined : () => toggleHidden(current.object.name)}
         />
       )}
     </div>
@@ -279,24 +349,16 @@ interface DiagramProps {
   fks: SchemaData["foreignKeys"];
   selected: string | null;
   onSelect: (name: string | null) => void;
+  /** Where each table's card is. */
+  box: (name: string) => Box;
   zoom: number;
-  moved: Map<string, Box>;
   onMove: (name: string, box: Box) => void;
 }
 
 const MARGIN = 24;
 
 /** The diagram: cards over an SVG of arrows. Cards move by dragging their header. */
-function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: DiagramProps) {
-  const base = useMemo(
-    () =>
-      layout(
-        new Map(tables.map((t) => [t.object.name, t.columns.length])),
-        fks.map((fk) => ({ from: fk.table, to: fk.refTable })),
-      ),
-    [tables, fks],
-  );
-  const box = (name: string) => moved.get(name) ?? base.get(name)!;
+function Diagram({ tables, fks, selected, onSelect, zoom, box, onMove }: DiagramProps) {
   const drag = useRef<{
     name: string;
     x: number;
@@ -322,7 +384,6 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
       if (fk.refTable === selected) linked.add(fk.table);
     }
   }
-  const colIndex = (t: SchemaTable | undefined, col: string) => t?.columns.findIndex((c) => c.name === col) ?? -1;
 
   return (
     <div className="schema-canvas" onClick={(e) => e.target === e.currentTarget && onSelect(null)}>
@@ -358,18 +419,7 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
                 return (
                   <path
                     key={`${fk.table}.${fk.name}`}
-                    d={edgePath(
-                      from,
-                      colIndex(
-                        tables.find((t) => t.object.name === fk.table),
-                        fk.columns?.[0] ?? "",
-                      ),
-                      to,
-                      colIndex(
-                        tables.find((t) => t.object.name === fk.refTable),
-                        fk.refColumns?.[0] ?? "",
-                      ),
-                    )}
+                    d={edgeFor(tables, fk, box)}
                     className={`schema-edge${isActive ? " active" : ""}`}
                     markerEnd={`url(#arrow${isActive ? "-active" : ""})`}
                   />
@@ -436,7 +486,7 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
                     <span className="schema-col">{c.name}</span>
                     <span className="muted">
                       {c.type}
-                      {c.primaryKey ? " · pk" : c.references ? " · fk" : ""}
+                      {keyNote(c)}
                     </span>
                   </div>
                 ))}
@@ -452,6 +502,85 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
       </div>
     </div>
   );
+}
+
+type Fk = SchemaData["foreignKeys"][number];
+
+const colIndex = (t: SchemaTable | undefined, col: string) => t?.columns.findIndex((c) => c.name === col) ?? -1;
+
+/** The path of a foreign key's arrow, from its first column to the one it references. */
+function edgeFor(tables: SchemaTable[], fk: Fk, box: (name: string) => Box): string {
+  return edgePath(
+    box(fk.table),
+    colIndex(
+      tables.find((t) => t.object.name === fk.table),
+      fk.columns?.[0] ?? "",
+    ),
+    box(fk.refTable),
+    colIndex(
+      tables.find((t) => t.object.name === fk.refTable),
+      fk.refColumns?.[0] ?? "",
+    ),
+  );
+}
+
+const keyNote = (c: SchemaTable["columns"][number]) => (c.primaryKey ? " · pk" : c.references ? " · fk" : "");
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** The diagram as a standalone SVG drawing, as it is laid out now. */
+export function diagramSvg(
+  tables: SchemaTable[],
+  fks: Fk[],
+  box: (name: string) => Box,
+  selected: string | null,
+): string {
+  let w = 0;
+  let h = 0;
+  for (const t of tables) {
+    const b = box(t.object.name);
+    w = Math.max(w, b.x + b.w);
+    h = Math.max(h, b.y + b.h);
+  }
+  w += MARGIN * 2;
+  h += MARGIN * 2;
+  const out: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="JetBrains Mono, Menlo, monospace" font-size="12">`,
+    `<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6470"/></marker>` +
+      `<marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0e6ba8"/></marker></defs>`,
+    `<rect width="${w}" height="${h}" fill="#fafafb"/>`,
+    `<g transform="translate(${MARGIN} ${MARGIN})">`,
+  ];
+  for (const fk of fks) {
+    const on = selected !== null && (fk.table === selected || fk.refTable === selected);
+    out.push(
+      `<path d="${edgeFor(tables, fk, box)}" fill="none" stroke="${on ? "#0e6ba8" : "#a9b1bb"}" stroke-width="${on ? 2 : 1.3}" marker-end="url(#${on ? "b" : "a"})"/>`,
+    );
+  }
+  for (const t of tables) {
+    const name = t.object.name;
+    const b = box(name);
+    const on = name === selected;
+    const rows = t.columns.length > MAX_CARD_ROWS ? t.columns.slice(0, MAX_CARD_ROWS) : t.columns;
+    out.push(
+      `<g transform="translate(${b.x} ${b.y})"><rect width="${CARD_W}" height="${b.h}" rx="8" fill="#fff" stroke="${on ? "#0e6ba8" : "#c9ced4"}" stroke-width="${on ? 2 : 1}"/>` +
+        `<path d="M0 ${HEADER_H}H${CARD_W}" stroke="#edeff1"/>` +
+        `<text x="10" y="${HEADER_H / 2 + 4}" font-weight="600" fill="#1a1d21">${esc(name)}</text>`,
+    );
+    rows.forEach((c, i) => {
+      const y = HEADER_H + i * ROW_H + ROW_H / 2 + 4;
+      out.push(
+        `<text x="10" y="${y}" fill="#1a1d21">${esc(c.name)}</text><text x="${CARD_W - 10}" y="${y}" text-anchor="end" fill="#5b6470">${esc(c.type + keyNote(c))}</text>`,
+      );
+    });
+    if (t.columns.length > rows.length)
+      out.push(
+        `<text x="10" y="${HEADER_H + rows.length * ROW_H + ROW_H / 2 + 4}" fill="#5b6470">+${t.columns.length - rows.length} more columns</text>`,
+      );
+    out.push("</g>");
+  }
+  out.push("</g></svg>\n");
+  return out.join("\n");
 }
 
 interface ListProps {
@@ -538,107 +667,196 @@ function IndexesList({ tables, selected, onSelect }: ListProps) {
   );
 }
 
+type DetailPane = "overview" | "columns" | "indexes" | "ddl";
+
+/** A column's keys as the design's chips: PK, FK, not null. */
+function ColumnChips({ c }: { c: SchemaTable["columns"][number] }) {
+  return (
+    <>
+      {c.primaryKey && <span className="pill pk">PK</span>}
+      {c.references && <span className="pill fk">FK</span>}
+      {c.notNull && !c.primaryKey && <span className="pill">not null</span>}
+    </>
+  );
+}
+
 /** The selected table's size, upkeep and structure, as in the design. */
 function TableDetails({
   table,
+  hidden,
   onClose,
   onOpen,
-  onFocus,
+  onEditStructure,
+  onCopyDDL,
+  onToggleHidden,
 }: {
   table: SchemaTable;
+  /** Whether the diagram leaves the table out. */
+  hidden: boolean;
   onClose: () => void;
   onOpen: () => void;
-  /** Shows only this table; absent when it already is. */
-  onFocus?: () => void;
+  /** Opens the structure editor; absent for what is not a plain table. */
+  onEditStructure?: () => void;
+  onCopyDDL: () => void;
+  onToggleHidden?: () => void;
 }) {
+  const [pane, setPane] = useState<DetailPane>("overview");
   const { size, stats, object } = table;
   const rows = object.rowEstimate >= 0 ? object.rowEstimate : stats.liveRows;
   const parts = [
     { label: "Data", bytes: size.dataBytes, cls: "data" },
     { label: "Indexes", bytes: size.indexBytes, cls: "indexes" },
-    { label: "TOAST", bytes: size.toastBytes, cls: "toast" },
+    { label: "TOAST", bytes: size.toastBytes, cls: "toasted" },
   ];
   const pct = (b: number) => (size.totalBytes > 0 ? Math.round((b / size.totalBytes) * 100) : 0);
   const dead = stats.liveRows + stats.deadRows > 0 ? (stats.deadRows / (stats.liveRows + stats.deadRows)) * 100 : 0;
   const avgRow = rows > 0 ? Math.round(size.dataBytes / rows) : 0;
   const upkeep = [
-    avgRow > 0 && `Avg row ${fmtBytes(avgRow)}`,
-    `dead rows ${dead < 0.1 && dead > 0 ? "<0.1" : dead.toFixed(1)}%`,
+    `Dead rows ${dead < 0.1 && dead > 0 ? "<0.1" : dead.toFixed(1)}%`,
     stats.lastVacuum ? `last vacuum ${fmtAgo(stats.lastVacuum)}` : "never vacuumed",
-  ].filter(Boolean);
+  ];
+  const biggest = Math.max(1, ...table.indexes.map((ix) => ix.sizeBytes));
+  const kind = object.kind === ObjectKind.KindTable ? "table" : object.kind;
 
   return (
-    <aside className="row-details" aria-label="Table details">
-      <div className="row-details-head">
-        <div style={{ minWidth: 0 }}>
-          <h2 className="row-details-title">{object.name}</h2>
-          <div className="muted">{rows >= 0 ? `about ${fmtEstimate(rows)} rows` : "row count unknown"}</div>
-        </div>
+    <aside className="table-details" aria-label="Table details">
+      <div className="table-details-head">
+        <h2 className="m">{object.name}</h2>
+        <span className="pill">{kind}</span>
+        <div className="spacer" />
+        <button className="btn small" onClick={onOpen}>
+          Open data
+        </button>
         <button className="btn icon" onClick={onClose} aria-label="Close table details" title="Close">
           ×
         </button>
       </div>
-      <section className="row-refs">
-        <h3>Storage · {fmtBytes(size.totalBytes)}</h3>
-        <div
-          className="storage-bar"
-          role="img"
-          aria-label={parts.map((p) => `${p.label} ${fmtBytes(p.bytes)}`).join(", ")}
-        >
-          {parts.map((p) =>
-            p.bytes > 0 ? <span key={p.cls} className={p.cls} style={{ flexGrow: p.bytes }} /> : null,
-          )}
-        </div>
-        <ul className="storage-legend">
-          {parts.map((p) => (
-            <li key={p.cls}>
-              <span className={`swatch ${p.cls}`} aria-hidden="true" />
-              {p.label}
-              <span className="muted">
-                {" "}
-                {fmtBytes(p.bytes)} · {pct(p.bytes)}%
-              </span>
-            </li>
-          ))}
-        </ul>
-        <div className="muted">{upkeep.join(" · ")}</div>
-      </section>
-      <section className="row-refs">
-        <h3>Columns</h3>
-        <ul className="m detail-list">
-          {table.columns.map((c) => (
-            <li key={c.name}>
-              {c.name}
-              <span className="muted">
-                {" "}
-                {c.type}
-                {c.primaryKey && " · pk"}
-                {c.references && " · fk"}
-                {c.notNull && !c.primaryKey && " · not null"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      {(table.indexes ?? []).length > 0 && (
-        <section className="row-refs">
-          <h3>Indexes · {fmtBytes(size.indexBytes)}</h3>
-          <ul className="m detail-list">
-            {table.indexes.map((ix) => (
-              <li key={ix.name}>
-                {ix.name} ({(ix.columns ?? []).join(", ")})<span className="muted"> {fmtBytes(ix.sizeBytes)}</span>
-              </li>
+      <div className="underline-tabs small" role="tablist" aria-label="Table details">
+        {(["overview", "columns", "indexes", "ddl"] as DetailPane[]).map((p) => (
+          <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)}>
+            {p === "ddl" ? "DDL" : p[0].toUpperCase() + p.slice(1)}
+          </button>
+        ))}
+      </div>
+      <div className="table-details-body">
+        {pane === "overview" && (
+          <>
+            <div className="stat-tiles">
+              <div className="stat-tile">
+                <b>{rows >= 0 ? fmtEstimate(rows) : "?"}</b>
+                <span className="muted">rows{object.rowEstimate >= 0 ? ", about" : ""}</span>
+              </div>
+              <div className="stat-tile">
+                <b>{fmtBytes(size.totalBytes)}</b>
+                <span className="muted">total size</span>
+              </div>
+              <div className="stat-tile">
+                <b>{avgRow > 0 ? fmtBytes(avgRow) : "–"}</b>
+                <span className="muted">avg row</span>
+              </div>
+            </div>
+            <section className="detail-card">
+              <div className="detail-card-head">
+                <h3>Storage</h3>
+                <span className="muted">{fmtBytes(size.totalBytes)}</span>
+              </div>
+              <div
+                className="storage-bar"
+                role="img"
+                aria-label={parts.map((p) => `${p.label} ${fmtBytes(p.bytes)}`).join(", ")}
+              >
+                {parts.map((p) =>
+                  p.bytes > 0 ? <span key={p.cls} className={p.cls} style={{ flexGrow: p.bytes }} /> : null,
+                )}
+              </div>
+              <ul className="storage-legend">
+                {parts.map((p) => (
+                  <li key={p.cls}>
+                    <span className={`swatch ${p.cls}`} aria-hidden="true" />
+                    {p.label}
+                    <span className="m muted">
+                      {" "}
+                      {fmtBytes(p.bytes)} · {pct(p.bytes)}%
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="muted detail-card-foot">{upkeep.join(" · ")}</div>
+            </section>
+            <section className="detail-card">
+              <div className="detail-card-head">
+                <h3>Columns</h3>
+                <span className="muted">{table.columns.length}</span>
+              </div>
+              {table.columns.map((c) => (
+                <div key={c.name} className="detail-row m">
+                  <span className="detail-row-name">
+                    <span className="strong">{c.name}</span>
+                    <ColumnChips c={c} />
+                  </span>
+                  <span className="muted">{c.type}</span>
+                </div>
+              ))}
+            </section>
+            {table.indexes.length > 0 && (
+              <section className="detail-card">
+                <div className="detail-card-head">
+                  <h3>Indexes</h3>
+                  <span className="muted">{fmtBytes(size.indexBytes)}</span>
+                </div>
+                {table.indexes.map((ix) => (
+                  <IndexRow key={ix.name} ix={ix} biggest={biggest} />
+                ))}
+              </section>
+            )}
+          </>
+        )}
+        {pane === "columns" && (
+          <section className="detail-card">
+            {table.columns.map((c) => (
+              <div key={c.name} className="detail-row m">
+                <span className="detail-row-name">
+                  <span className="strong">{c.name}</span>
+                  <ColumnChips c={c} />
+                </span>
+                <span className="muted">
+                  {c.type}
+                  {c.references && (
+                    <>
+                      <br />→ {c.references.schema === object.schema ? "" : c.references.schema + "."}
+                      {c.references.table}.{c.references.column}
+                    </>
+                  )}
+                </span>
+              </div>
             ))}
-          </ul>
-        </section>
-      )}
-      <div className="details-actions">
-        <button className="btn" onClick={onOpen}>
-          Open data
+          </section>
+        )}
+        {pane === "indexes" &&
+          (table.indexes.length === 0 ? (
+            <div className="muted">{object.name} has no indexes.</div>
+          ) : (
+            <section className="detail-card">
+              {table.indexes.map((ix) => (
+                <IndexRow key={ix.name} ix={ix} biggest={biggest} />
+              ))}
+            </section>
+          ))}
+        {pane === "ddl" && <SourceView text={table.ddl} label={`DDL of ${object.name}`} />}
+      </div>
+      <div className="table-details-foot">
+        {onEditStructure && (
+          <button className="btn small" onClick={onEditStructure}>
+            Edit structure
+          </button>
+        )}
+        <button className="btn small" onClick={onCopyDDL}>
+          Copy DDL
         </button>
-        {onFocus && (
-          <button className="btn" onClick={onFocus}>
-            Show this table only
+        <div className="spacer" />
+        {onToggleHidden && (
+          <button className="btn small" onClick={onToggleHidden}>
+            {hidden ? "Show in diagram" : "Hide from diagram"}
           </button>
         )}
       </div>
@@ -646,12 +864,32 @@ function TableDetails({
   );
 }
 
-function plural(n: number, word: string, words = word + "s"): string {
-  return `${n.toLocaleString("en-US")} ${n === 1 ? word : words}`;
+/** An index with its size against the table's largest, and how often it is read. */
+function IndexRow({ ix, biggest }: { ix: SchemaTable["indexes"][number]; biggest: number }) {
+  const kind = ix.primary ? "primary key" : ix.unique ? "unique" : "";
+  return (
+    <div className="index-row">
+      <div className="index-row-line">
+        <span className="m strong index-name" title={ix.name}>
+          {ix.name}
+        </span>
+        <span className="m">{fmtBytes(ix.sizeBytes)}</span>
+      </div>
+      <div className="index-bar" aria-hidden="true">
+        <span style={{ width: `${Math.max(2, Math.round((ix.sizeBytes / biggest) * 100))}%` }} />
+      </div>
+      <div className="index-row-line muted">
+        <span className="m">
+          ({ix.columns.join(", ")}){kind && ` · ${kind}`}
+        </span>
+        <span>{ix.scans === 0 ? "Not used yet" : `${plural(ix.scans, "scan")}`}</span>
+      </div>
+    </div>
+  );
 }
 
-function linkText(n: number): string {
-  return n === 0 ? "no linked tables" : `linked to ${plural(n, "table")}`;
+function plural(n: number, word: string, words = word + "s"): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? word : words}`;
 }
 
 const round1 = (z: number) => Math.round(z * 10) / 10;

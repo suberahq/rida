@@ -29,6 +29,9 @@ type IndexInfo struct {
 	Primary   bool     `json:"primary"`
 	Unique    bool     `json:"unique"`
 	SizeBytes int64    `json:"sizeBytes"`
+	// Scans counts the times the index was read since the server's
+	// statistics were last reset.
+	Scans int64 `json:"scans"`
 }
 
 // TableSize splits a table's disk use. For a partitioned table it adds up

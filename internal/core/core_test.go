@@ -71,6 +71,22 @@ func (c *fakeConn) Routine(_ context.Context, o driver.Object) (driver.RoutineIn
 func (c *fakeConn) TryRoutine(_ context.Context, o driver.Object, args []*string, maxRows int) (driver.TryResult, error) {
 	return driver.TryResult{Columns: []driver.Column{{Name: o.Name}}, Rows: [][]*string{args}, Truncated: maxRows < 1}, nil
 }
+func (c *fakeConn) Structure(_ context.Context, o driver.Object) (driver.TableStructure, error) {
+	return driver.TableStructure{Columns: []driver.StructColumn{{Name: "id", Type: "bigint"}}}, nil
+}
+func (c *fakeConn) PlanStructure(_ context.Context, o driver.Object, ch []driver.ColumnChange) (driver.StructurePlan, error) {
+	if len(ch) == 0 {
+		return driver.StructurePlan{}, driver.ErrNoChanges
+	}
+	return driver.StructurePlan{Statements: []string{"ALTER TABLE " + o.Name + " ADD COLUMN " + ch[0].NewName + " text;"}}, nil
+}
+func (c *fakeConn) ApplyStructure(ctx context.Context, o driver.Object, ch []driver.ColumnChange, _ time.Duration) (driver.StructurePlan, error) {
+	p, err := c.PlanStructure(ctx, o, ch)
+	if err == nil && ch[0].NewName == "busy" {
+		err = driver.ErrTableBusy
+	}
+	return p, err
+}
 func (c *fakeConn) ServerLog(_ context.Context, cur driver.LogCursor, maxBytes int64) (driver.LogChunk, error) {
 	return driver.LogChunk{
 		Lines: []driver.LogLine{{Level: "LOG", Message: fmt.Sprintf("read %d from %d", maxBytes, cur.Offset)}},
@@ -517,4 +533,41 @@ func TestRoutineAndTry(t *testing.T) {
 	}
 	m.Cancel(qid)
 	log.wait(t)
+}
+
+func TestApplyStructureRecords(t *testing.T) {
+	ends := make(chan QueryEnd, 4)
+	m := NewManager(Options{OnQueryEnd: func(e QueryEnd) { ends <- e }, SpoolDir: t.TempDir()})
+	t.Cleanup(func() { m.Shutdown(context.Background()) })
+	info, err := m.Connect(context.Background(), "fake", driver.ConnConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := driver.Object{Schema: "public", Name: "orders", Kind: driver.KindTable, Ref: "1"}
+	if _, err := m.ApplyStructure(context.Background(), info.ID, table, []driver.ColumnChange{{NewName: "notes"}}); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-ends; e.SQL != "ALTER TABLE orders ADD COLUMN notes text;" || e.Progress.State != StateDone || e.Progress.Tag != "ALTER TABLE" {
+		t.Fatalf("applied = %+v", e)
+	}
+	if _, err := m.ApplyStructure(context.Background(), info.ID, table, []driver.ColumnChange{{NewName: "busy"}}); !errors.Is(err, driver.ErrTableBusy) {
+		t.Fatalf("busy = %v", err)
+	}
+	if e := <-ends; e.Progress.State != StateFailed || e.Progress.Error == "" {
+		t.Fatalf("busy = %+v", e)
+	}
+	// Nothing to change ran nothing, so nothing is recorded.
+	if _, err := m.ApplyStructure(context.Background(), info.ID, table, nil); !errors.Is(err, driver.ErrNoChanges) {
+		t.Fatalf("no changes = %v", err)
+	}
+	view := table
+	view.Kind = driver.KindView
+	if _, err := m.ApplyStructure(context.Background(), info.ID, view, []driver.ColumnChange{{NewName: "x"}}); err == nil {
+		t.Error("changed a view's structure")
+	}
+	select {
+	case e := <-ends:
+		t.Fatalf("unexpected record %+v", e)
+	case <-time.After(50 * time.Millisecond):
+	}
 }

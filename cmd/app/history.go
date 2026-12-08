@@ -46,6 +46,17 @@ func (r *historyRecorder) track(sessionID string, c store.Connection) {
 	r.mu.Unlock()
 }
 
+// connection is the saved connection behind a session.
+func (r *historyRecorder) connection(sessionID string) (store.Connection, bool) {
+	if r == nil {
+		return store.Connection{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.sessions[sessionID]
+	return c, ok
+}
+
 func (r *historyRecorder) record(q core.QueryEnd) {
 	r.mu.Lock()
 	c, ok := r.sessions[q.SessionID]

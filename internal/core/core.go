@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -394,6 +395,60 @@ func (m *Manager) TryRoutine(ctx context.Context, sessionID string, o driver.Obj
 		return err
 	})
 	return res, err
+}
+
+// Structure describes a table for the structure editor.
+func (m *Manager) Structure(ctx context.Context, sessionID string, o driver.Object) (driver.TableStructure, error) {
+	if o.Kind != driver.KindTable {
+		return driver.TableStructure{}, errors.New("structure: not a table")
+	}
+	var st driver.TableStructure
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		st, err = c.Structure(ctx, o)
+		return err
+	})
+	return st, err
+}
+
+// PlanStructure says what applying column changes to a table would run,
+// and what it would cost; it changes nothing.
+func (m *Manager) PlanStructure(ctx context.Context, sessionID string, o driver.Object, changes []driver.ColumnChange) (driver.StructurePlan, error) {
+	if o.Kind != driver.KindTable {
+		return driver.StructurePlan{}, errors.New("structure: not a table")
+	}
+	var p driver.StructurePlan
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		p, err = c.PlanStructure(ctx, o, changes)
+		return err
+	})
+	return p, err
+}
+
+// StructureLockWait is how long applying a structure change waits for
+// other sessions to let go of the table before giving up.
+const StructureLockWait = 3 * time.Second
+
+// ApplyStructure makes column changes to a table in one transaction. What
+// ran is passed to OnQueryEnd like a statement from Run, so it is in the
+// history whether it worked or not.
+func (m *Manager) ApplyStructure(ctx context.Context, sessionID string, o driver.Object, changes []driver.ColumnChange) (driver.StructurePlan, error) {
+	if o.Kind != driver.KindTable {
+		return driver.StructurePlan{}, errors.New("structure: not a table")
+	}
+	var p driver.StructurePlan
+	started := time.Now()
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		p, err = c.ApplyStructure(ctx, o, changes, StructureLockWait)
+		return err
+	})
+	if len(p.Statements) > 0 && !errors.Is(err, driver.ErrInTransaction) && !errors.Is(err, driver.ErrNoChanges) {
+		pr := Progress{QueryID: newID(), State: StateDone, Tag: "ALTER TABLE", ElapsedMs: float64(time.Since(started).Microseconds()) / 1000}
+		if err != nil {
+			pr.State, pr.Tag, pr.Error = StateFailed, "", err.Error()
+		}
+		m.opts.OnQueryEnd(QueryEnd{SessionID: sessionID, SQL: strings.Join(p.Statements, "\n"), Started: started, Progress: pr})
+	}
+	return p, err
 }
 
 // MaxLogRead caps how much of the server log one ServerLog call reads.

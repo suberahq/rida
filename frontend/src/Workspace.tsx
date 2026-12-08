@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import {
   api,
   FilterOp,
+  ObjectKind,
   type ColumnRef,
   type DbObject,
   type Environment,
@@ -23,6 +24,7 @@ import { SavedEditor, SavedView } from "./SavedView";
 import { isRoutine, sameObject } from "./objects";
 import type { RefLink } from "./referencedBy";
 import { SchemaView } from "./SchemaView";
+import { StructureView } from "./StructureView";
 import { MOD, TabView, tabTitle, type SavedTabRef, type TabHandle, type TabSpec } from "./TabView";
 
 interface Props {
@@ -79,6 +81,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
     name: string;
     n: number;
   } | null>(null);
+  // The table the structure editor shows, over the schema page.
+  const [structure, setStructure] = useState<DbObject | null>(null);
   const [saved, setSaved] = useState<SavedQueries | null>(null);
   const [savedError, setSavedError] = useState("");
   const [savedSelect, setSavedSelect] = useState<{
@@ -130,6 +134,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       if (latest) setActiveId(latest);
       else if (s === "query") newQuery();
     }
+    // Schema again, from the structure editor, goes back to the diagram.
+    if (s === "schema" && section === "schema") setStructure(null);
     setSection(s);
   }
 
@@ -210,13 +216,24 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
     }
   }
 
-  /** Shows the schema viewer, on the active table when there is one. */
+  /**
+   * Shows the structure editor for the active table; for a view, or with
+   * no table open, the schema viewer.
+   */
   function showStructure() {
     if (activeObject && !isRoutine(activeObject)) {
       setSchema(activeObject.schema);
       setSchemaFocus((f) => ({ name: activeObject.name, n: (f?.n ?? 0) + 1 }));
     }
+    setStructure(activeObject?.kind === ObjectKind.KindTable ? activeObject : null);
     setSection("schema");
+  }
+
+  /** Opens a table's data, as the sidebar lists it. */
+  function openData(o: DbObject) {
+    const listed = objectsRef.current.find((x) => sameObject(x, o));
+    openObject(listed ?? o);
+    setSection("tables");
   }
 
   /** Closes a tab, showing its neighbour: the one to the right, else the left. */
@@ -498,16 +515,28 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               session={session}
               schema={schema}
               schemas={schemas}
-              active={section === "schema"}
+              active={section === "schema" && !structure}
               busyElsewhere={busy}
               objectsKey={objectsKey}
               focus={schemaFocus}
               onSchemaChange={setSchema}
-              onOpen={(o) => {
-                const listed = objectsRef.current.find((x) => sameObject(x, o));
-                openObject(listed ?? o);
-                setSection("tables");
-              }}
+              onOpen={openData}
+              onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
+              onToast={setToast}
+            />
+          )}
+          {showObjects && structure && (
+            <StructureView
+              key={`${structure.schema}.${structure.name}`}
+              session={session}
+              table={structure}
+              active={section === "schema"}
+              environment={environment}
+              busyElsewhere={busy}
+              onBack={() => setStructure(null)}
+              onOpenData={() => openData(structure)}
+              onChanged={() => setObjectsKey((k) => k + 1)}
+              onToast={setToast}
             />
           )}
           <HistoryView

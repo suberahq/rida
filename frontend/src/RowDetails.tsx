@@ -1,3 +1,5 @@
+import { Clipboard } from "@wailsio/runtime";
+import { useState } from "react";
 import type { Column, ColumnRef, DbObject, Row, TableColumn } from "./api";
 import { countText, type RefLink } from "./referencedBy";
 
@@ -24,10 +26,12 @@ interface Props {
   onOpenReferencing?: (link: RefLink) => void;
 }
 
+type Pane = "details" | "related";
+
 /**
- * RowDetails shows one row as a list of fields, as in the design's table
- * browser: full values, the primary key marked and foreign keys pointing
- * at the table they reference.
+ * RowDetails shows one row as in the design's table browser: each field
+ * with its type and full value, foreign keys leading to the row they point
+ * at, and the rows elsewhere that point here.
  */
 export function RowDetails({
   row,
@@ -39,86 +43,139 @@ export function RowDetails({
   referencedBy,
   onOpenReferencing,
 }: Props) {
+  const [pane, setPane] = useState<Pane>("details");
+  const [copied, setCopied] = useState("");
   const byName = new Map((tableColumns ?? []).map((c) => [c.name, c]));
   const keyCols = (tableColumns ?? []).filter((c) => c.primaryKey);
   const title = rowTitle(row, columns, keyCols);
+  const related = referencedBy ?? [];
+
+  async function copy(what: string, text: string) {
+    try {
+      await Clipboard.SetText(text);
+      setCopied(what);
+    } catch {
+      setCopied("");
+    }
+    setTimeout(() => setCopied(""), 1500);
+  }
 
   return (
-    <aside className="row-details" aria-label="Row details">
-      <div className="row-details-head">
-        <div style={{ minWidth: 0 }}>
-          <h2 className="row-details-title m" title={title}>
-            {title}
-          </h2>
-          <div className="muted">{table ? table.name : "Query result"}</div>
-        </div>
+    <aside className="row-panel" aria-label="Row details">
+      <div className="row-panel-head">
+        <h2 className="row-panel-title" title={title}>
+          {title}
+        </h2>
+        <span className="pill m">{table ? table.name : "query result"}</span>
+        <div className="spacer" />
         <button className="btn icon" onClick={onClose} aria-label="Close row details" title="Close">
           ×
         </button>
       </div>
-      <dl className="row-fields">
-        {columns.map((col, i) => {
-          const v = row.values[i];
-          const tc = byName.get(col.name);
-          const ref = tc?.references;
+      {table && (
+        <div className="underline-tabs small" role="tablist" aria-label="Row">
+          <button role="tab" aria-selected={pane === "details"} onClick={() => setPane("details")}>
+            Details
+          </button>
+          <button role="tab" aria-selected={pane === "related"} onClick={() => setPane("related")}>
+            Related{referencedBy ? ` · ${related.length}` : ""}
+          </button>
+        </div>
+      )}
+      <div className="row-panel-body">
+        {pane === "details" ? (
+          <>
+            <dl className="row-fields">
+              {columns.map((col, i) => {
+                const v = row.values[i];
+                const tc = byName.get(col.name);
+                const ref = tc?.references;
+                return (
+                  <div key={i} className="row-field">
+                    <dt>
+                      <span className="m strong">{col.name}</span>
+                      <span className="m muted">
+                        {col.type}
+                        {tc?.primaryKey && " · pk"}
+                        {ref && " · fk"}
+                      </span>
+                    </dt>
+                    <dd className={v === null ? "m grid-null" : "m"}>
+                      {v === null ? (
+                        "NULL"
+                      ) : ref && onFollow ? (
+                        <button
+                          className="row-ref-link m"
+                          title={`Open ${ref.schema}.${ref.table} where ${ref.column} = ${v}`}
+                          onClick={() => onFollow(ref, v)}
+                        >
+                          {v} <span aria-hidden="true">→</span> {ref.table}
+                        </button>
+                      ) : (
+                        v
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+            {related.length > 0 && (
+              <RelatedList links={related} onOpen={onOpenReferencing} title="Rows that point here" />
+            )}
+          </>
+        ) : referencedBy === null || referencedBy === undefined ? (
+          <div className="muted">Looking for rows that point here…</div>
+        ) : related.length === 0 ? (
+          <div className="muted">No other table has a foreign key to {table?.name ?? "this table"}.</div>
+        ) : (
+          <RelatedList links={related} onOpen={onOpenReferencing} title="Rows that point here" />
+        )}
+      </div>
+      <div className="row-panel-foot">
+        <button className="btn small" onClick={() => copy("json", rowJson(columns, row.values))}>
+          {copied === "json" ? "Copied" : "Copy as JSON"}
+        </button>
+        {table && (
+          <button className="btn small" onClick={() => copy("insert", rowInsert(table, columns, row.values))}>
+            {copied === "insert" ? "Copied" : "Copy as INSERT"}
+          </button>
+        )}
+        <div className="spacer" />
+        <span className="muted">↑ ↓ move between rows</span>
+      </div>
+    </aside>
+  );
+}
+
+function RelatedList({ links, onOpen, title }: { links: RefLink[]; onOpen?: (l: RefLink) => void; title: string }) {
+  return (
+    <section className="row-refs" aria-label={title}>
+      <h3>{title}</h3>
+      <ul>
+        {links.map((l) => {
+          const count = countText(l.count);
+          // The same table twice (created_by, approved_by) needs its columns.
+          const twice = links.filter((o) => o.ref.schema === l.ref.schema && o.ref.table === l.ref.table).length > 1;
+          const name = twice ? `${l.ref.table} (${(l.ref.columns ?? []).join(", ")})` : l.ref.table;
           return (
-            <div key={i} className="row-field">
-              <dt className="m">
-                {col.name}
+            <li key={`${l.ref.schema}.${l.ref.table}.${l.ref.name}`}>
+              <button
+                className={`row-ref-item${l.count === 0 ? " none" : ""}`}
+                onClick={() => onOpen?.(l)}
+                disabled={!onOpen}
+                title={`Open ${l.ref.schema}.${l.ref.table} where ${l.filters.map((f) => `${f.column} = ${f.value}`).join(" and ")}`}
+              >
+                <span className="m">{name}</span>
                 <span className="muted">
-                  {" "}
-                  {col.type}
-                  {tc?.primaryKey && " · pk"}
-                  {ref && " · fk"}
+                  {count}
+                  <span aria-hidden="true"> ›</span>
                 </span>
-              </dt>
-              <dd className={v === null ? "m grid-null" : "m"}>
-                {v === null ? "NULL" : v}
-                {ref && v !== null && (
-                  <>
-                    {" "}
-                    <button
-                      className="row-ref-link"
-                      title={`Open ${ref.schema}.${ref.table} where ${ref.column} = ${v}`}
-                      onClick={() => onFollow?.(ref, v)}
-                      disabled={!onFollow}
-                    >
-                      → {ref.table}
-                    </button>
-                  </>
-                )}
-              </dd>
-            </div>
+              </button>
+            </li>
           );
         })}
-      </dl>
-      {referencedBy && referencedBy.length > 0 && (
-        <section className="row-refs" aria-label="Referenced by">
-          <h3>Referenced by</h3>
-          <ul>
-            {referencedBy.map((l) => {
-              const count = countText(l.count);
-              // The same table twice (created_by, approved_by) needs its columns.
-              const twice = referencedBy.filter((o) => o.ref.schema === l.ref.schema && o.ref.table === l.ref.table).length > 1;
-              const name = twice ? `${l.ref.table} (${(l.ref.columns ?? []).join(", ")})` : l.ref.table;
-              return (
-                <li key={`${l.ref.schema}.${l.ref.table}.${l.ref.name}`}>
-                  <button
-                    className={`row-ref-link${l.count === 0 ? " none" : ""}`}
-                    onClick={() => onOpenReferencing?.(l)}
-                    disabled={!onOpenReferencing}
-                    title={`Open ${l.ref.schema}.${l.ref.table} where ${l.filters.map((f) => `${f.column} = ${f.value}`).join(" and ")}`}
-                  >
-                    {name}
-                    {count && <span className="muted"> · {count}</span>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-    </aside>
+      </ul>
+    </section>
   );
 }
 
@@ -132,4 +189,37 @@ export function rowTitle(row: PickedRow, columns: Column[], keyCols: TableColumn
     if (parts.every((p) => p !== undefined && p !== null)) return `Row ${parts.join(", ")}`;
   }
   return `Row ${(row.index + 1).toLocaleString("en-US")}`;
+}
+
+/** The row as a JSON object of its text values, null for NULL. */
+export function rowJson(columns: Column[], values: Row): string {
+  const o: Record<string, string | null> = {};
+  columns.forEach((c, i) => (o[c.name] = values[i] ?? null));
+  return JSON.stringify(o, null, 2);
+}
+
+const plainIdent = /^[a-z_][a-z0-9_]*$/;
+/** PostgreSQL's reserved words, which are quoted even when lower case. */
+const RESERVED = new Set(
+  `all analyse analyze and any array as asc asymmetric authorization binary both case cast check collate collation
+  column concurrently constraint create cross current_catalog current_date current_role current_schema current_time
+  current_timestamp current_user default deferrable desc distinct do else end except false fetch for foreign freeze
+  from full grant group having ilike in initially inner intersect into is isnull join lateral leading left like limit
+  localtime localtimestamp natural not notnull null offset on only or order outer overlaps placing primary references
+  returning right select session_user similar some symmetric system_user table tablesample then to trailing true
+  union unique user using variadic verbose when where window with`.split(/\s+/),
+);
+const quoteIdent = (s: string) => (plainIdent.test(s) && !RESERVED.has(s) ? s : `"${s.replace(/"/g, '""')}"`);
+const quoteLiteral = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/**
+ * The row as an INSERT into its table. Values are quoted literals, which
+ * PostgreSQL casts to each column's type; NULL stays NULL.
+ */
+export function rowInsert(table: DbObject, columns: Column[], values: Row): string {
+  const cols = columns.map((c) => quoteIdent(c.name)).join(", ");
+  const vals = columns
+    .map((_, i) => (values[i] === null || values[i] === undefined ? "NULL" : quoteLiteral(values[i]!)))
+    .join(", ");
+  return `INSERT INTO ${quoteIdent(table.schema)}.${quoteIdent(table.name)} (${cols})\nVALUES (${vals});\n`;
 }

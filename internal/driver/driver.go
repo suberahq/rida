@@ -9,6 +9,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ConnConfig holds what is needed to open a connection. Password is filled in
@@ -40,6 +41,8 @@ type Capabilities struct {
 	// ServerLog is true when ServerLog can read the server's log, given
 	// the server is set up for it and the user is allowed.
 	ServerLog bool
+	// EditStructure is true when PlanStructure and ApplyStructure work.
+	EditStructure bool
 }
 
 // Driver is one database engine.
@@ -166,6 +169,16 @@ type Conn interface {
 	// ErrInTransaction inside a transaction and ErrNotCallable for a
 	// routine RoutineInfo.Callable says cannot run.
 	TryRoutine(ctx context.Context, o Object, args []*string, maxRows int) (TryResult, error)
+	// Structure describes a table from Objects for the structure editor.
+	Structure(ctx context.Context, o Object) (TableStructure, error)
+	// PlanStructure turns column changes to the table o into the
+	// statements that make them, with what they cost; it changes nothing.
+	// It returns ErrNoChanges when the changes change nothing.
+	PlanStructure(ctx context.Context, o Object, changes []ColumnChange) (StructurePlan, error)
+	// ApplyStructure runs the plan for changes in one transaction, all or
+	// nothing. It waits at most lockWait for the table, then returns
+	// ErrTableBusy; inside a transaction it returns ErrInTransaction.
+	ApplyStructure(ctx context.Context, o Object, changes []ColumnChange, lockWait time.Duration) (StructurePlan, error)
 	// IsClosed reports whether the connection is lost and must be reopened.
 	IsClosed() bool
 	Close(ctx context.Context) error

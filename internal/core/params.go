@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/suberahq/rida/internal/driver"
@@ -138,13 +137,9 @@ func Params(sql string) []string {
 	return names
 }
 
-// typeName is what a parameter's declared type may look like: a name of
-// words, an optional precision and array brackets ("int", "numeric(12,2)",
-// "timestamp with time zone", "text[]"), and nothing that ends the cast.
-var typeName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_ .]*(\(\s*\d+\s*(,\s*\d+\s*)?\))?(\[\])*$`)
-
-// ValidType reports whether typ may be used as a parameter's type.
-func ValidType(typ string) bool { return typ == "" || typeName.MatchString(typ) }
+// ValidType reports whether typ may be used as a parameter's type; empty
+// leaves the type to the database.
+func ValidType(typ string) bool { return typ == "" || driver.ValidTypeName(typ) }
 
 // BindParams replaces each :name in sql with the dialect's placeholder,
 // read as types[name] when that is set, and returns the values in
