@@ -11,7 +11,7 @@ import {
   type SentRequestData,
 } from "./api";
 import { newTile } from "./BoardsView";
-import { BarList, ColumnChart, formatNumber, LineChart, pointsFrom, shapeOf, toNumber } from "./Charts";
+import { BarList, chartData, ColumnChart, formatNumber, LineChart, pointsOf, shapeOf, toNumber } from "./Charts";
 import { SqlCode } from "./SqlCode";
 import { StatePanel } from "./States";
 
@@ -544,10 +544,10 @@ function Step({ item, onOpenSql, onToast, onSaved }: ItemProps) {
 
 /** Rows a step read: a chart when they have that shape, else a table, with a switch. */
 function Result({ item }: { item: ChatItemData }) {
-  const shape = shapeOf(item.columns.length, item.rows);
-  const chartable = shape !== "table";
+  const shape = shapeOf(item.columns, item.rows);
   const [table, setTable] = useState(false);
-  const points = chartable && shape !== "number" ? pointsFrom(item.rows) : [];
+  const data = shape !== "table" && shape !== "number" ? chartData(item.columns, item.rows) : null;
+  const chartable = shape === "number" || data !== null;
   const label = item.summary || "Result";
   let chart: React.ReactNode = null;
   if (shape === "number") {
@@ -558,9 +558,9 @@ function Result({ item }: { item: ChatItemData }) {
         <span className="muted">{item.columns[0]}</span>
       </div>
     );
-  } else if (shape === "line") chart = <LineChart points={points} label={label} height={170} />;
-  else if (shape === "bars") chart = <ColumnChart points={points} label={label} height={170} />;
-  else if (shape === "list") chart = <BarList points={points} />;
+  } else if (data && shape === "line") chart = <LineChart data={data} label={label} height={170} />;
+  else if (data && shape === "bars") chart = <ColumnChart data={data} label={label} height={170} />;
+  else if (data && shape === "list") chart = <BarList points={pointsOf(data)} />;
   return (
     <div className="ask-result">
       {chartable && shape !== "number" && (

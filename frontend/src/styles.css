@@ -1768,6 +1768,13 @@ button.link:hover {
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
+}
+/* Below the header: the rail, then the page. */
+.app-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 .rail {
   flex: 0 0 68px;
@@ -5924,6 +5931,7 @@ button.ask-step-head:hover {
   border: 1px solid var(--border);
   box-shadow: 0 4px 14px rgba(16, 24, 40, 0.14);
   white-space: nowrap;
+  width: max-content;
   z-index: 2;
 }
 .chart-tip-value {
@@ -6388,4 +6396,108 @@ html.resizing-row * {
   .resize-handle.gap {
     display: none;
   }
+}
+
+/* Window chrome. On macOS the header is the title bar: the window buttons
+   sit at its start, and its empty parts drag the window. Windows and Linux
+   keep the system's title bar above it. */
+.titlebar-strip {
+  display: none;
+}
+[data-platform="mac"] .titlebar {
+  --wails-draggable: drag;
+  min-height: 52px;
+  padding-left: 86px;
+}
+[data-platform="mac"] .titlebar :is(button, a, input, select, textarea, label, .command-bar, .conn-menu) {
+  --wails-draggable: no-drag;
+}
+[data-platform="mac"] .titlebar-strip {
+  display: block;
+  flex: 0 0 auto;
+  min-height: 50px;
+  padding: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+[data-platform="mac"][data-fullscreen] .titlebar {
+  padding-left: 14px;
+}
+[data-platform="mac"][data-fullscreen] .titlebar-strip {
+  display: none;
+}
+@media (max-width: 900px) {
+  [data-platform="mac"] .titlebar:not(.titlebar-strip) {
+    padding-left: 82px;
+  }
+}
+
+/* Chart series, in a fixed order: the eight categorical slots, checked for
+   color blindness against the light and the dark surface. One series keeps
+   the accent color. */
+:root {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+}
+:root[data-theme="dark"] {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+}
+.chart-legend {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chart-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.chart-swatch.line {
+  height: 3px;
+  width: 14px;
+  border-radius: 2px;
+}
+.chart-tip-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  justify-items: start;
+  text-align: left;
+  align-items: center;
+  column-gap: 8px;
+}
+.chart-tip-name {
+  color: var(--muted);
+  font-size: 12px;
+}
+.chart-tip-row .chart-tip-value {
+  justify-self: end;
+  padding-left: 8px;
+}
+.chart-tip-label.head {
+  padding-bottom: 3px;
 }

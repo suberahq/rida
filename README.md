@@ -159,7 +159,10 @@ A board shows saved queries side by side, under **Boards**. Each tile is a
 saved query, run in a read-only transaction and shown from the shape of its
 rows: one value as a number (a second column is the value before, to
 compare with), dates and values as a line, a few labels and values as bars
-or a ranked list, and anything else as a table. Parameters with the same
+or a ranked list, and anything else as a table. Each number column after the
+label is its own series, up to eight, so `day, started, completed` draws two
+lines; `day, status, count` draws a line or a bar for each status. Several
+series get a legend, and hover lists every value at a point. Parameters with the same
 name are filled once above the tiles, and the board runs again every few
 minutes while it is shown. A tile can carry an alert limit, and say that
 lower is better, as for a refund rate.
@@ -285,9 +288,10 @@ Press **Ask Rida** and ask about your data, or describe a change. It reads the
 tables it needs and answers from read-only queries, and you see each one as it
 runs:
 
-- **Results as charts.** Rows with a date and a number are drawn as a line,
-  a few labels and numbers as bars, one value as a number; anything else is a
-  table. Switch any chart to its table.
+- **Results as charts.** Rows with a date and numbers are drawn as lines, a
+  few labels and numbers as bars, one value as a number; anything else is a
+  table. Every number column is its own line or bar, and so is every value
+  of a category column. Switch any chart to its table.
 - **Every query in reach.** Open a step to see its SQL, colored, with **Copy**,
   **Open in a query tab** and **Save as a saved query**. SQL in answers has a
   Copy button too, and answers can hold tables.
@@ -395,6 +399,9 @@ Each empty or failed screen says what happened and what you can do next:
 - **Functions.** Read a function's source and arguments, see what it uses and
   what uses it, and try it read-only.
 - **Logs.** Read the server's log and Rida's own activity.
+- **A header that is the title bar** on macOS: the window buttons sit at its
+  start and its empty space drags the window. Windows and Linux keep the
+  system's title bar, with the navigation rail below the header on all three.
 - **Resize what you look at.** Drag the line under the query editor, a
   column's edge, a row's lower edge (every row grows, and long text wraps),
   or the edge of the tables list, the row details or Ask Rida. A

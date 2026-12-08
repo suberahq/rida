@@ -11,7 +11,18 @@ import {
   type TileParamData,
   type TileResultData,
 } from "./api";
-import { BarList, ColumnChart, formatNumber, LineChart, pointsFrom, shapeOf, toNumber, type Shape } from "./Charts";
+import {
+  BarList,
+  chartData,
+  ColumnChart,
+  firstLabels,
+  formatNumber,
+  LineChart,
+  pointsOf,
+  shapeOf,
+  toNumber,
+  type Shape,
+} from "./Charts";
 
 type Props = {
   active: boolean;
@@ -542,7 +553,12 @@ const SIZES: { size: TileSize; label: string }[] = [
 
 /** How rows show when the tile does not say: from their shape. */
 function autoShow(d: TileResultData): TileShow {
-  return SHAPE_SHOW[shapeOf(d.columns.length, d.rows)];
+  return SHAPE_SHOW[
+    shapeOf(
+      d.columns.map((c) => c.name),
+      d.rows,
+    )
+  ];
 }
 
 const SHAPE_SHOW: Record<Shape, TileShow> = {
@@ -588,12 +604,14 @@ function Tile({
 }) {
   const d = run?.data;
   let show = tile.show || (d ? autoShow(d) : TileShow.ShowNumber);
-  const points = d && show !== TileShow.ShowNumber && show !== TileShow.ShowTable ? pointsFrom(d.rows) : [];
-  if (
-    d &&
-    points.length === 0 &&
-    (show === TileShow.ShowLine || show === TileShow.ShowBars || show === TileShow.ShowList)
-  )
+  const data =
+    d && show !== TileShow.ShowNumber && show !== TileShow.ShowTable
+      ? chartData(
+          d.columns.map((c) => c.name),
+          d.rows,
+        )
+      : null;
+  if (d && !data && (show === TileShow.ShowLine || show === TileShow.ShowBars || show === TileShow.ShowList))
     show = TileShow.ShowTable;
   const size = tile.size || AUTO_SIZE[show] || TileSize.SizeMedium;
   const number = show === TileShow.ShowNumber;
@@ -626,12 +644,13 @@ function Tile({
       </div>
     );
   else if (number) body = <NumberBody tile={tile} d={d} />;
-  else if (show === TileShow.ShowLine)
-    body = <LineChart points={points} label={title} prefix={tile.prefix} suffix={tile.suffix} />;
-  else if (show === TileShow.ShowBars)
-    body = <ColumnChart points={points.slice(0, 24)} label={title} prefix={tile.prefix} suffix={tile.suffix} />;
-  else if (show === TileShow.ShowList)
-    body = <BarList points={points.slice(0, 10)} prefix={tile.prefix} suffix={tile.suffix} />;
+  else if (data && show === TileShow.ShowLine)
+    body = <LineChart data={data} label={title} prefix={tile.prefix} suffix={tile.suffix} />;
+  else if (data && (show === TileShow.ShowBars || (show === TileShow.ShowList && data.series.length > 1)))
+    // A ranked list has room for one series; several show as grouped bars.
+    body = <ColumnChart data={firstLabels(data, 24)} label={title} prefix={tile.prefix} suffix={tile.suffix} />;
+  else if (data && show === TileShow.ShowList)
+    body = <BarList points={pointsOf(data).slice(0, 10)} prefix={tile.prefix} suffix={tile.suffix} />;
   else body = <TableBody d={d} onOpen={onOpen} />;
 
   return (
