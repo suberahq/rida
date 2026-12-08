@@ -291,6 +291,17 @@ func (m *Manager) Browse(sessionID string, sel driver.Select) (string, error) {
 	return m.run(sessionID, sql, args, "")
 }
 
+// SelectSQL is the statement Browse would run for sel, with its arguments.
+func (m *Manager) SelectSQL(sessionID string, sel driver.Select) (string, []any, error) {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return "", nil, ErrNoSession
+	}
+	return s.drv.Dialect().SelectRows(sel)
+}
+
 // Cancel stops a running query. It returns at once; the query's final
 // progress reports StateCancelled.
 func (m *Manager) Cancel(queryID string) error {
@@ -556,9 +567,9 @@ func (m *Manager) References(ctx context.Context, sessionID string, o driver.Obj
 }
 
 // MaxCount and MaxCounts bound CountRows: how far one count goes, and how
-// many one call makes.
+// many one call makes. The driver also stops each count after a second.
 const (
-	MaxCount  = 10_000
+	MaxCount  = 1_000_000
 	MaxCounts = 50
 )
 

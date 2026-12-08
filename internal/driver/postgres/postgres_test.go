@@ -273,6 +273,20 @@ func TestSelectRows(t *testing.T) {
 				` AND "shipped_at" IS NULL AND "email" IS NOT NULL ORDER BY "id" LIMIT 1000`,
 			[]any{"paid' OR true --", "10", "50%"},
 		},
+		{
+			driver.Select{Name: "t", Columns: []string{"id", "Total"}, Sort: []driver.SortKey{{Column: "created_at", Desc: true}, {Column: "id"}},
+				OrderBy: []string{"id"}},
+			`SELECT "id", "Total" FROM "t" ORDER BY "created_at" DESC, "id" LIMIT 1000`, nil,
+		},
+		{
+			driver.Select{Name: "t", Filters: []driver.Filter{
+				{Column: "status", Op: driver.OpEq, Value: "paid"},
+				{Column: "created_at", Op: driver.OpInLast, Value: "7 days"},
+				{Column: "status", Op: driver.OpEq, Value: "refunded", Or: true},
+			}},
+			`SELECT * FROM "t" WHERE ("status" = $1 AND "created_at" > now() - $2::interval) OR "status" = $3 LIMIT 1000`,
+			[]any{"paid", "7 days", "refunded"},
+		},
 	} {
 		tc.sel.Limit = 1000
 		got, args, err := d.Dialect().SelectRows(tc.sel)
@@ -429,6 +443,9 @@ func TestFilters(t *testing.T) {
 		{[]driver.Filter{f("id", driver.OpContains, "1")}, "1,10"}, // any type, as text
 		{[]driver.Filter{f("tags", driver.OpEq, "{c}")}, "2"},
 		{[]driver.Filter{f("note", driver.OpIsNull, "")}, "9"},
+		{[]driver.Filter{f("at", driver.OpInLast, "100 years")}, "1,2,10"},
+		{[]driver.Filter{f("id", driver.OpEq, "1"), {Column: "paid", Op: driver.OpEq, Value: "false", Or: true}}, "1,2"},
+		{[]driver.Filter{f("paid", driver.OpEq, "true"), f("total", driver.OpLt, "6"), {Column: "id", Op: driver.OpEq, Value: "9", Or: true}}, "9,10"},
 		{[]driver.Filter{f("at", driver.OpNotNull, ""), f("total", driver.OpLt, "10")}, "1,10"},
 		{[]driver.Filter{f("note", driver.OpEq, "x' OR '1'='1")}, ""}, // a value, never SQL
 	} {
@@ -644,5 +661,12 @@ func TestSelectRowsRuns(t *testing.T) {
 	rows := collect(t, mustQuery(t, c, sql))
 	if len(rows) != 3 {
 		t.Fatalf("got %d rows, want the limit of 3", len(rows))
+	}
+	// Chosen columns, sorted on the server.
+	collect(t, mustQuery(t, c, `ALTER TABLE "Browse Me" ADD COLUMN "Half" int GENERATED ALWAYS AS (n / 2) STORED`))
+	sql, _, _ = d.Dialect().SelectRows(driver.Select{Name: "Browse Me", Columns: []string{"Half", "n"},
+		Sort: []driver.SortKey{{Column: "Half", Desc: true}}, OrderBy: []string{"n"}, Limit: 3})
+	if got := fmt.Sprint(collect(t, mustQuery(t, c, sql))); got != "[[5 10] [4 8] [4 9]]" {
+		t.Errorf("sorted = %s", got)
 	}
 }

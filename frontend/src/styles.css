@@ -3254,3 +3254,137 @@ textarea.re-input {
 .pending-more {
   margin: 0;
 }
+
+/* Table toolbar panels: filter, sort and columns. */
+.filter-bar {
+  position: relative;
+}
+.chip-or {
+  color: var(--muted);
+  font-size: 12px;
+}
+.view-panel {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  left: 12px;
+  width: min(640px, calc(100% - 24px));
+  max-height: min(560px, 70vh);
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+.view-panel.sort-panel {
+  width: min(500px, calc(100% - 24px));
+}
+.view-panel.columns-panel {
+  width: min(500px, calc(100% - 24px));
+}
+.view-panel p {
+  margin: 0;
+  line-height: 1.45;
+}
+.view-panel select,
+.view-panel input:not([type="checkbox"]) {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.view-panel select.m,
+.view-panel input.m {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.filter-row {
+  display: grid;
+  grid-template-columns: 44px minmax(110px, 1fr) minmax(110px, 1fr) minmax(110px, 1.2fr) 28px;
+  column-gap: 8px;
+  align-items: center;
+}
+.sort-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 140px 28px;
+  column-gap: 8px;
+  align-items: center;
+}
+.sort-row.dragging,
+.columns-row.dragging {
+  opacity: 0.5;
+}
+.drag-handle {
+  color: var(--muted);
+  cursor: grab;
+  user-select: none;
+  text-align: center;
+  letter-spacing: -2px;
+}
+.icon-btn {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+}
+.icon-btn:hover {
+  background: #eceef0;
+  color: inherit;
+}
+.row-gap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filter-sql {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  line-height: 21px;
+  white-space: pre;
+  overflow-x: auto;
+  background: #fafafb;
+}
+.columns-list {
+  display: flex;
+  flex-direction: column;
+}
+.columns-row {
+  display: grid;
+  grid-template-columns: 20px 20px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid #edeff1;
+}
+.columns-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grid-hcell.sortable {
+  cursor: pointer;
+}
+.grid-hcell.sortable:hover {
+  background: #eceef0;
+}
+.grid-hsort {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+}

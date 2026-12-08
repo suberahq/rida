@@ -75,12 +75,22 @@ type Select struct {
 	// Schema is empty for engines without schemas.
 	Schema string `json:"schema"`
 	Name   string `json:"name"`
-	// Filters must all hold (AND).
+	// Columns are the columns to read, in order; none means all of them.
+	Columns []string `json:"columns"`
+	// Filters must all hold (AND), except that a filter with Or set starts
+	// a new group: the rows are those matching every filter of any group.
 	Filters []Filter `json:"filters"`
-	// OrderBy lists columns to sort by, ascending; none means no particular
-	// order.
-	OrderBy []string `json:"orderBy"`
-	Limit   int      `json:"limit"`
+	// Sort orders the rows first; OrderBy then breaks ties, ascending,
+	// skipping columns Sort has. Neither means no particular order.
+	Sort    []SortKey `json:"sort"`
+	OrderBy []string  `json:"orderBy"`
+	Limit   int       `json:"limit"`
+}
+
+// SortKey is one column to sort by.
+type SortKey struct {
+	Column string `json:"column"`
+	Desc   bool   `json:"desc"`
 }
 
 // Filter is one condition on a column, built from parts rather than typed
@@ -89,8 +99,10 @@ type Filter struct {
 	Column string   `json:"column"`
 	Op     FilterOp `json:"op"`
 	// Value is in the engine's text form ("42", "2026-12-08", "true"),
-	// unused by IsNull and NotNull.
+	// unused by IsNull and NotNull. For InLast it is an interval: "7 days".
 	Value string `json:"value"`
+	// Or starts a new group of filters, joined to the ones before by OR.
+	Or bool `json:"or"`
 }
 
 // FilterOp is a comparison a Filter makes.
@@ -107,6 +119,8 @@ const (
 	OpContains FilterOp = "contains"
 	OpIsNull   FilterOp = "is null"
 	OpNotNull  FilterOp = "is not null"
+	// OpInLast matches times within Value of now: "7 days", "2 hours".
+	OpInLast FilterOp = "in the last"
 )
 
 // TakesValue reports whether the operator compares against Filter.Value.

@@ -67,45 +67,91 @@ func (dialect) SelectRows(sel driver.Select) (string, []any, error) {
 	}
 	var b strings.Builder
 	var args []any
-	b.WriteString("SELECT * FROM ")
+	b.WriteString("SELECT ")
+	if len(sel.Columns) == 0 {
+		b.WriteString("*")
+	}
+	for i, col := range sel.Columns {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(pgx.Identifier{col}.Sanitize())
+	}
+	b.WriteString(" FROM ")
 	b.WriteString(id.Sanitize())
+
+	// Groups of filters joined by OR; in parentheses only when there are
+	// several.
+	var groups [][]string
 	for i, f := range sel.Filters {
 		if f.Column == "" {
 			return "", nil, fmt.Errorf("%w: no column", driver.ErrBadFilter)
-		}
-		if i == 0 {
-			b.WriteString(" WHERE ")
-		} else {
-			b.WriteString(" AND ")
 		}
 		col := pgx.Identifier{f.Column}.Sanitize()
 		param := func() string {
 			args = append(args, f.Value)
 			return "$" + strconv.Itoa(len(args))
 		}
+		var cond string
 		switch f.Op {
 		case driver.OpEq, driver.OpNe, driver.OpLt, driver.OpLe, driver.OpGt, driver.OpGe:
 			// The server reads the parameter as the column's type, so
 			// numbers compare as numbers and indexes still apply.
-			b.WriteString(col + " " + string(f.Op) + " " + param())
+			cond = col + " " + string(f.Op) + " " + param()
 		case driver.OpContains:
 			// strpos rather than ILIKE, so % and _ in the value are literal.
-			b.WriteString("strpos(lower(" + col + "::text), lower(" + param() + "::text)) > 0")
+			cond = "strpos(lower(" + col + "::text), lower(" + param() + "::text)) > 0"
 		case driver.OpIsNull:
-			b.WriteString(col + " IS NULL")
+			cond = col + " IS NULL"
 		case driver.OpNotNull:
-			b.WriteString(col + " IS NOT NULL")
+			cond = col + " IS NOT NULL"
+		case driver.OpInLast:
+			cond = col + " > now() - " + param() + "::interval"
 		default:
 			return "", nil, fmt.Errorf("%w: unknown operator %q", driver.ErrBadFilter, f.Op)
 		}
-	}
-	for i, col := range sel.OrderBy {
-		if i == 0 {
-			b.WriteString(" ORDER BY ")
-		} else {
-			b.WriteString(", ")
+		if i == 0 || f.Or {
+			groups = append(groups, nil)
 		}
-		b.WriteString(pgx.Identifier{col}.Sanitize())
+		groups[len(groups)-1] = append(groups[len(groups)-1], cond)
+	}
+	for i, g := range groups {
+		if i == 0 {
+			b.WriteString(" WHERE ")
+		} else {
+			b.WriteString(" OR ")
+		}
+		if len(groups) > 1 && len(g) > 1 {
+			b.WriteString("(" + strings.Join(g, " AND ") + ")")
+		} else {
+			b.WriteString(strings.Join(g, " AND "))
+		}
+	}
+
+	var order []string
+	sorted := map[string]bool{}
+	for _, k := range sel.Sort {
+		if k.Column == "" {
+			return "", nil, fmt.Errorf("%w: sort without a column", driver.ErrBadFilter)
+		}
+		if sorted[k.Column] {
+			continue
+		}
+		sorted[k.Column] = true
+		o := pgx.Identifier{k.Column}.Sanitize()
+		if k.Desc {
+			o += " DESC"
+		}
+		order = append(order, o)
+	}
+	for _, col := range sel.OrderBy {
+		if !sorted[col] {
+			sorted[col] = true
+			order = append(order, pgx.Identifier{col}.Sanitize())
+		}
+	}
+	if len(order) > 0 {
+		b.WriteString(" ORDER BY " + strings.Join(order, ", "))
 	}
 	b.WriteString(" LIMIT ")
 	b.WriteString(strconv.Itoa(sel.Limit))
@@ -388,7 +434,7 @@ func (c *pgConn) CountRows(ctx context.Context, sels []driver.Select, max int64)
 	}
 	out := make([]int64, len(sels))
 	for i, sel := range sels {
-		sel.OrderBy = nil
+		sel.OrderBy, sel.Sort, sel.Columns = nil, nil, nil
 		sel.Limit = int(max) + 1
 		inner, args, err := dialect{}.SelectRows(sel)
 		if err != nil {

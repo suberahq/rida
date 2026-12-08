@@ -32,6 +32,7 @@ import type {
   Reference,
   SchemaInfo,
   Select,
+  SortKey,
   TableColumn,
   TableInfo,
   ColumnChange,
@@ -77,6 +78,7 @@ export type {
   SchemaInfo,
   Select,
   SessionInfo,
+  SortKey,
   TableColumn,
   TableInfo,
   ColumnChange,
@@ -158,11 +160,15 @@ export const api = {
   cancel: (queryId: string) => Queries.Cancel(queryId),
   close: (queryId: string) => Queries.Close(queryId),
   /**
-   * Starts reading up to limit rows of a table or view that match all the
-   * filters, ordered by orderBy; returns the query ID, like run.
+   * Starts reading up to limit rows of a table or view: the chosen columns
+   * (all when none), matching the filters, sorted by sort then orderBy;
+   * returns the query ID, like run.
    */
-  browse: (sessionId: string, o: DbObject, filters: Filter[], orderBy: string[], limit: number) =>
-    Queries.Browse(sessionId, { schema: o.schema, name: o.name, filters, orderBy, limit }),
+  browse: (sessionId: string, o: DbObject, view: BrowseView, orderBy: string[], limit: number) =>
+    Queries.Browse(sessionId, { schema: o.schema, name: o.name, ...view, orderBy, limit }),
+  /** The statement browsing with these filters and sort runs, with the values written in, for reading. */
+  previewSelect: (sessionId: string, o: DbObject, view: BrowseView) =>
+    Queries.PreviewSelect(sessionId, { schema: o.schema, name: o.name, ...view, orderBy: [], limit: 1 }),
   /** Every table of a schema with its columns, indexes, sizes and DDL, and the foreign keys between them. */
   schema: async (sessionId: string, schema: string): Promise<SchemaData> => {
     const s = await Queries.Schema(sessionId, schema);
@@ -306,6 +312,12 @@ export type StructureData = Omit<TableStructure, "columns" | "indexes" | "constr
   triggers: StructTrigger[];
   views: string[];
 };
+/** How a table is browsed: which columns, which rows, in what order. */
+export interface BrowseView {
+  filters: Filter[];
+  sort: SortKey[];
+  columns: string[];
+}
 /** What committing row changes would do, with its lists present. */
 export interface RowsPlanData {
   statements: string[];

@@ -1,17 +1,28 @@
 import { FilterOp, type Filter } from "./api";
 
-/** The operators offered, in menu order, with how a chip shows them. */
-export const FILTER_OPS: { op: FilterOp; label: string }[] = [
-  { op: FilterOp.OpEq, label: "=" },
-  { op: FilterOp.OpNe, label: "≠" },
-  { op: FilterOp.OpLt, label: "<" },
-  { op: FilterOp.OpLe, label: "≤" },
-  { op: FilterOp.OpGt, label: ">" },
-  { op: FilterOp.OpGe, label: "≥" },
-  { op: FilterOp.OpContains, label: "contains" },
-  { op: FilterOp.OpIsNull, label: "is null" },
-  { op: FilterOp.OpNotNull, label: "is not null" },
+/** The operators offered, in menu order: how a chip shows them, and the words the builder uses. */
+export const FILTER_OPS: { op: FilterOp; label: string; word: string }[] = [
+  { op: FilterOp.OpEq, label: "=", word: "is" },
+  { op: FilterOp.OpNe, label: "≠", word: "is not" },
+  { op: FilterOp.OpLt, label: "<", word: "less than" },
+  { op: FilterOp.OpLe, label: "≤", word: "at most" },
+  { op: FilterOp.OpGt, label: ">", word: "greater than" },
+  { op: FilterOp.OpGe, label: "≥", word: "at least" },
+  { op: FilterOp.OpContains, label: "contains", word: "contains" },
+  { op: FilterOp.OpInLast, label: "in the last", word: "in the last" },
+  { op: FilterOp.OpIsNull, label: "is null", word: "is empty (NULL)" },
+  { op: FilterOp.OpNotNull, label: "is not null", word: "is not empty" },
 ];
+
+/** Whether a column type holds times, for "in the last". */
+export function isTimeType(type: string): boolean {
+  return /^(timestamp|date|time)/.test(type);
+}
+
+/** The operators that make sense for a column of this type. */
+export function opsFor(type: string) {
+  return FILTER_OPS.filter((o) => o.op !== FilterOp.OpInLast || isTimeType(type));
+}
 
 export function takesValue(op: FilterOp): boolean {
   return op !== FilterOp.OpIsNull && op !== FilterOp.OpNotNull;
@@ -21,7 +32,13 @@ export function takesValue(op: FilterOp): boolean {
 export function filterText(f: Filter): string {
   const label = FILTER_OPS.find((o) => o.op === f.op)?.label ?? f.op;
   if (!takesValue(f.op)) return `${f.column} ${label}`;
+  if (f.op === FilterOp.OpInLast) return `${f.column} in the last ${f.value}`;
   return `${f.column} ${label} ${literal(f.value)}`;
+}
+
+/** A new filter on a column. */
+export function newFilter(column: string, or = false): Filter {
+  return { column, op: FilterOp.OpEq, value: "", or };
 }
 
 /** Numbers and booleans bare, anything else in single quotes. */

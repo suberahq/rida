@@ -255,7 +255,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   /** Opens the table a foreign key points to, filtered to the referenced row. */
   function followRef(ref: ColumnRef, value: string) {
     const target = findTable(ref.schema, ref.table);
-    if (target) openObject(target, [{ column: ref.column, op: FilterOp.OpEq, value }], true);
+    if (target) openObject(target, [{ column: ref.column, op: FilterOp.OpEq, value, or: false }], true);
   }
 
   /** Opens a table, view or routine named by a routine's dependencies. */

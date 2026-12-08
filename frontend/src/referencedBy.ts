@@ -29,7 +29,7 @@ export function refLinks(refs: Reference[], columns: Column[], values: (string |
       const at = columns.findIndex((c) => c.name === refCols[i]);
       const v = at < 0 ? null : values[at];
       if (v === null || v === undefined) break;
-      filters.push({ column: cols[i], op: FilterOp.OpEq, value: v });
+      filters.push({ column: cols[i], op: FilterOp.OpEq, value: v, or: false });
     }
     if (filters.length === cols.length) links.push({ ref, filters });
   }
@@ -81,7 +81,15 @@ export function useReferencedBy(
         if (found.length === 0) return;
         const counts = await api.countRows(
           sessionId,
-          found.map((l) => ({ schema: l.ref.schema, name: l.ref.table, filters: l.filters, orderBy: [], limit: 1 })),
+          found.map((l) => ({
+            schema: l.ref.schema,
+            name: l.ref.table,
+            filters: l.filters,
+            orderBy: [],
+            sort: [],
+            columns: [],
+            limit: 1,
+          })),
           REF_COUNT_MAX,
         );
         if (live) setLinks(found.map((l, i) => ({ ...l, count: counts[i] })));

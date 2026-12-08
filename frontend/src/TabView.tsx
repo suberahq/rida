@@ -23,6 +23,7 @@ import {
   type Row,
   type SavedQueryData,
   type SessionInfo,
+  type SortKey,
   type StructureData,
   type TableColumn,
 } from "./api";
@@ -41,7 +42,12 @@ import {
 } from "./edits";
 import { PendingChanges } from "./PendingChanges";
 import { RowEditor, type EditTarget } from "./RowEditor";
-import { FilterBar } from "./FilterBar";
+import {
+  browseColumns,
+  FilterBar,
+  layoutColumns,
+  type ColumnLayout,
+} from "./FilterBar";
 import { RoutineView } from "./RoutineView";
 import { paramNames, paramTypes } from "./saved";
 import { ParamFields } from "./SavedView";
@@ -198,9 +204,17 @@ export const TabView = forwardRef<TabHandle, Props>(
     const [selection, setSelection] = useState<Set<number>>(new Set());
     const [lead, setLead] = useState<number | null>(null);
     const [bulk, setBulk] = useState<Row[] | null>(null);
+    const [wantIndexes, setWantIndexes] = useState(false);
     const [filters, setFilters] = useState<Filter[]>(
       tab.kind === "object" ? tab.request.filters : [],
     );
+    // How the rows are sorted and which columns show; refs so a load reads
+    // the latest.
+    const [sort, setSort] = useState<SortKey[]>([]);
+    const [layout, setLayout] = useState<ColumnLayout | null>(null);
+    const viewRef = useRef({ sort, layout, filters });
+    viewRef.current.filters = filters;
+    const layoutTimer = useRef(0);
     // A load put off while another tab's query runs.
     const [pending, setPending] = useState<{
       filters: Filter[];
@@ -357,13 +371,56 @@ export const TabView = forwardRef<TabHandle, Props>(
       if (seq !== openSeq.current) return;
       setTableColumns(columns);
       const orderBy = columns.filter((c) => c.primaryKey).map((c) => c.name);
+      // A sort on a column since dropped is left out.
+      const { sort: keys, layout: chosen } = viewRef.current;
+      const view = {
+        filters: withFilters,
+        sort: keys.filter(
+          (k) =>
+            columns.length === 0 || columns.some((c) => c.name === k.column),
+        ),
+        columns: browseColumns(columns, chosen),
+      };
       await start(() =>
-        api.browse(session.id, object, withFilters, orderBy, BROWSE_ROWS),
+        api.browse(session.id, object, view, orderBy, BROWSE_ROWS),
       ).catch((err) => {
         if (isBusy(err)) return later();
         if (seq === openSeq.current)
           setError(err instanceof Error ? err.message : String(err));
       });
+    }
+
+    /** Sorts the rows again in the database. */
+    function changeSort(next: SortKey[]) {
+      viewRef.current.sort = next;
+      setSort(next);
+      open(viewRef.current.filters);
+    }
+
+    /** Sorts by a column from its header: a click sorts by it alone, then reverses, then stops; Shift adds it. */
+    function sortByHeader(column: string, add: boolean) {
+      const cur = viewRef.current.sort;
+      const at = cur.findIndex((k) => k.column === column);
+      if (add) {
+        if (at < 0) changeSort([...cur, { column, desc: false }]);
+        else
+          changeSort(
+            cur.map((k, i) => (i === at ? { ...k, desc: !k.desc } : k)),
+          );
+      } else if (cur.length === 1 && at === 0) {
+        changeSort(cur[0].desc ? [] : [{ column, desc: true }]);
+      } else changeSort([{ column, desc: false }]);
+    }
+
+    /** Shows other columns, reading the rows again once the changes stop. */
+    function changeLayout(next: ColumnLayout | null) {
+      viewRef.current.layout = next;
+      setLayout(next);
+      clearTimeout(layoutTimer.current);
+      layoutTimer.current = window.setTimeout(
+        () => open(viewRef.current.filters),
+        400,
+      );
     }
 
     async function start(
@@ -455,6 +512,10 @@ export const TabView = forwardRef<TabHandle, Props>(
       keyCols.length > 0 &&
       !!current &&
       columns.length > 0;
+    // Some columns hidden: the rows on screen are not whole.
+    const partial =
+      !!tableColumns &&
+      layoutColumns(tableColumns, layout).length < tableColumns.length;
     const fields = useMemo(
       () =>
         structure && tableColumns
@@ -488,7 +549,7 @@ export const TabView = forwardRef<TabHandle, Props>(
     // The editor and the review need the table's structure: its defaults,
     // generated columns and allowed values.
     const needStructure =
-      (!!editing || reviewing || !!bulk || selection.size > 1) &&
+      (!!editing || reviewing || !!bulk || selection.size > 1 || wantIndexes) &&
       !!table &&
       !structure;
     useEffect(() => {
@@ -752,6 +813,8 @@ export const TabView = forwardRef<TabHandle, Props>(
           }}
           selectedRow={lead ?? shownPick?.index ?? null}
           selection={selection}
+          sort={table ? sort : undefined}
+          onSortColumn={table ? sortByHeader : undefined}
           markOf={markOf}
           onSelectRow={(index, how) => {
             if (how === "range" && editable && shownPick) {
@@ -896,13 +959,24 @@ export const TabView = forwardRef<TabHandle, Props>(
               )}
               {table && (
                 <FilterBar
-                  filters={filters}
+                  sessionId={session.id}
+                  object={table}
+                  view={{
+                    filters,
+                    sort,
+                    columns: browseColumns(tableColumns ?? [], layout),
+                  }}
+                  layout={layout}
                   columns={
                     tableColumns && tableColumns.length > 0
                       ? tableColumns
-                      : columns
+                      : columns.map((c) => ({ ...c, primaryKey: false }))
                   }
-                  onChange={(next) => open(next)}
+                  indexes={structure?.indexes ?? null}
+                  onWantIndexes={() => setWantIndexes(true)}
+                  onFilters={(next) => open(next)}
+                  onSort={changeSort}
+                  onLayout={changeLayout}
                   meta={
                     <>
                       {meta}
@@ -965,7 +1039,12 @@ export const TabView = forwardRef<TabHandle, Props>(
                   <button
                     className="btn small"
                     onClick={duplicateSelected}
-                    disabled={!fields}
+                    disabled={!fields || partial}
+                    title={
+                      partial
+                        ? "Show all columns to copy rows whole"
+                        : undefined
+                    }
                   >
                     Duplicate
                   </button>

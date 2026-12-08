@@ -32,6 +32,10 @@ export interface GridProps {
   selection?: Set<number>;
   /** The pending edit to a row, to mark it: "update" or "delete". */
   markOf?: (row: Row) => string | undefined;
+  /** How the rows are sorted, shown on the headers. */
+  sort?: { column: string; desc: boolean }[];
+  /** Called when a header is clicked, with Shift to add to the sort. Headers are plain without it. */
+  onSortColumn?: (column: string, add: boolean) => void;
 }
 
 interface Viewport {
@@ -55,6 +59,8 @@ export function Grid({
   onSelectRow,
   selection,
   markOf,
+  sort,
+  onSortColumn,
 }: GridProps) {
   const ownRef = useRef<HTMLDivElement>(null);
   const ref = scrollerRef ?? ownRef;
@@ -150,17 +156,32 @@ export function Grid({
 
   const header: React.ReactNode[] = [];
   for (let c = c0; c < c1; c++) {
+    const name = columns[c].name;
+    const at = sort?.findIndex((k) => k.column === name) ?? -1;
+    const key = at >= 0 ? sort![at] : null;
     header.push(
       <div
         key={c}
         role="columnheader"
         aria-colindex={c + 1}
-        className="grid-hcell"
+        aria-sort={key && at === 0 ? (key.desc ? "descending" : "ascending") : undefined}
+        className={`grid-hcell${onSortColumn ? " sortable" : ""}${key ? " sorted" : ""}`}
         style={{ left: gutter + offsets[c], width: widths[c] }}
-        title={`${columns[c].name} (${columns[c].type})`}
+        title={
+          onSortColumn
+            ? `${name} (${columns[c].type}). Click to sort; Shift-click adds a sort.`
+            : `${name} (${columns[c].type})`
+        }
+        onClick={onSortColumn ? (e) => onSortColumn(name, e.shiftKey) : undefined}
       >
-        <span className="grid-hname">{columns[c].name}</span>
+        <span className="grid-hname">{name}</span>
         <span className="grid-htype">{columns[c].type}</span>
+        {key && (
+          <span className="grid-hsort" aria-hidden="true">
+            {key.desc ? "↓" : "↑"}
+            {sort!.length > 1 ? at + 1 : ""}
+          </span>
+        )}
       </div>,
     );
   }
@@ -333,5 +354,5 @@ function useColumnWidths(columns: Column[], cache: RowCache, rowCount: number): 
 }
 
 function headerWidth(c: Column): number {
-  return Math.max(80, Math.ceil((c.name.length + c.type.length + 1) * CHAR_PX) + 30);
+  return Math.max(80, Math.ceil((c.name.length + c.type.length + 1) * CHAR_PX) + 42);
 }

@@ -48,9 +48,13 @@ reviewed writes) come next; see [What's next](#whats-next).
 
 Open any table, view or function from the sidebar or with <kbd>⌘ K</kbd>.
 Rows stream in through a server-side cursor into a virtualized grid, so a
-table of millions of rows opens as fast as a small one. Filter with chips,
-follow a foreign key to the row it points at, and see which rows elsewhere
-point back here. Copy a row as JSON, or a table's row as an `INSERT`.
+table of millions of rows opens as fast as a small one. Build filters with
+AND and OR groups or "in the last 7 days", and see the `WHERE` clause and how
+many rows match before you apply them. Sort in the database by clicking a
+header (<kbd>Shift</kbd> adds a second sort), with a note when no index
+serves the sort. Hide or reorder columns; hidden ones are not fetched. Follow
+a foreign key to the row it points at, and see which rows elsewhere point
+back here. Copy a row as JSON, or a table's row as an `INSERT`.
 
 ### Write and run queries
 
@@ -226,6 +230,7 @@ are kept separately, on your computer.
 | <kbd>E</kbd> | Edit the picked row |
 | <kbd>⌘ N</kbd> / <kbd>Ctrl N</kbd> | Add a row |
 | <kbd>Shift</kbd> click, <kbd>⌘</kbd> click, <kbd>⌘ A</kbd> | Select rows for a bulk change |
+| Click a column header, <kbd>Shift</kbd> click | Sort by it, add it as a further sort |
 | <kbd>⌘ E</kbd> / <kbd>Ctrl E</kbd> | Edit the selected rows together |
 | <kbd>⌥ ↑</kbd> <kbd>⌥ ↓</kbd> / <kbd>Alt ↑</kbd> <kbd>Alt ↓</kbd> | Move between rows in the row editor |
 | <kbd>⌘ S</kbd> / <kbd>Ctrl S</kbd> | Commit pending row changes |
