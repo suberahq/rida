@@ -58,6 +58,16 @@ import type {
   RowsPlan,
   ServerSession,
   SessionLock,
+  Catalog,
+  CatalogRelation,
+  CatalogRoutine,
+  CatalogSequence,
+  CatalogType,
+  CatalogRole,
+  CatalogExtension,
+  CatalogSchema,
+  RoleAccess,
+  TableAccess,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import { FilterOp, ObjectKind, RowChangeKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import type {
@@ -182,6 +192,25 @@ export const api = {
   /** The statement browsing with these filters and sort runs, with the values written in, for reading. */
   previewSelect: (sessionId: string, o: DbObject, view: BrowseView) =>
     Queries.PreviewSelect(sessionId, { schema: o.schema, name: o.name, ...view, orderBy: [], limit: 1 }),
+  /** A schema's views, functions, sequences and types, and the database's roles, extensions and schemas. */
+  catalog: async (sessionId: string, schema: string): Promise<CatalogData> => {
+    const c = await Queries.Catalog(sessionId, schema);
+    return {
+      currentRole: c.currentRole,
+      relations: c.relations ?? [],
+      routines: c.routines ?? [],
+      sequences: c.sequences ?? [],
+      types: (c.types ?? []).map((t) => ({ ...t, labels: t.labels ?? [] })),
+      roles: (c.roles ?? []).map((r) => ({ ...r, memberOf: r.memberOf ?? [] })),
+      extensions: c.extensions ?? [],
+      schemas: c.schemas ?? [],
+    };
+  },
+  /** What a role may do on the tables of a schema, with the grants as SQL. */
+  roleAccess: async (sessionId: string, schema: string, role: string): Promise<RoleAccessData> => {
+    const a = await Queries.RoleAccess(sessionId, schema, role);
+    return { ...a, tables: a.tables ?? [] };
+  },
   /** Every table of a schema with its columns, indexes, sizes and DDL, and the foreign keys between them. */
   schema: async (sessionId: string, schema: string): Promise<SchemaData> => {
     const s = await Queries.Schema(sessionId, schema);
@@ -489,3 +518,18 @@ export interface ServerActivity {
   truncated: boolean;
 }
 export type { SessionLock };
+
+export type CatalogData = Omit<
+  Catalog,
+  "relations" | "routines" | "sequences" | "types" | "roles" | "extensions" | "schemas"
+> & {
+  relations: CatalogRelation[];
+  routines: CatalogRoutine[];
+  sequences: CatalogSequence[];
+  types: (Omit<CatalogType, "labels"> & { labels: string[] })[];
+  roles: (Omit<CatalogRole, "memberOf"> & { memberOf: string[] })[];
+  extensions: CatalogExtension[];
+  schemas: CatalogSchema[];
+};
+export type RoleAccessData = Omit<RoleAccess, "tables"> & { tables: TableAccess[] };
+export type { CatalogRelation, CatalogRoutine, CatalogSequence, CatalogExtension, CatalogSchema, TableAccess };

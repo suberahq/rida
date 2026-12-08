@@ -284,6 +284,17 @@ func (s *QueryService) Schema(ctx context.Context, sessionID, schema string) (dr
 	return s.mgr.Schema(ctx, sessionID, schema)
 }
 
+// Catalog describes a schema's other objects and the database's roles,
+// extensions and schemas, for the objects page.
+func (s *QueryService) Catalog(ctx context.Context, sessionID, schema string) (driver.Catalog, error) {
+	return s.mgr.Catalog(ctx, sessionID, schema)
+}
+
+// RoleAccess says what a role may do on the tables of a schema.
+func (s *QueryService) RoleAccess(ctx context.Context, sessionID, schema, role string) (driver.RoleAccess, error) {
+	return s.mgr.RoleAccess(ctx, sessionID, schema, role)
+}
+
 // References lists the foreign keys pointing at a table from Objects.
 func (s *QueryService) References(ctx context.Context, sessionID string, o driver.Object) ([]driver.Reference, error) {
 	return s.mgr.References(ctx, sessionID, o)

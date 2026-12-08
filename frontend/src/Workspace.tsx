@@ -18,6 +18,7 @@ import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
 import { ActivityView } from "./ActivityView";
+import { ObjectsView } from "./ObjectsView";
 import { ObjectsSidebar } from "./ObjectsSidebar";
 import { Rail, type Section } from "./Rail";
 import { initialValues } from "./saved";
@@ -85,6 +86,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   } | null>(null);
   // The table the structure editor shows, over the schema page.
   const [structure, setStructure] = useState<DbObject | null>(null);
+  // The schema section shows the objects page rather than the tables.
+  const [objectsPage, setObjectsPage] = useState(false);
   // The table rows are being imported into, and whether its page shows
   // over the tabs. It stays open while other tabs are shown.
   const [importing, setImporting] = useState<DbObject | null>(null);
@@ -582,13 +585,32 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               session={session}
               schema={schema}
               schemas={schemas}
-              active={section === "schema" && !structure}
+              active={section === "schema" && !structure && !objectsPage}
               busyElsewhere={busy}
               objectsKey={objectsKey}
               focus={schemaFocus}
               onSchemaChange={setSchema}
               onOpen={openData}
               onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
+              onToast={setToast}
+              onObjects={() => setObjectsPage(true)}
+            />
+          )}
+          {showObjects && (
+            <ObjectsView
+              id="objects"
+              session={session}
+              schema={schema}
+              label={label}
+              active={section === "schema" && !structure && objectsPage}
+              busyElsewhere={busy}
+              objectsKey={objectsKey}
+              objects={objects}
+              onSchemaChange={setSchema}
+              onBack={() => setObjectsPage(false)}
+              onOpen={openData}
+              onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
+              onOpenSql={(sql) => newQuery(sql)}
               onToast={setToast}
             />
           )}

@@ -1020,3 +1020,39 @@ func (m *Manager) withMonitor(ctx context.Context, sessionID string, f func(driv
 	}
 	return f(s.monitor)
 }
+
+// ErrNoCatalog is returned when the engine cannot describe its other
+// objects and roles.
+var ErrNoCatalog = errors.New("this database cannot list its other objects and roles")
+
+// Catalog describes a schema's objects beyond its tables' rows, and the
+// database's roles, extensions and schemas, for the objects page.
+func (m *Manager) Catalog(ctx context.Context, sessionID, schema string) (driver.Catalog, error) {
+	var cat driver.Catalog
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		cc, ok := c.(driver.CatalogConn)
+		if !ok {
+			return ErrNoCatalog
+		}
+		cat, err = cc.Catalog(ctx, schema)
+		return err
+	})
+	return cat, err
+}
+
+// RoleAccess says what a role may do on the tables of a schema.
+func (m *Manager) RoleAccess(ctx context.Context, sessionID, schema, role string) (driver.RoleAccess, error) {
+	if role == "" {
+		return driver.RoleAccess{}, errors.New("no role named")
+	}
+	var a driver.RoleAccess
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		cc, ok := c.(driver.CatalogConn)
+		if !ok {
+			return ErrNoCatalog
+		}
+		a, err = cc.RoleAccess(ctx, schema, role)
+		return err
+	})
+	return a, err
+}

@@ -47,6 +47,8 @@ type Capabilities struct {
 	EditRows bool
 	// Activity is true when connections are ActivityConns.
 	Activity bool
+	// Catalog is true when connections are CatalogConns.
+	Catalog bool
 }
 
 // Driver is one database engine.

@@ -86,6 +86,19 @@ dead rows and last vacuum, and how often each index is used. Switch to lists
 of columns and indexes, or the DDL. Hide tables you don't need, show only the
 ones linked to a table, drag cards around, and export the diagram as SVG.
 
+### Every other object, and who may do what
+
+<img src="docs/screenshots/objects.png" alt="The objects page: what the role Rida connects as may do on each table, with a draft for a read-only role" width="900">
+
+**Objects and roles**, in the schema section, lists a schema's views and
+materialized views with their definitions, its functions, sequences, enums
+and other types, and the database's roles, extensions and schemas. Pick a
+role to see what it may do on each table, through its own grants and those
+of the roles it belongs to, and copy that as `GRANT` statements. A sequence
+running out of numbers is flagged. When Rida connects as a role that can
+change data, it offers a read-only role as a draft for you to review and
+run.
+
 ### Change structure and see what will run
 
 <img src="docs/screenshots/structure.png" alt="The structure editor adding a column, with the ALTER TABLE it will run" width="900">

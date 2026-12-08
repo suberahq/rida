@@ -3959,3 +3959,182 @@ textarea.re-input {
 .activity-foot-note {
   line-height: 1.45;
 }
+
+/* Objects: a schema's other objects and the database's roles. */
+.objects-page {
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.objects-page-empty {
+  padding: 20px;
+}
+.objects-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: auto;
+}
+.objects-types {
+  flex: 1 1 220px;
+  max-width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  background: #f6f7f8;
+  border-right: 1px solid var(--border);
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.objects-type-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.objects-type-group .section-label {
+  padding: 0 10px 4px;
+}
+.objects-type {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.objects-type:hover {
+  background: #eceef0;
+}
+.objects-type.on {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.objects-main {
+  flex: 999 1 520px;
+  min-width: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.objects-main-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.objects-main-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.re-input.auto {
+  width: auto;
+}
+.objects-scroll {
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.objects-list,
+.access-grid {
+  min-width: 560px;
+}
+.objects-row {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid #edeff1;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+.objects-row > span,
+.access-row > span {
+  padding: 8px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.objects-row:hover:not(.objects-head) {
+  background: #f3f8fc;
+}
+.objects-row.picked,
+.objects-row.picked:hover {
+  background: #e6f1f8;
+}
+.objects-head,
+.access-head {
+  background: #f6f7f8;
+  border-bottom-color: var(--border);
+  font-weight: 600;
+  cursor: default;
+}
+.access-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) repeat(5, 84px);
+  align-items: center;
+  border-bottom: 1px solid #edeff1;
+}
+.access-head {
+  border-bottom: 1px solid var(--border);
+}
+.objects-note {
+  margin: 0;
+  line-height: 1.45;
+}
+.objects-side {
+  flex: 1 1 340px;
+  max-width: 100%;
+  min-height: 100%;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.objects-side > p {
+  margin: 0;
+  line-height: 1.45;
+}
+.objects-side .sql-text {
+  max-height: 320px;
+  overflow: auto;
+}
+.objects-side-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.objects-side-title .m {
+  font-size: 15px;
+  font-weight: 600;
+  word-break: break-all;
+}
+.enum-labels {
+  margin: 0;
+  padding: 10px 14px 10px 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chrome-2);
+  line-height: 1.7;
+}

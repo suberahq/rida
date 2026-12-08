@@ -31,6 +31,8 @@ interface Props {
   onToast: (text: string) => void;
   /** Selects one table; a new n selects it again. */
   focus?: { name: string; n: number } | null;
+  /** Shows the objects page: views, functions, sequences, types and roles. */
+  onObjects?: () => void;
 }
 
 const isBusy = (err: unknown) => String(err instanceof Error ? err.message : err).includes("already running");
@@ -309,6 +311,15 @@ export function SchemaView(props: Props) {
           {info && shown.length > 0 && (
             <button className="btn small" onClick={() => copy(ddl, `the DDL of ${plural(shown.length, "table")}`)}>
               Copy DDL
+            </button>
+          )}
+          {props.onObjects && (
+            <button
+              className="btn small"
+              onClick={props.onObjects}
+              title="Views, functions, sequences, types and roles"
+            >
+              Objects and roles
             </button>
           )}
         </div>

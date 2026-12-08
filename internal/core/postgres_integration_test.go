@@ -201,3 +201,25 @@ func TestActivityWhileBusy(t *testing.T) {
 		t.Errorf("activity after disconnect: %v", err)
 	}
 }
+
+func TestCatalogFromPostgres(t *testing.T) {
+	cfg := pgConfig(t)
+	m := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	defer m.Shutdown(context.Background())
+	ctx := context.Background()
+	s, err := m.Connect(ctx, "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := m.Catalog(ctx, s.ID, "public")
+	if err != nil || cat.CurrentRole != cfg.User {
+		t.Fatalf("catalog: role %q, %v", cat.CurrentRole, err)
+	}
+	a, err := m.RoleAccess(ctx, s.ID, "public", cfg.User)
+	if err != nil || a.Role != cfg.User {
+		t.Fatalf("access = %+v, %v", a, err)
+	}
+	if _, err := m.RoleAccess(ctx, s.ID, "public", ""); err == nil {
+		t.Error("access without a role")
+	}
+}
