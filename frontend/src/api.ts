@@ -41,8 +41,11 @@ import type {
   StructTrigger,
   StructurePlan,
   TableStructure,
+  RowChange,
+  RowProblem,
+  RowsPlan,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
-import { FilterOp, ObjectKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
+import { FilterOp, ObjectKind, RowChangeKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import type {
   Connection,
   HistoryEntry,
@@ -83,8 +86,10 @@ export type {
   StructTrigger,
   StructurePlan,
   TableStructure,
+  RowChange,
+  RowProblem,
 };
-export { Environment, FilterOp, ObjectKind };
+export { Environment, FilterOp, ObjectKind, RowChangeKind };
 
 /** A saved query with its lists present. */
 export type SavedQueryData = Omit<SavedQuery, "tags" | "params"> & { tags: string[]; params: SavedParamData[] };
@@ -213,7 +218,13 @@ export const api = {
       const s = await Queries.Structure(sessionId, o);
       return {
         ...s,
-        columns: (s.columns ?? []).map((c) => ({ ...c, keys: c.keys ?? [], views: c.views ?? [] })),
+        columns: (s.columns ?? []).map((c) => ({
+          ...c,
+          keys: c.keys ?? [],
+          views: c.views ?? [],
+          choices: c.choices ?? [],
+          checks: c.checks ?? [],
+        })),
         indexes: s.indexes ?? [],
         constraints: s.constraints ?? [],
         triggers: s.triggers ?? [],
@@ -229,6 +240,19 @@ export const api = {
     /** Asks where to save the statements as a migration; "" when cancelled. */
     saveMigration: (table: string, summary: string, statements: string[]) =>
       Queries.SaveMigration(table, summary, statements),
+  },
+  /** Row edits from the table browser. */
+  edits: {
+    /** What committing the changes would run and set off, and what would fail; changes nothing. */
+    check: async (sessionId: string, o: DbObject, changes: RowChange[]) =>
+      rowsPlanData(await Queries.CheckRows(sessionId, o, changes)),
+    /** Commits the changes in one transaction; refused on production. */
+    apply: async (sessionId: string, o: DbObject, changes: RowChange[]) => {
+      const r = await Queries.ApplyRows(sessionId, o, changes);
+      return { plan: rowsPlanData(r.plan), undo: r.undo ?? [] };
+    },
+    /** Asks where to save an undo script; "" when cancelled. */
+    saveUndo: (table: string, statements: string[]) => Queries.SaveUndo(table, statements),
   },
   /** Asks where to save a schema diagram as SVG; "" when cancelled. */
   saveDiagram: (schema: string, svg: string) => Queries.SaveDiagram(schema, svg),
@@ -269,7 +293,12 @@ export const api = {
 };
 
 /** A table's structure with its lists present. */
-export type StructColumnData = Omit<StructColumn, "keys" | "views"> & { keys: string[]; views: string[] };
+export type StructColumnData = Omit<StructColumn, "keys" | "views" | "choices" | "checks"> & {
+  keys: string[];
+  views: string[];
+  choices: string[];
+  checks: string[];
+};
 export type StructureData = Omit<TableStructure, "columns" | "indexes" | "constraints" | "triggers" | "views"> & {
   columns: StructColumnData[];
   indexes: StructIndex[];
@@ -277,6 +306,23 @@ export type StructureData = Omit<TableStructure, "columns" | "indexes" | "constr
   triggers: StructTrigger[];
   views: string[];
 };
+/** What committing row changes would do, with its lists present. */
+export interface RowsPlanData {
+  statements: string[];
+  problems: RowProblem[];
+  triggers: string[];
+  effects: string[];
+}
+
+function rowsPlanData(p: RowsPlan): RowsPlanData {
+  return {
+    statements: p.statements ?? [],
+    problems: p.problems ?? [],
+    triggers: p.triggers ?? [],
+    effects: p.effects ?? [],
+  };
+}
+
 export type PlanData = Omit<StructurePlan, "statements" | "warnings"> & { statements: string[]; warnings: string[] };
 
 function planData(p: StructurePlan): PlanData {

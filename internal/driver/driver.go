@@ -43,6 +43,8 @@ type Capabilities struct {
 	ServerLog bool
 	// EditStructure is true when PlanStructure and ApplyStructure work.
 	EditStructure bool
+	// EditRows is true when CheckRows and ApplyRows work.
+	EditRows bool
 }
 
 // Driver is one database engine.
@@ -179,6 +181,16 @@ type Conn interface {
 	// nothing. It waits at most lockWait for the table, then returns
 	// ErrTableBusy; inside a transaction it returns ErrInTransaction.
 	ApplyStructure(ctx context.Context, o Object, changes []ColumnChange, lockWait time.Duration) (StructurePlan, error)
+	// CheckRows says what committing row changes to the table o would run
+	// and set off, and finds the problems it can before anything is sent.
+	// It changes nothing. It returns ErrNoPrimaryKey for a table without
+	// one, and ErrInTransaction inside a transaction.
+	CheckRows(ctx context.Context, o Object, changes []RowChange) (RowsPlan, error)
+	// ApplyRows commits row changes in one transaction, all or nothing,
+	// waiting at most lockWait for each row. It refuses with ErrRowProblems
+	// while CheckRows finds problems, and fails with a *RowError wrapping
+	// ErrRowChanged when a row is not as it was read.
+	ApplyRows(ctx context.Context, o Object, changes []RowChange, lockWait time.Duration) (RowsResult, error)
 	// IsClosed reports whether the connection is lost and must be reopened.
 	IsClosed() bool
 	Close(ctx context.Context) error

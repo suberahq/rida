@@ -118,7 +118,8 @@ var writeCommands = []string{
 // COPY counts.
 func isWrite(tag string) bool {
 	cmd, _, _ := strings.Cut(tag, " ")
-	return slices.Contains(writeCommands, cmd)
+	// Row edits from the grid are tagged "INSERT, DELETE 3" when mixed.
+	return slices.Contains(writeCommands, strings.TrimSuffix(cmd, ","))
 }
 
 // tagRows is the row count at the end of a tag such as "INSERT 0 5", or 0.

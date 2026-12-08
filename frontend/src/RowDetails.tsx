@@ -24,6 +24,10 @@ interface Props {
   /** Tables pointing at this row: null while looking, empty when none. */
   referencedBy?: RefLink[] | null;
   onOpenReferencing?: (link: RefLink) => void;
+  /** Opens the row in the editor; absent when the table cannot be edited. */
+  onEdit?: () => void;
+  /** The kind of edit waiting for this row, if one is. */
+  pendingKind?: string;
 }
 
 type Pane = "details" | "related";
@@ -42,6 +46,8 @@ export function RowDetails({
   onFollow,
   referencedBy,
   onOpenReferencing,
+  onEdit,
+  pendingKind,
 }: Props) {
   const [pane, setPane] = useState<Pane>("details");
   const [copied, setCopied] = useState("");
@@ -68,6 +74,11 @@ export function RowDetails({
         </h2>
         <span className="pill m">{table ? table.name : "query result"}</span>
         <div className="spacer" />
+        {onEdit && (
+          <button className="btn small" onClick={onEdit} title="Edit this row (E)">
+            Edit <span className="kbd">E</span>
+          </button>
+        )}
         <button className="btn icon" onClick={onClose} aria-label="Close row details" title="Close">
           ×
         </button>
@@ -83,6 +94,13 @@ export function RowDetails({
         </div>
       )}
       <div className="row-panel-body">
+        {pendingKind && (
+          <div className={`row-pending ${pendingKind}`}>
+            {pendingKind === "delete"
+              ? "Marked for deletion: it goes at the next commit."
+              : "Has a pending update, not committed yet. The values here are as read."}
+          </div>
+        )}
         {pane === "details" ? (
           <>
             <dl className="row-fields">

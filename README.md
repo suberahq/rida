@@ -96,6 +96,23 @@ the table, Rida gives up after a few seconds instead of queueing behind it.
 On a production connection Rida shows the change but does not run it: copy it
 or save it as a migration file for your usual review.
 
+### Edit rows, and see what fails before it runs
+
+<img src="docs/screenshots/rows.png" alt="The row editor: a changed total breaks a check constraint, caught before anything is sent" width="900">
+
+Pick a row and press <kbd>E</kbd>, or add a new one. Each field edits by its
+type: a list for an enum or a check such as `status IN (…)`, `NULL` as a
+choice, JSON you can format, a timestamp you can set to now. Beside the
+fields, Rida shows the `UPDATE` it will run and checks it against the
+database first: values that do not fit their type, broken check constraints,
+foreign keys that point nowhere, and rows elsewhere that would stop a delete.
+It names the triggers that fire and what a cascade takes with it.
+
+Edits wait as pending changes, marked in the grid, until you review them and
+commit them in one transaction. A commit saves nothing if someone else
+changed one of the rows since you read it, and it can save an undo script.
+On a production connection Rida shows the SQL but does not commit it.
+
 ### Every statement, remembered
 
 <img src="docs/screenshots/history.png" alt="Query history filtered to today, with one statement's details" width="900">
@@ -131,6 +148,9 @@ code:
 - **Parameters are bound,** never spliced into SQL.
 - **Structure changes show their SQL and cost first,** run all-or-nothing, and
   do not run on production from the app.
+- **Row edits are checked before they are sent,** commit all-or-nothing, never
+  overwrite a row someone else changed, and are not committed on production
+  from the app.
 
 Found a security problem? Please report it privately; see
 [SECURITY.md](SECURITY.md).
@@ -197,6 +217,9 @@ are kept separately, on your computer.
 | <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query |
 | <kbd>Esc</kbd> | Cancel the running query, on the server |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
+| <kbd>E</kbd> | Edit the picked row |
+| <kbd>⌥ ↑</kbd> <kbd>⌥ ↓</kbd> / <kbd>Alt ↑</kbd> <kbd>Alt ↓</kbd> | Move between rows in the row editor |
+| <kbd>⌘ S</kbd> / <kbd>Ctrl S</kbd> | Commit pending row changes |
 
 ## How it is built
 
@@ -223,7 +246,6 @@ The design covers more than is built. Planned next:
 - **Ask Rida:** questions about your schema and data, answered with SQL you
   can read before it runs.
 - **Agents with guarded access,** and approvals for writes on production.
-- **Row editing** with pending changes you review before committing.
 - **Import and export** of CSV and JSON.
 - **Health:** activity, locks and slow queries.
 - **More engines,** starting with SQLite.

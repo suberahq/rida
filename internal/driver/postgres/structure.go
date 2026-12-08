@@ -101,7 +101,7 @@ func (c *pgConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 		return s, err
 	}
 	for rows.Next() {
-		col := driver.StructColumn{Keys: []string{}, Views: []string{}}
+		col := driver.StructColumn{Keys: []string{}, Views: []string{}, Choices: []string{}, Checks: []string{}}
 		var generated bool
 		if err := rows.Scan(&col.Name, &col.Type, &col.Default, &col.NotNull, &col.Identity, &generated); err != nil {
 			rows.Close()
@@ -142,6 +142,10 @@ func (c *pgConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return s, err
+	}
+
+	if err := c.columnChoices(ctx, oid, &s, byName); err != nil {
 		return s, err
 	}
 

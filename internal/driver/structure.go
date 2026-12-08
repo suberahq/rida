@@ -45,6 +45,11 @@ type StructColumn struct {
 	Keys []string `json:"keys"`
 	// Views are the views that read this column.
 	Views []string `json:"views"`
+	// Choices are the values the column allows, from an enum type or a
+	// check constraint such as status IN ('a', 'b'); empty when any.
+	Choices []string `json:"choices"`
+	// Checks name the check constraints that read the column.
+	Checks []string `json:"checks"`
 }
 
 type StructIndex struct {

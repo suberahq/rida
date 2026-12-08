@@ -451,6 +451,79 @@ func (m *Manager) ApplyStructure(ctx context.Context, sessionID string, o driver
 	return p, err
 }
 
+// RowLockWait is how long committing row changes waits for a row another
+// session holds before giving up.
+const RowLockWait = 3 * time.Second
+
+// MaxRowChanges caps how many row changes one commit takes.
+const MaxRowChanges = 500
+
+// CheckRows says what committing row changes to the table o would run and
+// set off, and finds the problems it can, changing nothing.
+func (m *Manager) CheckRows(ctx context.Context, sessionID string, o driver.Object, changes []driver.RowChange) (driver.RowsPlan, error) {
+	if err := rowChangesOK(o, changes); err != nil {
+		return driver.RowsPlan{}, err
+	}
+	var p driver.RowsPlan
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		p, err = c.CheckRows(ctx, o, changes)
+		return err
+	})
+	return p, err
+}
+
+// ApplyRows commits row changes in one transaction and records them in
+// history, as one write.
+func (m *Manager) ApplyRows(ctx context.Context, sessionID string, o driver.Object, changes []driver.RowChange) (driver.RowsResult, error) {
+	if err := rowChangesOK(o, changes); err != nil {
+		return driver.RowsResult{}, err
+	}
+	var res driver.RowsResult
+	started := time.Now()
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		res, err = c.ApplyRows(ctx, o, changes, RowLockWait)
+		return err
+	})
+	// Only a commit that was tried is history: not one refused for its
+	// problems or before it began.
+	if len(res.Plan.Statements) > 0 && !errors.Is(err, driver.ErrRowProblems) && !errors.Is(err, driver.ErrInTransaction) {
+		pr := Progress{QueryID: newID(), State: StateDone, Tag: rowTag(changes),
+			ElapsedMs: float64(time.Since(started).Microseconds()) / 1000}
+		if err != nil {
+			pr.State, pr.Tag, pr.Error = StateFailed, "", err.Error()
+		}
+		m.opts.OnQueryEnd(QueryEnd{SessionID: sessionID, SQL: strings.Join(res.Plan.Statements, "\n"), Started: started, Progress: pr})
+	}
+	return res, err
+}
+
+func rowChangesOK(o driver.Object, changes []driver.RowChange) error {
+	switch {
+	case o.Kind != driver.KindTable:
+		return errors.New("rows: not a table")
+	case len(changes) == 0:
+		return errors.New("rows: no changes")
+	case len(changes) > MaxRowChanges:
+		return fmt.Errorf("rows: at most %d changes at once", MaxRowChanges)
+	}
+	return nil
+}
+
+// rowTag names a commit of row changes for history, like a command tag:
+// "UPDATE 2" when all are updates, "INSERT, DELETE 3" when mixed.
+func rowTag(changes []driver.RowChange) string {
+	var kinds []string
+	for _, k := range []driver.RowChangeKind{driver.RowInsert, driver.RowUpdate, driver.RowDelete} {
+		for _, ch := range changes {
+			if ch.Kind == k {
+				kinds = append(kinds, strings.ToUpper(string(k)))
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("%s %d", strings.Join(kinds, ", "), len(changes))
+}
+
 // MaxLogRead caps how much of the server log one ServerLog call reads.
 const MaxLogRead = 1 << 20
 

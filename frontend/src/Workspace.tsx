@@ -480,6 +480,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     onOpenReferencing={openReferencing}
                     onOpenRef={openRef}
                     onSave={(sql) => saveTab(t.id, sql)}
+                    environment={environment}
+                    onToast={setToast}
                   />
                 ))}
                 {tabs.length === 0 && (

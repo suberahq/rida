@@ -25,6 +25,8 @@ export interface GridProps {
   selectedRow?: number | null;
   /** Called when a row is clicked, or moved to with the arrow keys. */
   onSelectRow?: (index: number) => void;
+  /** The pending edit to a row, to mark it: "update" or "delete". */
+  markOf?: (row: Row) => string | undefined;
 }
 
 interface Viewport {
@@ -38,7 +40,16 @@ interface Viewport {
  * Grid is a virtualized, read-only result grid. Only the visible rows and
  * columns are in the DOM, and rows come from a bounded RowCache.
  */
-export function Grid({ columns, rowCount, cache, onFirstRows, scrollerRef, selectedRow, onSelectRow }: GridProps) {
+export function Grid({
+  columns,
+  rowCount,
+  cache,
+  onFirstRows,
+  scrollerRef,
+  selectedRow,
+  onSelectRow,
+  markOf,
+}: GridProps) {
   const ownRef = useRef<HTMLDivElement>(null);
   const ref = scrollerRef ?? ownRef;
   const [vp, setVp] = useState<Viewport>({ top: 0, left: 0, width: 0, height: 0 });
@@ -103,11 +114,12 @@ export function Grid({ columns, rowCount, cache, onFirstRows, scrollerRef, selec
 
   const rows: React.ReactNode[] = [];
   for (let i = start; i < end; i++) {
+    const row = cache.get(i);
     rows.push(
       <GridRow
         key={i % 256}
         index={i}
-        row={cache.get(i)}
+        row={row}
         top={(i - start) * ROW_HEIGHT}
         width={totalWidth}
         gutter={gutter}
@@ -116,6 +128,7 @@ export function Grid({ columns, rowCount, cache, onFirstRows, scrollerRef, selec
         offsets={offsets}
         widths={widths}
         selected={i === selectedRow}
+        mark={markOf && row ? markOf(row) : undefined}
         onSelect={onSelectRow}
       />,
     );
@@ -174,7 +187,10 @@ export function Grid({ columns, rowCount, cache, onFirstRows, scrollerRef, selec
         <div className="grid-header" role="row" aria-rowindex={1} style={{ height: HEADER_HEIGHT, width: totalWidth }}>
           {header}
         </div>
-        <div className="grid-block" style={{ transform: `translateY(${HEADER_HEIGHT + blockTop}px)`, width: totalWidth }}>
+        <div
+          className="grid-block"
+          style={{ transform: `translateY(${HEADER_HEIGHT + blockTop}px)`, width: totalWidth }}
+        >
           {rows}
         </div>
       </div>
@@ -230,10 +246,11 @@ interface GridRowProps {
   offsets: number[];
   widths: number[];
   selected: boolean;
+  mark?: string;
   onSelect?: (index: number) => void;
 }
 
-function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, selected, onSelect }: GridRowProps) {
+function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, selected, mark, onSelect }: GridRowProps) {
   const cells: React.ReactNode[] = [];
   for (let c = c0; c < c1; c++) {
     const v = row?.[c];
@@ -256,7 +273,7 @@ function GridRow({ index, row, top, width, gutter, c0, c1, offsets, widths, sele
   }
   return (
     <div
-      className={selected ? "grid-row selected" : "grid-row"}
+      className={`grid-row${selected ? " selected" : ""}${mark ? ` pending-${mark}` : ""}`}
       role="row"
       style={{ top, width, height: ROW_HEIGHT }}
       aria-rowindex={index + 2}

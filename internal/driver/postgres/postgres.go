@@ -46,6 +46,7 @@ func (pgDriver) Capabilities() driver.Capabilities {
 		TransactionalDDL: true,
 		ServerLog:        true,
 		EditStructure:    true,
+		EditRows:         true,
 	}
 }
 

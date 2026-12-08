@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -11,16 +12,29 @@ import {
   api,
   forgetProgress,
   lastProgress,
+  ObjectKind,
   onProgress,
+  RowChangeKind,
   type ColumnRef,
   type DbObject,
   type Filter,
   type Progress,
   type RoutineRef,
+  type Row,
   type SavedQueryData,
   type SessionInfo,
+  type StructureData,
   type TableColumn,
 } from "./api";
+import {
+  fieldInfo,
+  plural,
+  rowKey,
+  upsertPending,
+  type PendingChange,
+} from "./edits";
+import { PendingChanges } from "./PendingChanges";
+import { RowEditor, type EditTarget } from "./RowEditor";
 import { FilterBar } from "./FilterBar";
 import { RoutineView } from "./RoutineView";
 import { paramNames, paramTypes } from "./saved";
@@ -125,6 +139,9 @@ interface Props {
   onOpenRef: (r: RoutineRef) => void;
   /** Saves a query tab's SQL: back to its saved query, or as a new one. */
   onSave: (sql: string) => void;
+  /** The connection's environment: production only shows what would run. */
+  environment: string;
+  onToast: (text: string) => void;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -164,6 +181,12 @@ export const TabView = forwardRef<TabHandle, Props>(
       null,
     );
     const [picked, setPicked] = useState<PickedRow | null>(null);
+    // Row edits waiting to be committed, the row editor, and the review.
+    const [edits, setEdits] = useState<PendingChange[]>([]);
+    const [editing, setEditing] = useState<EditTarget | null>(null);
+    const [reviewing, setReviewing] = useState(false);
+    const [structure, setStructure] = useState<StructureData | null>(null);
+    const [structureN, setStructureN] = useState(0);
     const [filters, setFilters] = useState<Filter[]>(
       tab.kind === "object" ? tab.request.filters : [],
     );
@@ -406,6 +429,147 @@ export const TabView = forwardRef<TabHandle, Props>(
       shownPick,
       objectsKey,
     );
+    const keyCols = useMemo(
+      () => (tableColumns ?? []).filter((c) => c.primaryKey),
+      [tableColumns],
+    );
+    const editable =
+      !!table &&
+      table.kind === ObjectKind.KindTable &&
+      session.capabilities.EditRows &&
+      keyCols.length > 0 &&
+      !!current &&
+      columns.length > 0;
+    const fields = useMemo(
+      () =>
+        structure && tableColumns
+          ? fieldInfo(columns, tableColumns, structure.columns)
+          : null,
+      [structure, tableColumns, columns],
+    );
+    // Pending edits are marked in the grid by key, so the marks stay right
+    // when the rows are read again.
+    const markByKey = useMemo(
+      () =>
+        new Map(
+          edits
+            .filter((e) => e.change.kind !== RowChangeKind.RowInsert)
+            .map((e) => [
+              JSON.stringify(e.change.key),
+              e.change.kind as string,
+            ]),
+        ),
+      [edits],
+    );
+    const markOf = useCallback(
+      (row: Row) => {
+        if (markByKey.size === 0) return undefined;
+        const k = rowKey(columns, row, keyCols);
+        return k ? markByKey.get(JSON.stringify(k)) : undefined;
+      },
+      [markByKey, columns, keyCols],
+    );
+
+    // The editor and the review need the table's structure: its defaults,
+    // generated columns and allowed values.
+    const needStructure = (!!editing || reviewing) && !!table && !structure;
+    useEffect(() => {
+      if (!needStructure || !table) return;
+      if (busyElsewhere) return;
+      let live = true;
+      api.structure
+        .read(session.id, table)
+        .then((st) => live && setStructure(st))
+        .catch((err) => {
+          if (!live) return;
+          if (isBusy(err))
+            setTimeout(() => live && setStructureN((n) => n + 1), 200);
+          else
+            props.onToast(
+              `Could not read ${table.name}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+        });
+      return () => {
+        live = false;
+      };
+    }, [needStructure, structureN, busyElsewhere]);
+
+    function editRow(index: number) {
+      setReviewing(false);
+      setEditing({ mode: "update", index });
+    }
+
+    function addRow() {
+      setReviewing(false);
+      setEditing({ mode: "insert", n: Date.now(), from: {} });
+    }
+
+    function editPending(p: PendingChange) {
+      if (p.change.kind === RowChangeKind.RowInsert) {
+        setReviewing(false);
+        setEditing({ mode: "insert", n: Number(p.id.split(":")[1]), from: {} });
+      } else if (current) {
+        // Find the row among those read, which may have moved since.
+        const want = JSON.stringify(p.change.key);
+        const rows = Math.min(progress?.rows ?? 0, BROWSE_ROWS);
+        for (let i = 0; i < rows; i++) {
+          const r = current.cache.get(i);
+          const k = r && rowKey(columns, r, keyCols);
+          if (k && JSON.stringify(k) === want) return editRow(i);
+        }
+        props.onToast(
+          `${p.label} is not among the rows shown; change the filters to find it`,
+        );
+      }
+    }
+
+    /**
+     * Commits pending edits, with the editor's current one, in one
+     * transaction. Resolves with an error to show, or "" when committed.
+     */
+    async function commitEdits(
+      chosen: PendingChange[],
+      saveUndo: boolean,
+    ): Promise<string> {
+      if (!table || chosen.length === 0) return "";
+      try {
+        const done = await api.edits.apply(
+          session.id,
+          table,
+          chosen.map((c) => c.change),
+        );
+        const ids = new Set(chosen.map((c) => c.id));
+        setEdits((es) => es.filter((e) => !ids.has(e.id)));
+        setEditing(null);
+        setReviewing(false);
+        props.onToast(
+          `Committed ${plural(chosen.length, "change")} to ${table.name}`,
+        );
+        if (saveUndo && done.undo.length > 0) {
+          api.edits
+            .saveUndo(`${table.schema}.${table.name}`, done.undo)
+            .then(
+              (path) =>
+                path && props.onToast(`Saved the undo script to ${path}`),
+            )
+            .catch((err) =>
+              props.onToast(
+                `Undo script not saved: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+        }
+        open(filters);
+        return "";
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        // "change 2: …" names the change by its place in the list.
+        return text.replace(/^change (\d+): /, (m, n) => {
+          const c = chosen[Number(n) - 1];
+          return c ? `${c.label}: ` : m;
+        });
+      }
+    }
+
     const elapsed =
       progress && ended(progress)
         ? progress.elapsedMs
@@ -440,6 +604,7 @@ export const TabView = forwardRef<TabHandle, Props>(
               setPicked({ queryId: current.id, index: 0, values: first });
           }}
           selectedRow={shownPick?.index ?? null}
+          markOf={markOf}
           onSelectRow={(index) => {
             // A row still loading has nothing to show yet.
             const values = current.cache.get(index);
@@ -568,10 +733,59 @@ export const TabView = forwardRef<TabHandle, Props>(
                       : columns
                   }
                   onChange={(next) => open(next)}
-                  meta={meta}
+                  meta={
+                    <>
+                      {meta}
+                      {editable && (
+                        <button className="btn small" onClick={addRow}>
+                          Add row
+                        </button>
+                      )}
+                    </>
+                  }
                 />
               )}
-              <div className="results">{body}</div>
+              <div
+                className="results"
+                onKeyDown={(e) => {
+                  // E edits the picked row, as in the design.
+                  if (
+                    e.key === "e" &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey &&
+                    editable &&
+                    shownPick &&
+                    !(
+                      e.target instanceof HTMLInputElement ||
+                      e.target instanceof HTMLTextAreaElement
+                    )
+                  ) {
+                    e.preventDefault();
+                    editRow(shownPick.index);
+                  }
+                }}
+              >
+                {body}
+              </div>
+              {edits.length > 0 && (
+                <div className="pending-bar" role="status">
+                  <span className="pill changed">
+                    {plural(edits.length, "pending change")}
+                  </span>
+                  <span className="muted">not sent to the database yet</span>
+                  <div className="spacer" />
+                  <button className="btn small" onClick={() => setEdits([])}>
+                    Discard
+                  </button>
+                  <button
+                    className="btn small"
+                    onClick={() => setReviewing(true)}
+                  >
+                    Review and commit
+                  </button>
+                </div>
+              )}
             </div>
             {shownPick && (
               <RowDetails
@@ -583,6 +797,73 @@ export const TabView = forwardRef<TabHandle, Props>(
                 onFollow={props.onFollow}
                 referencedBy={referencedBy}
                 onOpenReferencing={props.onOpenReferencing}
+                onEdit={editable ? () => editRow(shownPick.index) : undefined}
+                pendingKind={markOf(shownPick.values)}
+              />
+            )}
+            {editing && table && current && tableColumns && (
+              <RowEditor
+                session={session}
+                table={table}
+                environment={props.environment}
+                columns={columns}
+                tableColumns={tableColumns}
+                fields={fields}
+                cache={current.cache}
+                rowCount={progress?.rows ?? 0}
+                target={editing}
+                pending={edits}
+                busyElsewhere={busyElsewhere}
+                onTarget={(t) => {
+                  setEditing(t);
+                  if (t.mode === "update") {
+                    const values = current.cache.get(t.index);
+                    if (values)
+                      setPicked({
+                        queryId: current.id,
+                        index: t.index,
+                        values,
+                      });
+                  }
+                }}
+                onPending={(p) => setEdits((es) => upsertPending(es, p))}
+                onRemovePending={(id) =>
+                  setEdits((es) => es.filter((e) => e.id !== id))
+                }
+                onCommit={(cur) =>
+                  commitEdits(cur ? upsertPending(edits, cur) : edits, false)
+                }
+                onReview={() => {
+                  setEditing(null);
+                  setReviewing(true);
+                }}
+                onClose={() => setEditing(null)}
+                onFollow={props.onFollow}
+              />
+            )}
+            {reviewing && table && (
+              <PendingChanges
+                session={session}
+                table={table}
+                environment={props.environment}
+                pending={edits}
+                busyElsewhere={busyElsewhere}
+                onRevert={(id) =>
+                  setEdits((es) => es.filter((e) => e.id !== id))
+                }
+                onDiscardAll={() => {
+                  setEdits([]);
+                  setReviewing(false);
+                }}
+                onEdit={editPending}
+                onCommit={(ids, saveUndo) =>
+                  commitEdits(
+                    edits.filter((e) => ids.includes(e.id)),
+                    saveUndo,
+                  )
+                }
+                onClose={() => setReviewing(false)}
+                onToast={props.onToast}
               />
             )}
           </>

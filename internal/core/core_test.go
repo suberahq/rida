@@ -87,6 +87,27 @@ func (c *fakeConn) ApplyStructure(ctx context.Context, o driver.Object, ch []dri
 	}
 	return p, err
 }
+func (c *fakeConn) CheckRows(_ context.Context, o driver.Object, ch []driver.RowChange) (driver.RowsPlan, error) {
+	p := driver.RowsPlan{}
+	for _, c := range ch {
+		p.Statements = append(p.Statements, strings.ToUpper(string(c.Kind))+" "+o.Name+";")
+		if c.Key["id"] == "bad" {
+			p.Problems = append(p.Problems, driver.RowProblem{Message: "bad"})
+		}
+	}
+	return p, nil
+}
+func (c *fakeConn) ApplyRows(ctx context.Context, o driver.Object, ch []driver.RowChange, _ time.Duration) (driver.RowsResult, error) {
+	p, _ := c.CheckRows(ctx, o, ch)
+	res := driver.RowsResult{Plan: p}
+	switch {
+	case len(p.Problems) > 0:
+		return res, driver.ErrRowProblems
+	case ch[0].Key["id"] == "stale":
+		return res, &driver.RowError{Change: 0, Err: driver.ErrRowChanged}
+	}
+	return res, nil
+}
 func (c *fakeConn) ServerLog(_ context.Context, cur driver.LogCursor, maxBytes int64) (driver.LogChunk, error) {
 	return driver.LogChunk{
 		Lines: []driver.LogLine{{Level: "LOG", Message: fmt.Sprintf("read %d from %d", maxBytes, cur.Offset)}},
@@ -533,6 +554,50 @@ func TestRoutineAndTry(t *testing.T) {
 	}
 	m.Cancel(qid)
 	log.wait(t)
+}
+
+func TestApplyRowsRecords(t *testing.T) {
+	ends := make(chan QueryEnd, 4)
+	m := NewManager(Options{OnQueryEnd: func(e QueryEnd) { ends <- e }, SpoolDir: t.TempDir()})
+	t.Cleanup(func() { m.Shutdown(context.Background()) })
+	info, err := m.Connect(context.Background(), "fake", driver.ConnConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	table := driver.Object{Schema: "public", Name: "orders", Kind: driver.KindTable, Ref: "1"}
+	row := func(kind driver.RowChangeKind, id string) driver.RowChange {
+		return driver.RowChange{Kind: kind, Key: map[string]string{"id": id}}
+	}
+	if _, err := m.ApplyRows(ctx, info.ID, table, []driver.RowChange{row(driver.RowDelete, "1"), row(driver.RowInsert, ""), row(driver.RowDelete, "2")}); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-ends; e.SQL != "DELETE orders;\nINSERT orders;\nDELETE orders;" || e.Progress.State != StateDone || e.Progress.Tag != "INSERT, DELETE 3" {
+		t.Fatalf("applied = %+v", e)
+	}
+	if _, err := m.ApplyRows(ctx, info.ID, table, []driver.RowChange{row(driver.RowUpdate, "stale")}); !errors.Is(err, driver.ErrRowChanged) {
+		t.Fatalf("stale = %v", err)
+	}
+	if e := <-ends; e.Progress.State != StateFailed || e.Progress.Error == "" {
+		t.Fatalf("stale = %+v", e)
+	}
+	// Refused for problems, empty, or not a table: nothing ran, nothing is recorded.
+	if _, err := m.ApplyRows(ctx, info.ID, table, []driver.RowChange{row(driver.RowUpdate, "bad")}); !errors.Is(err, driver.ErrRowProblems) {
+		t.Fatalf("problems = %v", err)
+	}
+	if _, err := m.ApplyRows(ctx, info.ID, table, nil); err == nil {
+		t.Error("committed no changes")
+	}
+	view := table
+	view.Kind = driver.KindView
+	if _, err := m.CheckRows(ctx, info.ID, view, []driver.RowChange{row(driver.RowDelete, "1")}); err == nil {
+		t.Error("checked rows of a view")
+	}
+	select {
+	case e := <-ends:
+		t.Fatalf("unexpected record %+v", e)
+	case <-time.After(50 * time.Millisecond):
+	}
 }
 
 func TestApplyStructureRecords(t *testing.T) {
