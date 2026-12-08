@@ -392,422 +392,426 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
         } as React.CSSProperties
       }
     >
-      <Rail current={section} onSelect={show} />
-      <div className="workspace">
-        <header className="topbar">
-          {showObjects && onTabs && (
-            <button
-              className="btn icon narrow-only"
-              aria-label={listOpen ? "Hide tables" : "Show tables"}
-              aria-expanded={listOpen}
-              title="Tables and views"
-              onClick={() => setListOpen((o) => !o)}
-            >
-              ☰
-            </button>
-          )}
-          <ConnectionMenu
-            label={label}
-            environment={environment}
-            version={session.serverVersion}
-            processId={session.processId}
-            onDisconnect={onDisconnect}
-          />
-          <CommandBar
-            ref={commandBar}
-            objects={objects}
-            saved={saved?.queries ?? []}
-            onObject={(o) => {
-              openObject(o);
-              setSection("tables");
-            }}
-            onSaved={(q) => {
-              setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
-              setSection("saved");
-            }}
-            onSection={show}
-          />
-          <button className="btn wide-only" onClick={() => newQuery()}>
-            New query
-          </button>
-          {showObjects && (
-            <button
-              className="btn wide-only"
-              onClick={showStructure}
-              title={
-                activeObject && !isRoutine(activeObject)
-                  ? `The structure of ${activeObject.name}`
-                  : "Tables, keys and indexes"
-              }
-            >
-              Structure
-            </button>
-          )}
+      {/* The header is the title bar: on macOS the window buttons sit at its start. */}
+      <header className="topbar titlebar">
+        {showObjects && onTabs && (
           <button
-            className={`btn${asking ? " on" : ""}`}
-            aria-pressed={asking}
-            onClick={() => setAsking((a) => !a)}
-            title="Ask about your data, or describe a change"
+            className="btn icon narrow-only"
+            aria-label={listOpen ? "Hide tables" : "Show tables"}
+            aria-expanded={listOpen}
+            title="Tables and views"
+            onClick={() => setListOpen((o) => !o)}
           >
-            <span className="wide-only">Ask Rida</span>
-            <span className="narrow-only">Ask</span>
+            ☰
           </button>
-          {busy && (
-            <button className="btn danger" onClick={() => runningHandle()?.cancel()} title="Cancel (Esc)">
-              Cancel <span className="kbd">Esc</span>
-            </button>
-          )}
-          {onTabs && active?.kind === "query" && (
-            <button
-              className="btn"
-              onClick={() => activeHandle()?.explain()}
-              disabled={!canRun}
-              title="Show how the database runs this statement, and what slows it"
-            >
-              Explain
-            </button>
-          )}
-          {onTabs && active?.kind === "query" && (
-            <button
-              className="btn primary"
-              onClick={() =>
-                activeHandle()
-                  ?.run()
-                  .catch(() => {})
-              }
-              disabled={!canRun}
-            >
-              Run <span className="kbd">{MOD} Enter</span>
-            </button>
-          )}
-        </header>
-
-        <div className="sections-row">
-          <div className="sections">
-            <div
-              className={`tab-view section${onTabs ? "" : " inactive"}${listOpen ? " list-open" : ""}`}
-              inert={!onTabs}
-            >
-              {showObjects && (
-                <ObjectsSidebar
-                  sessionId={session.id}
-                  reloadKey={objectsKey}
-                  idleKey={idleKey}
-                  selected={activeObject}
-                  columns={activeObject ? (columnsByTab[activeId] ?? null) : null}
-                  onSelect={(o) => {
-                    openObject(o);
-                    setListOpen(false);
-                  }}
-                  saved={saved?.queries ?? []}
-                  onOpenSaved={(q) => {
-                    setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
-                    setSection("saved");
-                  }}
-                  onLoaded={(list) => {
-                    objectsRef.current = list;
-                    setObjects(list);
-                    const names = [...new Set(list.filter((o) => !isRoutine(o)).map((o) => o.schema))];
-                    const sorted = names.sort((a, b) =>
-                      a === "public" ? -1 : b === "public" ? 1 : a.localeCompare(b),
-                    );
-                    setSchemas(sorted);
-                    setSchema((cur) => (sorted.includes(cur) || sorted.length === 0 ? cur : sorted[0]));
-                  }}
-                />
-              )}
-              {showObjects && (
-                <ResizeHandle
-                  edge="right"
-                  className="gap objects-resize"
-                  label="Tables list width"
-                  size={objectsW.size}
-                  min={objectsW.min}
-                  max={() => Math.min(560, window.innerWidth - 520)}
-                  onSize={objectsW.set}
-                  onReset={objectsW.reset}
-                />
-              )}
-              <div className="workspace-main" onMouseDown={() => listOpen && setListOpen(false)}>
-                <div className="tabs" role="tablist" aria-label="Open tabs">
-                  {tabs.map((t) => {
-                    const title = tabTitle(t);
-                    const isActive = t.id === activeId && !showImport;
-                    return (
-                      <div key={t.id} className={`tab-item${isActive ? " active" : ""}`}>
+        )}
+        <ConnectionMenu
+          label={label}
+          environment={environment}
+          version={session.serverVersion}
+          processId={session.processId}
+          onDisconnect={onDisconnect}
+        />
+        <CommandBar
+          ref={commandBar}
+          objects={objects}
+          saved={saved?.queries ?? []}
+          onObject={(o) => {
+            openObject(o);
+            setSection("tables");
+          }}
+          onSaved={(q) => {
+            setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
+            setSection("saved");
+          }}
+          onSection={show}
+        />
+        <button className="btn wide-only" onClick={() => newQuery()}>
+          New query
+        </button>
+        {showObjects && (
+          <button
+            className="btn wide-only"
+            onClick={showStructure}
+            title={
+              activeObject && !isRoutine(activeObject)
+                ? `The structure of ${activeObject.name}`
+                : "Tables, keys and indexes"
+            }
+          >
+            Structure
+          </button>
+        )}
+        <button
+          className={`btn${asking ? " on" : ""}`}
+          aria-pressed={asking}
+          onClick={() => setAsking((a) => !a)}
+          title="Ask about your data, or describe a change"
+        >
+          <span className="wide-only">Ask Rida</span>
+          <span className="narrow-only">Ask</span>
+        </button>
+        {busy && (
+          <button className="btn danger" onClick={() => runningHandle()?.cancel()} title="Cancel (Esc)">
+            Cancel <span className="kbd">Esc</span>
+          </button>
+        )}
+        {onTabs && active?.kind === "query" && (
+          <button
+            className="btn"
+            onClick={() => activeHandle()?.explain()}
+            disabled={!canRun}
+            title="Show how the database runs this statement, and what slows it"
+          >
+            Explain
+          </button>
+        )}
+        {onTabs && active?.kind === "query" && (
+          <button
+            className="btn primary"
+            onClick={() =>
+              activeHandle()
+                ?.run()
+                .catch(() => {})
+            }
+            disabled={!canRun}
+          >
+            Run <span className="kbd">{MOD} Enter</span>
+          </button>
+        )}
+      </header>
+      <div className="app-body">
+        <Rail current={section} onSelect={show} />
+        <div className="workspace">
+          <div className="sections-row">
+            <div className="sections">
+              <div
+                className={`tab-view section${onTabs ? "" : " inactive"}${listOpen ? " list-open" : ""}`}
+                inert={!onTabs}
+              >
+                {showObjects && (
+                  <ObjectsSidebar
+                    sessionId={session.id}
+                    reloadKey={objectsKey}
+                    idleKey={idleKey}
+                    selected={activeObject}
+                    columns={activeObject ? (columnsByTab[activeId] ?? null) : null}
+                    onSelect={(o) => {
+                      openObject(o);
+                      setListOpen(false);
+                    }}
+                    saved={saved?.queries ?? []}
+                    onOpenSaved={(q) => {
+                      setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
+                      setSection("saved");
+                    }}
+                    onLoaded={(list) => {
+                      objectsRef.current = list;
+                      setObjects(list);
+                      const names = [...new Set(list.filter((o) => !isRoutine(o)).map((o) => o.schema))];
+                      const sorted = names.sort((a, b) =>
+                        a === "public" ? -1 : b === "public" ? 1 : a.localeCompare(b),
+                      );
+                      setSchemas(sorted);
+                      setSchema((cur) => (sorted.includes(cur) || sorted.length === 0 ? cur : sorted[0]));
+                    }}
+                  />
+                )}
+                {showObjects && (
+                  <ResizeHandle
+                    edge="right"
+                    className="gap objects-resize"
+                    label="Tables list width"
+                    size={objectsW.size}
+                    min={objectsW.min}
+                    max={() => Math.min(560, window.innerWidth - 520)}
+                    onSize={objectsW.set}
+                    onReset={objectsW.reset}
+                  />
+                )}
+                <div className="workspace-main" onMouseDown={() => listOpen && setListOpen(false)}>
+                  <div className="tabs" role="tablist" aria-label="Open tabs">
+                    {tabs.map((t) => {
+                      const title = tabTitle(t);
+                      const isActive = t.id === activeId && !showImport;
+                      return (
+                        <div key={t.id} className={`tab-item${isActive ? " active" : ""}`}>
+                          <button
+                            role="tab"
+                            id={`tab-${t.id}`}
+                            aria-selected={isActive}
+                            aria-controls={`tabpanel-${t.id}`}
+                            className={`tab-button${t.kind === "object" && isRoutine(t.object) ? " m" : ""}`}
+                            title={t.kind === "object" ? `${t.object.schema}.${title}` : title}
+                            onClick={() => {
+                              setActiveId(t.id);
+                              setShowImport(false);
+                            }}
+                            onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
+                          >
+                            {runningId === t.id && <span className="tab-running" aria-label="running" />}
+                            {title}
+                          </button>
+                          <button
+                            className="tab-close"
+                            aria-label={`Close ${title}`}
+                            title="Close tab"
+                            onClick={() => closeTab(t.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {importing && (
+                      <div className={`tab-item import-tab${showImport ? " active" : ""}`}>
                         <button
                           role="tab"
-                          id={`tab-${t.id}`}
-                          aria-selected={isActive}
-                          aria-controls={`tabpanel-${t.id}`}
-                          className={`tab-button${t.kind === "object" && isRoutine(t.object) ? " m" : ""}`}
-                          title={t.kind === "object" ? `${t.object.schema}.${title}` : title}
-                          onClick={() => {
-                            setActiveId(t.id);
-                            setShowImport(false);
-                          }}
-                          onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
+                          aria-selected={showImport}
+                          className="tab-button"
+                          title={`Import into ${importing.schema}.${importing.name}`}
+                          onClick={() => setShowImport(true)}
                         >
-                          {runningId === t.id && <span className="tab-running" aria-label="running" />}
-                          {title}
+                          Import · {importing.name}
                         </button>
                         <button
                           className="tab-close"
-                          aria-label={`Close ${title}`}
-                          title="Close tab"
-                          onClick={() => closeTab(t.id)}
+                          aria-label="Close the import"
+                          title="Close the import"
+                          onClick={() => {
+                            setImporting(null);
+                            setShowImport(false);
+                          }}
                         >
                           ×
                         </button>
                       </div>
-                    );
-                  })}
-                  {importing && (
-                    <div className={`tab-item import-tab${showImport ? " active" : ""}`}>
-                      <button
-                        role="tab"
-                        aria-selected={showImport}
-                        className="tab-button"
-                        title={`Import into ${importing.schema}.${importing.name}`}
-                        onClick={() => setShowImport(true)}
-                      >
-                        Import · {importing.name}
-                      </button>
-                      <button
-                        className="tab-close"
-                        aria-label="Close the import"
-                        title="Close the import"
-                        onClick={() => {
+                    )}
+                    <button className="tab-new" aria-label="New query" title="New query" onClick={() => newQuery()}>
+                      +
+                    </button>
+                  </div>
+                  <div className="tab-views">
+                    {tabs.map((t) => (
+                      <TabView
+                        key={t.id}
+                        ref={(h) => {
+                          if (h) handles.current.set(t.id, h);
+                        }}
+                        tab={t}
+                        rowPanel={rowPanelW}
+                        session={session}
+                        active={onTabs && t.id === activeId && !showImport}
+                        busyElsewhere={runningId !== null && runningId !== t.id}
+                        objectsKey={objectsKey}
+                        statusTarget={statusEl}
+                        onRunningChange={(running) => setRunningId((r) => (running ? t.id : r === t.id ? null : r))}
+                        onEnded={(p) => {
+                          // A statement without a result set (CREATE, DROP, ALTER …)
+                          // may have changed the tables; SELECTs cannot.
+                          if (p.state === "done" && (p.columns?.length ?? 0) === 0) setObjectsKey((k) => k + 1);
+                          setIdleKey((k) => k + 1);
+                          if (t.kind === "query" && t.saved?.record) {
+                            api.savedQueries
+                              .recordRun(t.saved.query.path, p.state, p.rows, p.elapsedMs, label)
+                              .then(reloadSaved)
+                              .catch(() => {});
+                          }
+                        }}
+                        onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
+                        onFollow={followRef}
+                        findTable={findTable}
+                        connectionName={label.includes(" · ") ? label.slice(0, label.lastIndexOf(" · ")) : label}
+                        onOpenStructure={showStructure}
+                        onOpenSql={(q) => newQuery(q)}
+                        onPendingCount={pendingFor(t.id)}
+                        onOpenReferencing={openReferencing}
+                        onOpenRef={openRef}
+                        onSave={(sql) => saveTab(t.id, sql)}
+                        environment={environment}
+                        onToast={setToast}
+                        onImport={
+                          t.kind === "object"
+                            ? () => {
+                                setImporting(t.object);
+                                setShowImport(true);
+                              }
+                            : undefined
+                        }
+                      />
+                    ))}
+                    {importing && (
+                      <ImportView
+                        key={`${importing.schema}.${importing.name}`}
+                        session={session}
+                        table={importing}
+                        active={onTabs && showImport}
+                        environment={environment}
+                        busyElsewhere={busy}
+                        onClose={() => {
                           setImporting(null);
                           setShowImport(false);
                         }}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  )}
-                  <button className="tab-new" aria-label="New query" title="New query" onClick={() => newQuery()}>
-                    +
-                  </button>
-                </div>
-                <div className="tab-views">
-                  {tabs.map((t) => (
-                    <TabView
-                      key={t.id}
-                      ref={(h) => {
-                        if (h) handles.current.set(t.id, h);
-                      }}
-                      tab={t}
-                      rowPanel={rowPanelW}
-                      session={session}
-                      active={onTabs && t.id === activeId && !showImport}
-                      busyElsewhere={runningId !== null && runningId !== t.id}
-                      objectsKey={objectsKey}
-                      statusTarget={statusEl}
-                      onRunningChange={(running) => setRunningId((r) => (running ? t.id : r === t.id ? null : r))}
-                      onEnded={(p) => {
-                        // A statement without a result set (CREATE, DROP, ALTER …)
-                        // may have changed the tables; SELECTs cannot.
-                        if (p.state === "done" && (p.columns?.length ?? 0) === 0) setObjectsKey((k) => k + 1);
-                        setIdleKey((k) => k + 1);
-                        if (t.kind === "query" && t.saved?.record) {
-                          api.savedQueries
-                            .recordRun(t.saved.query.path, p.state, p.rows, p.elapsedMs, label)
-                            .then(reloadSaved)
-                            .catch(() => {});
-                        }
-                      }}
-                      onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
-                      onFollow={followRef}
-                      findTable={findTable}
-                      connectionName={label.includes(" · ") ? label.slice(0, label.lastIndexOf(" · ")) : label}
-                      onOpenStructure={showStructure}
-                      onOpenSql={(q) => newQuery(q)}
-                      onPendingCount={pendingFor(t.id)}
-                      onOpenReferencing={openReferencing}
-                      onOpenRef={openRef}
-                      onSave={(sql) => saveTab(t.id, sql)}
-                      environment={environment}
-                      onToast={setToast}
-                      onImport={
-                        t.kind === "object"
-                          ? () => {
-                              setImporting(t.object);
-                              setShowImport(true);
-                            }
-                          : undefined
-                      }
-                    />
-                  ))}
-                  {importing && (
-                    <ImportView
-                      key={`${importing.schema}.${importing.name}`}
-                      session={session}
-                      table={importing}
-                      active={onTabs && showImport}
-                      environment={environment}
-                      busyElsewhere={busy}
-                      onClose={() => {
-                        setImporting(null);
-                        setShowImport(false);
-                      }}
-                      onOpenTable={() => {
-                        const t = importing;
-                        setImporting(null);
-                        setShowImport(false);
-                        openObject(t, []);
-                        setSection("tables");
-                      }}
-                      onToast={setToast}
-                    />
-                  )}
-                  {tabs.length === 0 && (
-                    <div className="empty">
-                      <div>
-                        Open a table from the sidebar, or{" "}
-                        <button className="btn small" onClick={() => newQuery()}>
-                          start a new query
-                        </button>
+                        onOpenTable={() => {
+                          const t = importing;
+                          setImporting(null);
+                          setShowImport(false);
+                          openObject(t, []);
+                          setSection("tables");
+                        }}
+                        onToast={setToast}
+                      />
+                    )}
+                    {tabs.length === 0 && (
+                      <div className="empty">
+                        <div>
+                          Open a table from the sidebar, or{" "}
+                          <button className="btn small" onClick={() => newQuery()}>
+                            start a new query
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <SavedView
-              active={section === "saved"}
-              saved={saved}
-              loadError={savedError}
-              onReload={reloadSaved}
-              connection={label}
-              busy={busy}
-              onRun={(q, v) => openSaved(q, v, "run")}
-              onExplain={(q, v) => openSaved(q, v, "explain")}
-              onOpenInEditor={(q, v) => openSaved(q, v, "edit")}
-              select={savedSelect}
-              focusSearch={savedSearch}
-            />
-            <BoardsView
-              active={section === "boards"}
-              sessionId={session.id}
-              connection={label}
-              saved={saved}
-              onOpen={(q, v) => openSaved(q, v, "edit")}
-              onAsk={(text) => {
-                setAskDraft((d) => ({ text, n: (d?.n ?? 0) + 1 }));
-                setAsking(true);
-              }}
-              onToast={setToast}
-            />
-            {showObjects && (
-              <SchemaView
-                id="schema"
-                session={session}
-                schema={schema}
-                schemas={schemas}
-                active={section === "schema" && !structure && !objectsPage}
-                busyElsewhere={busy}
-                objectsKey={objectsKey}
-                focus={schemaFocus}
-                onSchemaChange={setSchema}
-                onOpen={openData}
-                onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
-                onToast={setToast}
-                onObjects={() => setObjectsPage(true)}
+              <SavedView
+                active={section === "saved"}
+                saved={saved}
+                loadError={savedError}
+                onReload={reloadSaved}
+                connection={label}
+                busy={busy}
+                onRun={(q, v) => openSaved(q, v, "run")}
+                onExplain={(q, v) => openSaved(q, v, "explain")}
+                onOpenInEditor={(q, v) => openSaved(q, v, "edit")}
+                select={savedSelect}
+                focusSearch={savedSearch}
               />
-            )}
-            {showObjects && (
-              <ObjectsView
-                id="objects"
+              <BoardsView
+                active={section === "boards"}
+                sessionId={session.id}
+                connection={label}
+                saved={saved}
+                onOpen={(q, v) => openSaved(q, v, "edit")}
+                onAsk={(text) => {
+                  setAskDraft((d) => ({ text, n: (d?.n ?? 0) + 1 }));
+                  setAsking(true);
+                }}
+                onToast={setToast}
+              />
+              {showObjects && (
+                <SchemaView
+                  id="schema"
+                  session={session}
+                  schema={schema}
+                  schemas={schemas}
+                  active={section === "schema" && !structure && !objectsPage}
+                  busyElsewhere={busy}
+                  objectsKey={objectsKey}
+                  focus={schemaFocus}
+                  onSchemaChange={setSchema}
+                  onOpen={openData}
+                  onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
+                  onToast={setToast}
+                  onObjects={() => setObjectsPage(true)}
+                />
+              )}
+              {showObjects && (
+                <ObjectsView
+                  id="objects"
+                  session={session}
+                  schema={schema}
+                  label={label}
+                  active={section === "schema" && !structure && objectsPage}
+                  busyElsewhere={busy}
+                  objectsKey={objectsKey}
+                  objects={objects}
+                  onSchemaChange={setSchema}
+                  onBack={() => setObjectsPage(false)}
+                  onOpen={openData}
+                  onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
+                  onOpenSql={(sql) => newQuery(sql)}
+                  onToast={setToast}
+                />
+              )}
+              {showObjects && structure && (
+                <StructureView
+                  key={`${structure.schema}.${structure.name}`}
+                  session={session}
+                  table={structure}
+                  active={section === "schema"}
+                  environment={environment}
+                  busyElsewhere={busy}
+                  onBack={() => setStructure(null)}
+                  onOpenData={() => openData(structure)}
+                  onChanged={() => setObjectsKey((k) => k + 1)}
+                  onToast={setToast}
+                />
+              )}
+              <HistoryView
+                id="history"
+                active={section === "history"}
+                connectionId={connectionId}
+                busy={busy}
+                onOpen={(sql, run) => newQuery(sql, run)}
+                sessionId={session.id}
+                onToast={setToast}
+              />
+              <LogsView
+                id="logs"
+                active={section === "logs"}
                 session={session}
-                schema={schema}
-                label={label}
-                active={section === "schema" && !structure && objectsPage}
-                busyElsewhere={busy}
-                objectsKey={objectsKey}
-                objects={objects}
-                onSchemaChange={setSchema}
-                onBack={() => setObjectsPage(false)}
-                onOpen={openData}
-                onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
+                busy={busy}
                 onOpenSql={(sql) => newQuery(sql)}
+              />
+              <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
+              <SettingsView
+                id="settings"
+                active={section === "settings"}
+                openPage={settingsPage}
+                sessionId={session.id}
+              />
+            </div>
+            {asking && (
+              <ResizeHandle
+                edge="left"
+                className="gap"
+                label="Ask Rida width"
+                size={askW.size}
+                min={askW.min}
+                max={() => window.innerWidth - 560}
+                onSize={askW.set}
+                onReset={askW.reset}
+              />
+            )}
+            {asking && (
+              <AskPanel
+                sessionId={session.id}
+                focus={
+                  onTabs && activeObject && !isRoutine(activeObject)
+                    ? `${activeObject.schema}.${activeObject.name}`
+                    : ""
+                }
+                draft={askDraft}
+                onSavedQuery={reloadSaved}
+                onClose={() => setAsking(false)}
+                onOpenSql={(sql) => {
+                  newQuery(sql);
+                  setSection("query");
+                }}
+                onOpenSettings={() => {
+                  setSettingsPage((p) => ({ page: "ai", n: (p?.n ?? 0) + 1 }));
+                  setSection("settings");
+                }}
                 onToast={setToast}
               />
             )}
-            {showObjects && structure && (
-              <StructureView
-                key={`${structure.schema}.${structure.name}`}
-                session={session}
-                table={structure}
-                active={section === "schema"}
-                environment={environment}
-                busyElsewhere={busy}
-                onBack={() => setStructure(null)}
-                onOpenData={() => openData(structure)}
-                onChanged={() => setObjectsKey((k) => k + 1)}
-                onToast={setToast}
-              />
-            )}
-            <HistoryView
-              id="history"
-              active={section === "history"}
-              connectionId={connectionId}
-              busy={busy}
-              onOpen={(sql, run) => newQuery(sql, run)}
-              sessionId={session.id}
-              onToast={setToast}
-            />
-            <LogsView
-              id="logs"
-              active={section === "logs"}
-              session={session}
-              busy={busy}
-              onOpenSql={(sql) => newQuery(sql)}
-            />
-            <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
-            <SettingsView
-              id="settings"
-              active={section === "settings"}
-              openPage={settingsPage}
-              sessionId={session.id}
-            />
           </div>
-          {asking && (
-            <ResizeHandle
-              edge="left"
-              className="gap"
-              label="Ask Rida width"
-              size={askW.size}
-              min={askW.min}
-              max={() => window.innerWidth - 560}
-              onSize={askW.set}
-              onReset={askW.reset}
-            />
-          )}
-          {asking && (
-            <AskPanel
-              sessionId={session.id}
-              focus={
-                onTabs && activeObject && !isRoutine(activeObject) ? `${activeObject.schema}.${activeObject.name}` : ""
-              }
-              draft={askDraft}
-              onSavedQuery={reloadSaved}
-              onClose={() => setAsking(false)}
-              onOpenSql={(sql) => {
-                newQuery(sql);
-                setSection("query");
-              }}
-              onOpenSettings={() => {
-                setSettingsPage((p) => ({ page: "ai", n: (p?.n ?? 0) + 1 }));
-                setSection("settings");
-              }}
-              onToast={setToast}
-            />
-          )}
-        </div>
 
-        <footer className={`statusbar${onTabs ? "" : " hidden"}`} ref={setStatusEl} />
+          <footer className={`statusbar${onTabs ? "" : " hidden"}`} ref={setStatusEl} />
+        </div>
       </div>
 
       {saving && (

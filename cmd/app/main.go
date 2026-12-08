@@ -24,7 +24,13 @@ func init() {
 	application.RegisterEvent[TestProgress](EventConnectionTest)
 	application.RegisterEvent[int](EventCloseBlocked)
 	application.RegisterEvent[ChatState](EventAskChat)
+	application.RegisterEvent[bool](EventFullscreen)
 }
+
+// EventFullscreen tells the page the window went full screen (true) or
+// back (false): on macOS the header then needs no room for the window
+// buttons.
+const EventFullscreen = "window:fullscreen"
 
 // EventImportDropped carries a file dropped on the import page, read.
 const EventImportDropped = "import:dropped"
@@ -149,6 +155,16 @@ func main() {
 		MinHeight:        480,
 		BackgroundColour: application.NewRGB(24, 24, 27),
 		URL:              "/",
+		// On macOS Rida's header is the title bar: the window buttons sit in
+		// it, and the header is where the window is dragged. Windows and
+		// Linux keep the system's title bar.
+		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
+	})
+	win.OnWindowEvent(events.Common.WindowFullscreen, func(*application.WindowEvent) {
+		app.Event.Emit(EventFullscreen, true)
+	})
+	win.OnWindowEvent(events.Common.WindowUnFullscreen, func(*application.WindowEvent) {
+		app.Event.Emit(EventFullscreen, false)
 	})
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if settings.holdClose() {

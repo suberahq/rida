@@ -126,25 +126,31 @@ export default function App() {
 
   let content: React.ReactNode;
   if (!session) {
-    content = bench ? (
-      <div className="empty muted">Connecting to the benchmark database…</div>
-    ) : launching ? (
-      <div className="empty muted">Connecting to {launching}…</div>
-    ) : screen.kind === "welcome" ? (
-      <Welcome
-        onConnected={connected}
-        onNewConnection={(prefill, note) =>
-          setScreen({
-            kind: "connections",
-            start: { kind: "new", prefill, note },
-          })
-        }
-        onManage={(id) => setScreen({ kind: "connections", start: { kind: "saved", id } })}
-      />
-    ) : (
+    content = (
       <>
-        {notice && <div className="notice">{notice}</div>}
-        <ConnectForm onConnected={connected} start={screen.start} onBack={() => setScreen({ kind: "welcome" })} />
+        {/* Before connecting there is no header: on macOS this strip is the title bar. */}
+        <div className="titlebar titlebar-strip" aria-hidden="true" />
+        {bench ? (
+          <div className="empty muted">Connecting to the benchmark database…</div>
+        ) : launching ? (
+          <div className="empty muted">Connecting to {launching}…</div>
+        ) : screen.kind === "welcome" ? (
+          <Welcome
+            onConnected={connected}
+            onNewConnection={(prefill, note) =>
+              setScreen({
+                kind: "connections",
+                start: { kind: "new", prefill, note },
+              })
+            }
+            onManage={(id) => setScreen({ kind: "connections", start: { kind: "saved", id } })}
+          />
+        ) : (
+          <>
+            {notice && <div className="notice">{notice}</div>}
+            <ConnectForm onConnected={connected} start={screen.start} onBack={() => setScreen({ kind: "welcome" })} />
+          </>
+        )}
       </>
     );
   } else {
