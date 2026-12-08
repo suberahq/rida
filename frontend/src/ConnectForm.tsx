@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { api, Environment, type Connection, type ConnectForm as Form, type ConnectResult } from "./api";
 import { Brand } from "./Brand";
+import { connectionLabel, type Prefill } from "./Welcome";
+
+/** What the screen opens on: a new connection, filled in or not, or a saved one. */
+export type Start = { kind: "new"; prefill?: Prefill; note?: string } | { kind: "saved"; id?: string };
 
 interface Props {
   /** label names the connection in the workspace header. */
   onConnected: (r: ConnectResult, label: string, environment: Environment) => void;
+  start?: Start;
+  /** Goes back to the welcome screen. */
+  onBack?: () => void;
 }
 
 /** Environments in the order the design lists them, with their labels. */
@@ -41,7 +48,7 @@ export function matches(c: Connection, query: string): boolean {
  * The Connections screen, as in the design: saved connections grouped by
  * environment on the left, the selected one's settings on the right.
  */
-export function ConnectForm({ onConnected }: Props) {
+export function ConnectForm({ onConnected, start, onBack }: Props) {
   const [saved, setSaved] = useState<Connection[]>([]);
   const [drivers, setDrivers] = useState<string[]>([]);
   const [savedId, setSavedId] = useState("");
@@ -55,12 +62,20 @@ export function ConnectForm({ onConnected }: Props) {
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    api.drivers().then(setDrivers).catch((e) => setError(String(e)));
+    api
+      .drivers()
+      .then(setDrivers)
+      .catch((e) => setError(String(e)));
     api
       .saved()
       .then((list) => {
         setSaved(list);
-        if (list.length > 0) pick(list[list.length - 1]);
+        if (start?.kind === "new") {
+          setForm({ ...empty, ...start.prefill });
+          if (start.note) setStatus(start.note);
+        } else if (start?.kind === "saved" && start.id)
+          pick(list.find((c) => c.id === start.id) ?? list[list.length - 1]);
+        else if (list.length > 0) pick(list[list.length - 1]);
       })
       .catch((e) => setError(String(e)));
   }, []);
@@ -122,7 +137,15 @@ export function ConnectForm({ onConnected }: Props) {
     e.preventDefault();
     await act("connect", async () => {
       const r = await api.connect(payload());
-      onConnected(r, `${form.name.trim()} · ${form.user}@${form.host}`, form.environment as Environment);
+      onConnected(
+        r,
+        connectionLabel({
+          name: form.name.trim(),
+          user: form.user,
+          host: form.host,
+        }),
+        form.environment as Environment,
+      );
     });
   }
 
@@ -202,14 +225,23 @@ export function ConnectForm({ onConnected }: Props) {
   const title = savedId ? form.name.trim() || "Unnamed connection" : "New connection";
   const shown = saved.filter((c) => matches(c, query));
   const groups = [...ENVIRONMENTS.map((e) => e.env), "" as const]
-    .map((env) => ({ env, items: shown.filter((c) => (c.environment || "") === env) }))
+    .map((env) => ({
+      env,
+      items: shown.filter((c) => (c.environment || "") === env),
+    }))
     .filter((g) => g.items.length > 0);
 
   return (
     <div className="connections">
       <nav className="conn-nav" aria-label="Saved connections">
         <div className="conn-nav-head">
-          <Brand />
+          {onBack ? (
+            <button className="btn small back" onClick={onBack} title="Back to the welcome screen">
+              ‹ Welcome
+            </button>
+          ) : (
+            <Brand />
+          )}
           <button className="btn" onClick={() => pick(undefined)}>
             New connection
           </button>
@@ -265,14 +297,22 @@ export function ConnectForm({ onConnected }: Props) {
         </div>
         <form ref={formRef} onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 22 }}>
           <div className="form-grid">
-            {field("name", "Name", { required: true, autoFocus: true, spellCheck: false, placeholder: "e.g. shop-prod" })}
+            {field("name", "Name", {
+              required: true,
+              autoFocus: true,
+              spellCheck: false,
+              placeholder: "e.g. shop-prod",
+            })}
             <label className="field">
               Environment
               <select
                 required
                 value={form.environment}
                 onChange={(e) => {
-                  setForm({ ...form, environment: e.target.value as Environment });
+                  setForm({
+                    ...form,
+                    environment: e.target.value as Environment,
+                  });
                   setStatus("");
                 }}
               >
@@ -287,9 +327,16 @@ export function ConnectForm({ onConnected }: Props) {
               </select>
               <span className="hint">Shown beside the connection while you work</span>
             </label>
-            {field("host", "Host", { required: true, className: "m", spellCheck: false })}
+            {field("host", "Host", {
+              required: true,
+              className: "m",
+              spellCheck: false,
+            })}
             {field("port", "Port", { inputMode: "numeric", className: "m" })}
-            {field("database", "Database", { className: "m", spellCheck: false })}
+            {field("database", "Database", {
+              className: "m",
+              spellCheck: false,
+            })}
             {field("user", "User", { className: "m", spellCheck: false })}
             {field(
               "password",

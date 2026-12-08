@@ -229,9 +229,9 @@ export function LogsView({ id, active, session, busy, onOpenSql }: Props) {
   return (
     <div
       className={`tab-view${active ? "" : " inactive"}`}
-      role="tabpanel"
-      id={`tabpanel-${id}`}
-      aria-labelledby={`tab-${id}`}
+      role="region"
+      id={`page-${id}`}
+      aria-label="Logs"
       inert={!active}
     >
       <div className="tab-main">

@@ -45,6 +45,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	queriesDir, queriesShown, err := store.DefaultQueriesDir()
+	if err != nil {
+		log.Error("no home directory", "err", err)
+		os.Exit(1)
+	}
+	saved := store.NewSavedQueries(queriesDir, queriesShown, dir)
+
 	var app *application.App
 	recorder := newHistoryRecorder(history, func(e store.HistoryEntry) { app.Event.Emit(EventHistoryAdded, e) }, log)
 	mgr := core.NewManager(core.Options{
@@ -61,6 +68,7 @@ func main() {
 			application.NewService(&ConnectionService{mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder}),
 			application.NewService(&QueryService{mgr: mgr}),
 			application.NewService(&HistoryService{h: history}),
+			application.NewService(&SavedService{s: saved}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),
 			application.NewService(bench),
 		},

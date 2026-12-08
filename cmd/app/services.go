@@ -118,6 +118,7 @@ func (s *ConnectionService) Connect(ctx context.Context, f ConnectForm) (Connect
 		return ConnectResult{}, err
 	}
 	res := ConnectResult{Session: info, ConnectionID: saved.ID}
+	saved.LastUsed = time.Now().UTC().Truncate(time.Second)
 	s.history.track(info.ID, saved)
 	if err := s.conns.Save(saved); err != nil {
 		return res, err
@@ -236,6 +237,13 @@ type QueryService struct {
 // "query:progress" events.
 func (s *QueryService) Run(sessionID, sql string) (string, error) {
 	return s.mgr.Run(sessionID, sql)
+}
+
+// RunParams starts sql like Run, sending each :name in it as a bound value:
+// values[name], or NULL when null. types[name], when set, is the type the
+// value is read as.
+func (s *QueryService) RunParams(sessionID, sql string, values map[string]*string, types map[string]string) (string, error) {
+	return s.mgr.RunParams(sessionID, sql, values, types)
 }
 
 // Cancel stops a running query on the server.

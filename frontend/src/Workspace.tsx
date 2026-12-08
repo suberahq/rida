@@ -1,14 +1,29 @@
-import { forwardRef, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  api,
+  FilterOp,
+  type ColumnRef,
+  type DbObject,
+  type Environment,
+  type Filter,
+  type RoutineRef,
+  type SavedQueries,
+  type SavedQueryData,
+  type SessionInfo,
+  type TableColumn,
+} from "./api";
+import { CommandBar, type CommandBarHandle } from "./CommandBar";
 import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
-import { FilterOp, type RoutineRef, type ColumnRef, type Environment, type DbObject, type Filter, type SessionInfo, type TableColumn } from "./api";
-import { Brand } from "./Brand";
 import { ObjectsSidebar } from "./ObjectsSidebar";
+import { Rail, type Section } from "./Rail";
+import { initialValues } from "./saved";
+import { SavedEditor, SavedView } from "./SavedView";
 import { isRoutine, sameObject } from "./objects";
 import type { RefLink } from "./referencedBy";
 import { SchemaView } from "./SchemaView";
-import { MOD, TabView, tabTitle, type TabHandle, type TabSpec } from "./TabView";
+import { MOD, TabView, tabTitle, type SavedTabRef, type TabHandle, type TabSpec } from "./TabView";
 
 interface Props {
   session: SessionInfo;
@@ -34,7 +49,12 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   handle,
 ) {
   const [tabs, setTabs] = useState<TabSpec[]>(() => [
-    { id: newTabId(), kind: "query", title: "Query 1", initialSql: "SELECT * FROM big_table" },
+    {
+      id: newTabId(),
+      kind: "query",
+      title: "Query 1",
+      initialSql: "SELECT * FROM big_table",
+    },
   ]);
   const [activeId, setActiveId] = useState(() => tabs[0].id);
   const queryCount = useRef(1);
@@ -51,9 +71,67 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const objectsRef = useRef<DbObject[]>([]);
   // Schemas with tables, public first, for the schema viewer.
   const [schemas, setSchemas] = useState<string[]>([]);
+  const [objects, setObjects] = useState<DbObject[]>([]);
+  // Which part of the app the rail shows; Tables and Query both show tabs.
+  const [section, setSection] = useState<Section>("query");
+  const [schema, setSchema] = useState("public");
+  const [schemaFocus, setSchemaFocus] = useState<{
+    name: string;
+    n: number;
+  } | null>(null);
+  const [saved, setSaved] = useState<SavedQueries | null>(null);
+  const [savedError, setSavedError] = useState("");
+  const [savedSelect, setSavedSelect] = useState<{
+    path: string;
+    n: number;
+  } | null>(null);
+  const [savedSearch, setSavedSearch] = useState(0);
+  // A query tab's SQL being saved as a new saved query.
+  const [saving, setSaving] = useState<{ tabId: string; sql: string } | null>(null);
+  const [toast, setToast] = useState("");
+  // Tabs in the order they were last shown, latest last.
+  const shownOrder = useRef<string[]>([]);
+  const commandBar = useRef<CommandBarHandle>(null);
 
   const active = tabs.find((t) => t.id === activeId) ?? null;
   const activeObject = active?.kind === "object" ? active.object : null;
+  const onTabs = section === "tables" || section === "query";
+
+  useEffect(() => {
+    if (!activeId) return;
+    shownOrder.current = [...shownOrder.current.filter((id) => id !== activeId), activeId];
+    // The rail follows the tab: a query tab is Query, anything else Tables.
+    setSection((s) => (s === "tables" || s === "query" ? (active?.kind === "query" ? "query" : "tables") : s));
+  }, [activeId]);
+
+  const reloadSaved = useCallback(async () => {
+    try {
+      setSaved(await api.savedQueries.list());
+      setSavedError("");
+    } catch (err) {
+      setSavedError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+  useEffect(() => {
+    reloadSaved();
+  }, [reloadSaved]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(""), 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  /** Shows a section; Tables and Query bring forward their latest tab. */
+  function show(s: Section) {
+    if (s === "tables" || s === "query") {
+      const wanted = (t: TabSpec) => (s === "query" ? t.kind === "query" : t.kind !== "query");
+      const latest = [...shownOrder.current].reverse().find((id) => tabs.some((t) => t.id === id && wanted(t)));
+      if (latest) setActiveId(latest);
+      else if (s === "query") newQuery();
+    }
+    setSection(s);
+  }
 
   /**
    * Opens an object in its tab, adding one if it has none. With filters,
@@ -72,47 +150,73 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       setActiveId(open.id);
       return;
     }
-    const tab: TabSpec = { id: newTabId(), kind: "object", object: o, request: { filters: filters ?? [], pickFirst, n: 1 } };
-    setTabs((ts) => [...ts, tab]);
-    setActiveId(tab.id);
-  }
-
-  /** Opens the schema viewer, or brings its tab forward. */
-  function openSchema() {
-    const open = tabs.find((t) => t.kind === "schema");
-    if (open) {
-      setActiveId(open.id);
-      return;
-    }
-    const schema = schemas.includes("public") ? "public" : (schemas[0] ?? "public");
-    const tab: TabSpec = { id: newTabId(), kind: "schema", schema };
-    setTabs((ts) => [...ts, tab]);
-    setActiveId(tab.id);
-  }
-
-  /** Opens the query history or the logs, or brings its tab forward. */
-  function openSingle(kind: "history" | "logs") {
-    const open = tabs.find((t) => t.kind === kind);
-    if (open) {
-      setActiveId(open.id);
-      return;
-    }
-    const tab: TabSpec = { id: newTabId(), kind };
+    const tab: TabSpec = {
+      id: newTabId(),
+      kind: "object",
+      object: o,
+      request: { filters: filters ?? [], pickFirst, n: 1 },
+    };
     setTabs((ts) => [...ts, tab]);
     setActiveId(tab.id);
   }
 
   /** Opens a new query tab, with sql in its editor; run starts it at once. */
-  function newQuery(sql = "", run = false) {
+  function newQuery(sql = "", run = false, title?: string, saved?: SavedTabRef) {
     const tab: TabSpec = {
       id: newTabId(),
       kind: "query",
-      title: `Query ${++queryCount.current}`,
+      title: title ?? `Query ${++queryCount.current}`,
       initialSql: sql,
       runOnOpen: run,
+      saved,
     };
     setTabs((ts) => [...ts, tab]);
     setActiveId(tab.id);
+    setSection("query");
+  }
+
+  /** Opens a saved query in a tab: to run, to EXPLAIN, or only to edit. */
+  function openSaved(q: SavedQueryData, values: Record<string, string>, how: "run" | "explain" | "edit") {
+    if (how === "explain") {
+      newQuery(`EXPLAIN ${q.sql}`, true, `Explain · ${q.name}`, {
+        query: q,
+        values,
+        record: false,
+      });
+      return;
+    }
+    newQuery(q.sql, how === "run", q.name, { query: q, values, record: true });
+  }
+
+  /** Saves a query tab's SQL: to its saved query when it has one, else as a new one. */
+  async function saveTab(tabId: string, sql: string) {
+    const t = tabs.find((x) => x.id === tabId);
+    if (t?.kind !== "query") return;
+    if (!t.saved?.record) {
+      setSaving({ tabId, sql });
+      return;
+    }
+    try {
+      const q = await api.savedQueries.save({ ...t.saved.query, sql }, t.saved.query.path);
+      setTabs((ts) =>
+        ts.map((x) =>
+          x.id === tabId && x.kind === "query" && x.saved ? { ...x, saved: { ...x.saved, query: q } } : x,
+        ),
+      );
+      setToast(`Saved to ${q.path}`);
+      reloadSaved();
+    } catch (err) {
+      setToast(`Not saved: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Shows the schema viewer, on the active table when there is one. */
+  function showStructure() {
+    if (activeObject && !isRoutine(activeObject)) {
+      setSchema(activeObject.schema);
+      setSchemaFocus((f) => ({ name: activeObject.name, n: (f?.n ?? 0) + 1 }));
+    }
+    setSection("schema");
   }
 
   /** Closes a tab, showing its neighbour: the one to the right, else the left. */
@@ -174,179 +278,338 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
     };
   });
 
+  // Cmd/Ctrl K: the command bar. Cmd/Ctrl P: search saved queries.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key === "k") {
+        e.preventDefault();
+        commandBar.current?.focus();
+      } else if (e.key === "p") {
+        e.preventDefault();
+        setSection("saved");
+        setSavedSearch((n) => n + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      if (!onTabs) return;
       e.preventDefault();
-      if (canRun) activeHandle()?.run().catch(() => {});
+      if (canRun)
+        activeHandle()
+          ?.run()
+          .catch(() => {});
     } else if (e.key === "Escape" && runningId) {
       e.preventDefault();
       runningHandle()?.cancel();
     }
   }
 
+  const busy = runningId !== null;
   return (
-    <div className="workspace" onKeyDown={onKeyDown}>
-      <header className="topbar">
-        <Brand />
-        <div className="conn-pill" title={`Server process ${session.processId}`}>
-          <span className="dot" aria-hidden="true" />
-          <span style={{ fontWeight: 500 }}>{label}</span>
-          <span className="muted">PostgreSQL {session.serverVersion}</span>
-        </div>
-        {environment && <span className={`env-badge ${environment}`}>{envLabel(environment)}</span>}
-        <div className="spacer" />
-        <button className="btn" onClick={() => openSingle("history")} title="Statements you have run, on every connection">
-          History
-        </button>
-        <button className="btn" onClick={() => openSingle("logs")} title="The server's log and Rida's own">
-          Logs
-        </button>
-        {showObjects && (
-          <button className="btn" onClick={openSchema} title="Tables, keys, indexes and DDL of a schema">
-            Schema
-          </button>
-        )}
-        <button className="btn" onClick={onDisconnect}>
-          Disconnect
-        </button>
-        <button className="btn danger" onClick={() => runningHandle()?.cancel()} disabled={!runningId} title="Cancel (Esc)">
-          Cancel <span className="kbd">Esc</span>
-        </button>
-        <button
-          className="btn primary"
-          onClick={() => activeHandle()?.run().catch(() => {})}
-          disabled={!canRun}
-          title={active?.kind === "query" ? undefined : "Open a query tab to run SQL"}
-        >
-          Run <span className="kbd">{MOD} Enter</span>
-        </button>
-      </header>
-
-      <div className="workspace-body">
-        {showObjects && (
-          <ObjectsSidebar
-            sessionId={session.id}
-            reloadKey={objectsKey}
-            idleKey={idleKey}
-            selected={activeObject}
-            columns={activeObject ? (columnsByTab[activeId] ?? null) : null}
-            onSelect={(o) => openObject(o)}
-            onLoaded={(objects) => {
-              objectsRef.current = objects;
-              const names = [...new Set(objects.filter((o) => !isRoutine(o)).map((o) => o.schema))];
-              setSchemas(names.sort((a, b) => (a === "public" ? -1 : b === "public" ? 1 : a.localeCompare(b))));
-            }}
+    <div className="app-shell" onKeyDown={onKeyDown}>
+      <Rail current={section} onSelect={show} />
+      <div className="workspace">
+        <header className="topbar">
+          <ConnectionMenu
+            label={label}
+            environment={environment}
+            version={session.serverVersion}
+            processId={session.processId}
+            onDisconnect={onDisconnect}
           />
-        )}
-        <div className="workspace-main">
-          <div className="tabs" role="tablist" aria-label="Open tabs">
-            {tabs.map((t) => {
-              const title = tabTitle(t);
-              const isActive = t.id === activeId;
-              return (
-                <div key={t.id} className={`tab-item${isActive ? " active" : ""}`}>
-                  <button
-                    role="tab"
-                    id={`tab-${t.id}`}
-                    aria-selected={isActive}
-                    aria-controls={`tabpanel-${t.id}`}
-                    className={`tab-button${t.kind === "object" && isRoutine(t.object) ? " m" : ""}`}
-                    title={t.kind === "object" ? `${t.object.schema}.${title}` : title}
-                    onClick={() => setActiveId(t.id)}
-                    onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
-                  >
-                    {runningId === t.id && <span className="tab-running" aria-label="running" />}
-                    {title}
-                  </button>
-                  <button className="tab-close" aria-label={`Close ${title}`} title="Close tab" onClick={() => closeTab(t.id)}>
-                    ×
-                  </button>
-                </div>
-              );
-            })}
-            <button className="tab-new" aria-label="New query" title="New query" onClick={() => newQuery()}>
-              +
+          <CommandBar
+            ref={commandBar}
+            objects={objects}
+            saved={saved?.queries ?? []}
+            onObject={(o) => {
+              openObject(o);
+              setSection("tables");
+            }}
+            onSaved={(q) => {
+              setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
+              setSection("saved");
+            }}
+            onSection={show}
+          />
+          <button className="btn" onClick={() => newQuery()}>
+            New query
+          </button>
+          {showObjects && (
+            <button
+              className="btn"
+              onClick={showStructure}
+              title={
+                activeObject && !isRoutine(activeObject)
+                  ? `The structure of ${activeObject.name}`
+                  : "Tables, keys and indexes"
+              }
+            >
+              Structure
             </button>
-          </div>
-          <div className="tab-views">
-            {tabs.map((t) =>
-              t.kind === "logs" ? (
-                <LogsView
-                  key={t.id}
-                  id={t.id}
-                  active={t.id === activeId}
-                  session={session}
-                  busy={runningId !== null}
-                  onOpenSql={(sql) => newQuery(sql)}
-                />
-              ) : t.kind === "history" ? (
-                <HistoryView
-                  key={t.id}
-                  id={t.id}
-                  active={t.id === activeId}
-                  connectionId={connectionId}
-                  busy={runningId !== null}
-                  onOpen={(sql, run) => newQuery(sql, run)}
-                />
-              ) : t.kind === "schema" ? (
-                <SchemaView
-                  key={t.id}
-                  id={t.id}
-                  session={session}
-                  schema={t.schema}
-                  schemas={schemas}
-                  active={t.id === activeId}
-                  busyElsewhere={runningId !== null}
-                  objectsKey={objectsKey}
-                  onSchemaChange={(schema) => setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, schema } : x)))}
-                  onOpen={(o) => {
-                    const listed = objectsRef.current.find((x) => sameObject(x, o));
-                    openObject(listed ?? o);
-                  }}
-                />
-              ) : (
-              <TabView
-                key={t.id}
-                ref={(h) => {
-                  if (h) handles.current.set(t.id, h);
+          )}
+          {busy && (
+            <button className="btn danger" onClick={() => runningHandle()?.cancel()} title="Cancel (Esc)">
+              Cancel <span className="kbd">Esc</span>
+            </button>
+          )}
+          {onTabs && active?.kind === "query" && (
+            <button
+              className="btn primary"
+              onClick={() =>
+                activeHandle()
+                  ?.run()
+                  .catch(() => {})
+              }
+              disabled={!canRun}
+            >
+              Run <span className="kbd">{MOD} Enter</span>
+            </button>
+          )}
+        </header>
+
+        <div className="sections">
+          <div className={`tab-view section${onTabs ? "" : " inactive"}`} inert={!onTabs}>
+            {showObjects && (
+              <ObjectsSidebar
+                sessionId={session.id}
+                reloadKey={objectsKey}
+                idleKey={idleKey}
+                selected={activeObject}
+                columns={activeObject ? (columnsByTab[activeId] ?? null) : null}
+                onSelect={(o) => openObject(o)}
+                saved={saved?.queries ?? []}
+                onOpenSaved={(q) => {
+                  setSavedSelect((x) => ({ path: q.path, n: (x?.n ?? 0) + 1 }));
+                  setSection("saved");
                 }}
-                tab={t}
-                session={session}
-                active={t.id === activeId}
-                busyElsewhere={runningId !== null && runningId !== t.id}
-                objectsKey={objectsKey}
-                statusTarget={statusEl}
-                onRunningChange={(running) =>
-                  setRunningId((r) => (running ? t.id : r === t.id ? null : r))
-                }
-                onEnded={(p) => {
-                  // A statement without a result set (CREATE, DROP, ALTER …)
-                  // may have changed the tables; SELECTs cannot.
-                  if (p.state === "done" && (p.columns?.length ?? 0) === 0) setObjectsKey((k) => k + 1);
-                  setIdleKey((k) => k + 1);
+                onLoaded={(list) => {
+                  objectsRef.current = list;
+                  setObjects(list);
+                  const names = [...new Set(list.filter((o) => !isRoutine(o)).map((o) => o.schema))];
+                  const sorted = names.sort((a, b) => (a === "public" ? -1 : b === "public" ? 1 : a.localeCompare(b)));
+                  setSchemas(sorted);
+                  setSchema((cur) => (sorted.includes(cur) || sorted.length === 0 ? cur : sorted[0]));
                 }}
-                onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
-                onFollow={followRef}
-                onOpenReferencing={openReferencing}
-                onOpenRef={openRef}
               />
-              ),
             )}
-            {tabs.length === 0 && (
-              <div className="empty">
-                <div>
-                  Open a table from the sidebar, or{" "}
-                  <button className="btn small" onClick={() => newQuery()}>
-                    start a new query
-                  </button>
-                </div>
+            <div className="workspace-main">
+              <div className="tabs" role="tablist" aria-label="Open tabs">
+                {tabs.map((t) => {
+                  const title = tabTitle(t);
+                  const isActive = t.id === activeId;
+                  return (
+                    <div key={t.id} className={`tab-item${isActive ? " active" : ""}`}>
+                      <button
+                        role="tab"
+                        id={`tab-${t.id}`}
+                        aria-selected={isActive}
+                        aria-controls={`tabpanel-${t.id}`}
+                        className={`tab-button${t.kind === "object" && isRoutine(t.object) ? " m" : ""}`}
+                        title={t.kind === "object" ? `${t.object.schema}.${title}` : title}
+                        onClick={() => setActiveId(t.id)}
+                        onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
+                      >
+                        {runningId === t.id && <span className="tab-running" aria-label="running" />}
+                        {title}
+                      </button>
+                      <button
+                        className="tab-close"
+                        aria-label={`Close ${title}`}
+                        title="Close tab"
+                        onClick={() => closeTab(t.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+                <button className="tab-new" aria-label="New query" title="New query" onClick={() => newQuery()}>
+                  +
+                </button>
               </div>
-            )}
+              <div className="tab-views">
+                {tabs.map((t) => (
+                  <TabView
+                    key={t.id}
+                    ref={(h) => {
+                      if (h) handles.current.set(t.id, h);
+                    }}
+                    tab={t}
+                    session={session}
+                    active={onTabs && t.id === activeId}
+                    busyElsewhere={runningId !== null && runningId !== t.id}
+                    objectsKey={objectsKey}
+                    statusTarget={statusEl}
+                    onRunningChange={(running) => setRunningId((r) => (running ? t.id : r === t.id ? null : r))}
+                    onEnded={(p) => {
+                      // A statement without a result set (CREATE, DROP, ALTER …)
+                      // may have changed the tables; SELECTs cannot.
+                      if (p.state === "done" && (p.columns?.length ?? 0) === 0) setObjectsKey((k) => k + 1);
+                      setIdleKey((k) => k + 1);
+                      if (t.kind === "query" && t.saved?.record) {
+                        api.savedQueries
+                          .recordRun(t.saved.query.path, p.state, p.rows, p.elapsedMs, label)
+                          .then(reloadSaved)
+                          .catch(() => {});
+                      }
+                    }}
+                    onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
+                    onFollow={followRef}
+                    onOpenReferencing={openReferencing}
+                    onOpenRef={openRef}
+                    onSave={(sql) => saveTab(t.id, sql)}
+                  />
+                ))}
+                {tabs.length === 0 && (
+                  <div className="empty">
+                    <div>
+                      Open a table from the sidebar, or{" "}
+                      <button className="btn small" onClick={() => newQuery()}>
+                        start a new query
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
+
+          <SavedView
+            active={section === "saved"}
+            saved={saved}
+            loadError={savedError}
+            onReload={reloadSaved}
+            connection={label}
+            busy={busy}
+            onRun={(q, v) => openSaved(q, v, "run")}
+            onExplain={(q, v) => openSaved(q, v, "explain")}
+            onOpenInEditor={(q, v) => openSaved(q, v, "edit")}
+            select={savedSelect}
+            focusSearch={savedSearch}
+          />
+          {showObjects && (
+            <SchemaView
+              id="schema"
+              session={session}
+              schema={schema}
+              schemas={schemas}
+              active={section === "schema"}
+              busyElsewhere={busy}
+              objectsKey={objectsKey}
+              focus={schemaFocus}
+              onSchemaChange={setSchema}
+              onOpen={(o) => {
+                const listed = objectsRef.current.find((x) => sameObject(x, o));
+                openObject(listed ?? o);
+                setSection("tables");
+              }}
+            />
+          )}
+          <HistoryView
+            id="history"
+            active={section === "history"}
+            connectionId={connectionId}
+            busy={busy}
+            onOpen={(sql, run) => newQuery(sql, run)}
+          />
+          <LogsView
+            id="logs"
+            active={section === "logs"}
+            session={session}
+            busy={busy}
+            onOpenSql={(sql) => newQuery(sql)}
+          />
         </div>
+
+        <footer className={`statusbar${onTabs ? "" : " hidden"}`} ref={setStatusEl} />
       </div>
 
-      <footer className="statusbar" ref={setStatusEl} />
+      {saving && (
+        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setSaving(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Save query">
+            <SavedEditor
+              query={null}
+              folders={saved?.folders ?? []}
+              initialSql={saving.sql}
+              onCancel={() => setSaving(null)}
+              onSaved={async (q) => {
+                const ref: SavedTabRef = {
+                  query: q,
+                  values: initialValues(q.params),
+                  record: true,
+                };
+                setTabs((ts) =>
+                  ts.map((x) =>
+                    x.id === saving.tabId && x.kind === "query" ? { ...x, title: q.name, saved: ref } : x,
+                  ),
+                );
+                setSaving(null);
+                setToast(`Saved to ${q.path}`);
+                await reloadSaved();
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 });
+
+/** The connection in use, and the way to leave it for another. */
+function ConnectionMenu({
+  label,
+  environment,
+  version,
+  processId,
+  onDisconnect,
+}: {
+  label: string;
+  environment: Environment | "";
+  version: string;
+  processId: number;
+  onDisconnect: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  return (
+    <div className="conn-menu" ref={ref}>
+      <button
+        className="conn-pill"
+        aria-label="Switch connection"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+      >
+        <span className={`dot ${environment}`} aria-hidden="true" />
+        <span style={{ fontWeight: 500 }}>{label}</span>
+        <span className="muted">PostgreSQL {version}</span>
+      </button>
+      {open && (
+        <div className="conn-popover" role="dialog" aria-label="Connection">
+          <div className="muted">
+            {environment ? `${envLabel(environment)} · ` : ""}server process {processId}
+          </div>
+          <button className="btn" onClick={onDisconnect}>
+            Disconnect and choose another
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

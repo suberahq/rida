@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ObjectKind, type DbObject, type TableColumn } from "./api";
+import { api, ObjectKind, type DbObject, type SavedQueryData, type TableColumn } from "./api";
 import { displayName, fmtEstimate, groupObjects, isRoutine, sameObject } from "./objects";
 
 interface Props {
@@ -18,12 +18,28 @@ interface Props {
   onSelect: (o: DbObject) => void;
   /** Called with the objects each time the list loads. */
   onLoaded?: (objects: DbObject[]) => void;
+  /** Saved queries, of which favorites and the latest run are listed. */
+  saved?: SavedQueryData[];
+  onOpenSaved?: (q: SavedQueryData) => void;
 }
+
+/** How many saved queries the sidebar lists. */
+const SIDEBAR_SAVED = 6;
 
 type Load = { state: "loading" } | { state: "ready"; objects: DbObject[] } | { state: "failed"; error: string };
 
 /** The database objects sidebar: tables, views, functions and procedures, loaded when the session opens. */
-export function ObjectsSidebar({ sessionId, reloadKey, idleKey, selected, columns, onSelect, onLoaded }: Props) {
+export function ObjectsSidebar({
+  sessionId,
+  reloadKey,
+  idleKey,
+  selected,
+  columns,
+  onSelect,
+  onLoaded,
+  saved = [],
+  onOpenSaved,
+}: Props) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   useEffect(() => {
     if (load.state === "ready") onLoaded?.(load.objects);
@@ -37,7 +53,14 @@ export function ObjectsSidebar({ sessionId, reloadKey, idleKey, selected, column
     api
       .objects(sessionId)
       .then((objects) => live && setLoad({ state: "ready", objects }))
-      .catch((e) => live && setLoad({ state: "failed", error: e instanceof Error ? e.message : String(e) }));
+      .catch(
+        (e) =>
+          live &&
+          setLoad({
+            state: "failed",
+            error: e instanceof Error ? e.message : String(e),
+          }),
+      );
     return () => {
       live = false;
     };
@@ -114,7 +137,46 @@ export function ObjectsSidebar({ sessionId, reloadKey, idleKey, selected, column
         </button>
       </div>
       {body}
+      <SavedGroup saved={saved} filter={filter} onOpen={onOpenSaved} />
     </nav>
+  );
+}
+
+/** Favorite saved queries first, then the latest run, as in the design's sidebar. */
+function SavedGroup({
+  saved,
+  filter,
+  onOpen,
+}: {
+  saved: SavedQueryData[];
+  filter: string;
+  onOpen?: (q: SavedQueryData) => void;
+}) {
+  const f = filter.trim().toLowerCase();
+  const at = (q: SavedQueryData) => (q.lastRun ? Date.parse(q.lastRun.at) : 0);
+  const shown = saved
+    .filter((q) => !f || q.name.toLowerCase().includes(f))
+    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || at(b) - at(a) || a.name.localeCompare(b.name))
+    .slice(0, SIDEBAR_SAVED);
+  if (shown.length === 0 || !onOpen) return null;
+  return (
+    <section className="objects-group" aria-label="Saved queries">
+      <div className="group-label">Saved queries</div>
+      <ul>
+        {shown.map((q) => (
+          <li key={q.path}>
+            <button className="objects-item" title={q.description || q.path} onClick={() => onOpen(q)}>
+              <span className="objects-name">{q.name}</span>
+              {q.favorite && (
+                <span className="muted" aria-label="Favorite">
+                  ★
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

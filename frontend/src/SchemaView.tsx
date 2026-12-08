@@ -26,6 +26,8 @@ interface Props {
   objectsKey: number;
   onSchemaChange: (schema: string) => void;
   onOpen: (o: DbObject) => void;
+  /** Shows one table; a new n shows it again. */
+  focus?: { name: string; n: number } | null;
 }
 
 const isBusy = (err: unknown) => String(err instanceof Error ? err.message : err).includes("already running");
@@ -45,7 +47,15 @@ export function SchemaView(props: Props) {
   const [view, setView] = useState<View>("diagram");
   // The table the views show, with null for all of them; undefined until
   // picked, which shows the first table.
-  const [scope, setScope] = useState<string | null | undefined>(undefined);
+  const [scope, setScope] = useState<string | null | undefined>(props.focus?.name);
+  // Set when a table is asked for, so a schema change in the same render
+  // does not undo it.
+  const justFocused = useRef(false);
+  useEffect(() => {
+    if (!props.focus) return;
+    setScope(props.focus.name);
+    justFocused.current = true;
+  }, [props.focus?.n]);
   // All tables: the table whose details are open.
   const [selected, setSelected] = useState<string | null>(null);
   // One table: whether its details are open.
@@ -82,11 +92,14 @@ export function SchemaView(props: Props) {
     };
   }, [session.id, schema, objectsKey, reloadN, busyElsewhere]);
 
-  // A new schema starts with its own layout.
+  // A new schema starts with its own layout, on the table asked for if any.
   useEffect(() => {
-    setScope(undefined);
+    if (!justFocused.current) setScope(undefined);
     setSelected(null);
   }, [schema]);
+  useEffect(() => {
+    justFocused.current = false;
+  });
 
   // Each table, and all of them, start with their own layout.
   useEffect(() => setMoved(new Map()), [schema, scope]);
@@ -127,7 +140,8 @@ export function SchemaView(props: Props) {
 
   let body: React.ReactNode;
   if (error) body = <div className="message failed">{error}</div>;
-  else if (!info) body = <div className="empty">{waiting ? "Waiting for the running query to finish…" : "Reading the schema…"}</div>;
+  else if (!info)
+    body = <div className="empty">{waiting ? "Waiting for the running query to finish…" : "Reading the schema…"}</div>;
   else if (tables.length === 0) body = <div className="empty">No tables in {schema}.</div>;
   else if (view === "diagram")
     body = (
@@ -141,7 +155,8 @@ export function SchemaView(props: Props) {
         onMove={(name, box) => setMoved((m) => new Map(m).set(name, box))}
       />
     );
-  else if (view === "columns") body = <ColumnsList tables={listed} selected={focus ? null : selected} onSelect={setSelected} />;
+  else if (view === "columns")
+    body = <ColumnsList tables={listed} selected={focus ? null : selected} onSelect={setSelected} />;
   else if (view === "indexes")
     body =
       focus && focus.indexes.length === 0 ? (
@@ -154,9 +169,9 @@ export function SchemaView(props: Props) {
   return (
     <div
       className={`tab-view${active ? "" : " inactive"}`}
-      role="tabpanel"
-      id={`tabpanel-${id}`}
-      aria-labelledby={`tab-${id}`}
+      role="region"
+      id={`page-${id}`}
+      aria-label="Schema"
       inert={!active}
     >
       <div className="tab-main">
@@ -195,11 +210,19 @@ export function SchemaView(props: Props) {
           <div className="spacer" />
           {view === "diagram" && info && tables.length > 0 && (
             <>
-              <button className="btn small" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.3, round1(z - 0.1)))}>
+              <button
+                className="btn small"
+                aria-label="Zoom out"
+                onClick={() => setZoom((z) => Math.max(0.3, round1(z - 0.1)))}
+              >
                 −
               </button>
               <span className="muted zoom-level">{Math.round(zoom * 100)}%</span>
-              <button className="btn small" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, round1(z + 0.1)))}>
+              <button
+                className="btn small"
+                aria-label="Zoom in"
+                onClick={() => setZoom((z) => Math.min(2, round1(z + 0.1)))}
+              >
                 +
               </button>
               <button className="btn small" onClick={() => setMoved(new Map())} disabled={moved.size === 0}>
@@ -274,7 +297,13 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
     [tables, fks],
   );
   const box = (name: string) => moved.get(name) ?? base.get(name)!;
-  const drag = useRef<{ name: string; x: number; y: number; start: Box; moved: boolean } | null>(null);
+  const drag = useRef<{
+    name: string;
+    x: number;
+    y: number;
+    start: Box;
+    moved: boolean;
+  } | null>(null);
 
   let w = 0;
   let h = 0;
@@ -306,7 +335,16 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
           <svg width={w} height={h} className="schema-edges" aria-hidden="true">
             <defs>
               {["", "-active"].map((k) => (
-                <marker key={k} id={`arrow${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <marker
+                  key={k}
+                  id={`arrow${k}`}
+                  viewBox="0 0 10 10"
+                  refX="9"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto"
+                >
                   <path d="M 0 0 L 10 5 L 0 10 z" className={`schema-arrow${k}`} />
                 </marker>
               ))}
@@ -322,9 +360,15 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
                     key={`${fk.table}.${fk.name}`}
                     d={edgePath(
                       from,
-                      colIndex(tables.find((t) => t.object.name === fk.table), fk.columns?.[0] ?? ""),
+                      colIndex(
+                        tables.find((t) => t.object.name === fk.table),
+                        fk.columns?.[0] ?? "",
+                      ),
                       to,
-                      colIndex(tables.find((t) => t.object.name === fk.refTable), fk.refColumns?.[0] ?? ""),
+                      colIndex(
+                        tables.find((t) => t.object.name === fk.refTable),
+                        fk.refColumns?.[0] ?? "",
+                      ),
                     )}
                     className={`schema-edge${isActive ? " active" : ""}`}
                     markerEnd={`url(#arrow${isActive ? "-active" : ""})`}
@@ -343,7 +387,12 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
               <div
                 key={name}
                 className={cls}
-                style={{ left: b.x + MARGIN, top: b.y + MARGIN, width: CARD_W, minHeight: b.h }}
+                style={{
+                  left: b.x + MARGIN,
+                  top: b.y + MARGIN,
+                  width: CARD_W,
+                  minHeight: b.h,
+                }}
                 onClick={() => {
                   if (!drag.current?.moved) onSelect(name);
                 }}
@@ -354,7 +403,13 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
                   title={`${name}: drag to move`}
                   onPointerDown={(e) => {
                     e.currentTarget.setPointerCapture(e.pointerId);
-                    drag.current = { name, x: e.clientX, y: e.clientY, start: b, moved: false };
+                    drag.current = {
+                      name,
+                      x: e.clientX,
+                      y: e.clientY,
+                      start: b,
+                      moved: false,
+                    };
                   }}
                   onPointerMove={(e) => {
                     const d = drag.current;
@@ -363,7 +418,11 @@ function Diagram({ tables, fks, selected, onSelect, zoom, moved, onMove }: Diagr
                     const dy = (e.clientY - d.y) / zoom;
                     if (!d.moved && Math.hypot(dx, dy) < 3) return;
                     d.moved = true;
-                    onMove(name, { ...d.start, x: Math.max(0, d.start.x + dx), y: Math.max(0, d.start.y + dy) });
+                    onMove(name, {
+                      ...d.start,
+                      x: Math.max(0, d.start.x + dx),
+                      y: Math.max(0, d.start.y + dy),
+                    });
                   }}
                   onPointerUp={() => {
                     // Let the click that follows see whether this was a drag.
@@ -419,14 +478,20 @@ function ColumnsList({ tables, selected, onSelect }: ListProps) {
         <tbody>
           {tables.flatMap((t) =>
             t.columns.map((c, i) => (
-              <tr key={`${t.object.name}.${c.name}`} className={t.object.name === selected ? "selected" : ""} onClick={() => onSelect(t.object.name)}>
+              <tr
+                key={`${t.object.name}.${c.name}`}
+                className={t.object.name === selected ? "selected" : ""}
+                onClick={() => onSelect(t.object.name)}
+              >
                 <td className={i === 0 ? "" : "muted"}>{i === 0 ? t.object.name : ""}</td>
                 <td className="m">{c.name}</td>
                 <td className="m muted">{c.type}</td>
                 <td>{c.notNull ? "not null" : ""}</td>
                 <td>{c.primaryKey ? "pk" : c.references ? "fk" : ""}</td>
                 <td className="m">
-                  {c.references ? `${c.references.schema === t.object.schema ? "" : c.references.schema + "."}${c.references.table}.${c.references.column}` : ""}
+                  {c.references
+                    ? `${c.references.schema === t.object.schema ? "" : c.references.schema + "."}${c.references.table}.${c.references.column}`
+                    : ""}
                 </td>
               </tr>
             )),
@@ -454,7 +519,11 @@ function IndexesList({ tables, selected, onSelect }: ListProps) {
         <tbody>
           {tables.flatMap((t) =>
             (t.indexes ?? []).map((ix, i) => (
-              <tr key={`${t.object.name}.${ix.name}`} className={t.object.name === selected ? "selected" : ""} onClick={() => onSelect(t.object.name)}>
+              <tr
+                key={`${t.object.name}.${ix.name}`}
+                className={t.object.name === selected ? "selected" : ""}
+                onClick={() => onSelect(t.object.name)}
+              >
                 <td className={i === 0 ? "" : "muted"}>{i === 0 ? t.object.name : ""}</td>
                 <td className="m">{ix.name}</td>
                 <td className="m">{(ix.columns ?? []).join(", ")}</td>
@@ -511,8 +580,14 @@ function TableDetails({
       </div>
       <section className="row-refs">
         <h3>Storage · {fmtBytes(size.totalBytes)}</h3>
-        <div className="storage-bar" role="img" aria-label={parts.map((p) => `${p.label} ${fmtBytes(p.bytes)}`).join(", ")}>
-          {parts.map((p) => (p.bytes > 0 ? <span key={p.cls} className={p.cls} style={{ flexGrow: p.bytes }} /> : null))}
+        <div
+          className="storage-bar"
+          role="img"
+          aria-label={parts.map((p) => `${p.label} ${fmtBytes(p.bytes)}`).join(", ")}
+        >
+          {parts.map((p) =>
+            p.bytes > 0 ? <span key={p.cls} className={p.cls} style={{ flexGrow: p.bytes }} /> : null,
+          )}
         </div>
         <ul className="storage-legend">
           {parts.map((p) => (

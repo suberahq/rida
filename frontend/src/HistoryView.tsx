@@ -115,9 +115,9 @@ export function HistoryView({ id, active, connectionId, busy, onOpen }: Props) {
   return (
     <div
       className={`tab-view${active ? "" : " inactive"}`}
-      role="tabpanel"
-      id={`tabpanel-${id}`}
-      aria-labelledby={`tab-${id}`}
+      role="region"
+      id={`page-${id}`}
+      aria-label="Query history"
       inert={!active}
     >
       <nav className="history-filters" aria-label="History filters">

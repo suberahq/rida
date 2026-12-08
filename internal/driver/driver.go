@@ -55,6 +55,11 @@ type Driver interface {
 // It grows as features need it.
 type Dialect interface {
 	QuoteIdent(name string) string
+	// Placeholder is the n-th bound value's marker in SQL, counting from 1:
+	// "$1" in PostgreSQL.
+	Placeholder(n int) string
+	// Cast is a placeholder read as a type, such as "$1::int".
+	Cast(placeholder, typ string) string
 	// SelectRows builds the statement for sel and its arguments. Filter
 	// values are always arguments, never part of the SQL text.
 	SelectRows(sel Select) (sql string, args []any, err error)

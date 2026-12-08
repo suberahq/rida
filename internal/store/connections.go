@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Connection is a saved connection without its password, which lives in the
@@ -30,6 +31,8 @@ type Connection struct {
 	// from it, so the app asks for one; connections saved before it existed
 	// have none.
 	Environment Environment `json:"environment"`
+	// LastUsed is when Rida last connected with it; zero if never.
+	LastUsed time.Time `json:"lastUsed,omitzero"`
 }
 
 // Environment is what a connection's database is for.
@@ -129,7 +132,7 @@ func checkName(all []Connection, conn Connection) error {
 }
 
 // Save adds or replaces a connection by ID. Surrounding spaces are trimmed
-// from the name.
+// from the name. A zero LastUsed keeps the one already saved.
 func (c *Connections) Save(conn Connection) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -147,6 +150,9 @@ func (c *Connections) Save(conn Connection) error {
 	replaced := false
 	for i := range all {
 		if all[i].ID == conn.ID {
+			if conn.LastUsed.IsZero() {
+				conn.LastUsed = all[i].LastUsed
+			}
 			all[i], replaced = conn, true
 		}
 	}

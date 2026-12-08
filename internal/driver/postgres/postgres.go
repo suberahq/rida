@@ -54,6 +54,10 @@ type dialect struct{}
 
 func (dialect) QuoteIdent(name string) string { return pgx.Identifier{name}.Sanitize() }
 
+func (dialect) Placeholder(n int) string { return "$" + strconv.Itoa(n) }
+
+func (dialect) Cast(placeholder, typ string) string { return placeholder + "::" + typ }
+
 func (dialect) SelectRows(sel driver.Select) (string, []any, error) {
 	id := pgx.Identifier{sel.Name}
 	if sel.Schema != "" {

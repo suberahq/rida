@@ -34,6 +34,8 @@ func (fakeDriver) Dialect() driver.Dialect           { return fakeDialect{} }
 type fakeDialect struct{}
 
 func (fakeDialect) QuoteIdent(name string) string { return name }
+func (fakeDialect) Placeholder(n int) string      { return fmt.Sprintf("$%d", n) }
+func (fakeDialect) Cast(p, typ string) string     { return p + "::" + typ }
 func (fakeDialect) SelectRows(sel driver.Select) (string, []any, error) {
 	var args []any
 	for _, f := range sel.Filters {
@@ -443,6 +445,18 @@ func TestOnQueryEnd(t *testing.T) {
 	log.wait(t)
 	if e := next(); e.Progress.State != StateFailed || e.Progress.Error == "" {
 		t.Fatalf("failed query end = %+v", e)
+	}
+	// Bound values reach the driver; the SQL is recorded as typed, without them.
+	v := "secret"
+	if _, err := m.RunParams(info.ID, "rows 2 :a :b :a", map[string]*string{"a": &v, "b": nil}, map[string]string{"b": "int"}); err != nil {
+		t.Fatal(err)
+	}
+	log.wait(t)
+	if e := next(); e.SQL != "rows 2 :a :b :a" || e.Progress.Rows != 4 {
+		t.Fatalf("params query end = %+v", e)
+	}
+	if _, err := m.RunParams(info.ID, "rows 1 :missing", nil, nil); err == nil {
+		t.Error("ran without a value for :missing")
 	}
 
 	// Rows read by browsing a table are not typed SQL and are not passed.

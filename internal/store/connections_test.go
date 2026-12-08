@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func newTestConnections(t *testing.T) *Connections {
@@ -143,5 +144,27 @@ func TestCopyName(t *testing.T) {
 	}
 	if got, _ := c.CopyName("  Staging "); got != "Staging copy" {
 		t.Errorf("CopyName(Staging) = %q, want Staging copy", got)
+	}
+}
+
+func TestSaveKeepsLastUsed(t *testing.T) {
+	c, err := NewConnections(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
+	conn := Connection{ID: "a", Name: "shop", Driver: "postgres", Environment: EnvLocal, LastUsed: used}
+	if err := c.Save(conn); err != nil {
+		t.Fatal(err)
+	}
+	// Saving from the form, which knows nothing of LastUsed, keeps it.
+	conn.LastUsed = time.Time{}
+	conn.Name = "shop-local"
+	if err := c.Save(conn); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Get("a")
+	if err != nil || !got.LastUsed.Equal(used) || got.Name != "shop-local" {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }

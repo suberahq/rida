@@ -17,11 +17,14 @@ import {
   type Filter,
   type Progress,
   type RoutineRef,
+  type SavedQueryData,
   type SessionInfo,
   type TableColumn,
 } from "./api";
 import { FilterBar } from "./FilterBar";
 import { RoutineView } from "./RoutineView";
+import { paramNames, paramTypes } from "./saved";
+import { ParamFields } from "./SavedView";
 import { Grid } from "./grid/Grid";
 import { RowCache } from "./grid/rowCache";
 import { displayName, fmtEstimate, isRoutine } from "./objects";
@@ -41,11 +44,21 @@ export type TabSpec =
       title: string;
       initialSql: string;
       runOnOpen?: boolean;
+      /** The saved query this tab came from, and its parameter values. */
+      saved?: SavedTabRef;
     }
-  | { id: string; kind: "object"; object: DbObject; request: OpenRequest }
-  | { id: string; kind: "schema"; schema: string }
-  | { id: string; kind: "history" }
-  | { id: string; kind: "logs" };
+  | { id: string; kind: "object"; object: DbObject; request: OpenRequest };
+
+/**
+ * SavedTabRef ties a query tab to a saved query. Its runs are noted on the
+ * query when record is set (not for an EXPLAIN of it), and Save writes the
+ * editor's SQL back to its file.
+ */
+export interface SavedTabRef {
+  query: SavedQueryData;
+  values: Record<string, string>;
+  record: boolean;
+}
 
 /**
  * OpenRequest asks an object tab to (re)load with these filters. A new n
@@ -60,9 +73,6 @@ export interface OpenRequest {
 
 export function tabTitle(t: TabSpec): string {
   if (t.kind === "query") return t.title;
-  if (t.kind === "schema") return `Schema · ${t.schema}`;
-  if (t.kind === "history") return "History";
-  if (t.kind === "logs") return "Logs";
   return displayName(t.object);
 }
 
@@ -113,6 +123,8 @@ interface Props {
   onOpenReferencing: (link: RefLink) => void;
   /** Opens a table, view or routine a routine's dependency names. */
   onOpenRef: (r: RoutineRef) => void;
+  /** Saves a query tab's SQL: back to its saved query, or as a new one. */
+  onSave: (sql: string) => void;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -135,6 +147,14 @@ export const TabView = forwardRef<TabHandle, Props>(
     const table = object && !routine ? object : null;
 
     const [sql, setSql] = useState(tab.kind === "query" ? tab.initialSql : "");
+    const savedRef = tab.kind === "query" ? tab.saved : undefined;
+    const savedParams = savedRef?.query.params ?? [];
+    const [paramValues, setParamValues] = useState<Record<string, string>>(
+      savedRef?.values ?? {},
+    );
+    const paramValuesRef = useRef(paramValues);
+    paramValuesRef.current = paramValues;
+    const queryParams = tab.kind === "query" ? paramNames(sql) : [];
     const [current, setCurrent] = useState<Current | null>(null);
     const [progress, setProgress] = useState<Progress | null>(null);
     const [timings, setTimings] = useState<Timings>({});
@@ -241,13 +261,25 @@ export const TabView = forwardRef<TabHandle, Props>(
       firstRowsWaiter.current = null;
     }
 
-    /** Runs sql, or the editor's text, in a query tab. */
+    /**
+     * Runs sql, or the editor's text, in a query tab. Its :name parameters
+     * are sent as bound values; an empty one is NULL.
+     */
     function run(
       text?: string,
     ): Promise<{ queryId: string; firstRows: Promise<number> }> {
       openSeq.current++;
       pickFirstRef.current = false;
-      return start(() => api.run(session.id, text ?? sql));
+      const statement = text ?? sql;
+      const names = paramNames(statement);
+      if (names.length === 0)
+        return start(() => api.run(session.id, statement));
+      const values = Object.fromEntries(
+        names.map((n) => [n, paramValuesRef.current[n] || null]),
+      );
+      return start(() =>
+        api.runParams(session.id, statement, values, paramTypes(savedParams)),
+      );
     }
 
     /**
@@ -486,8 +518,42 @@ export const TabView = forwardRef<TabHandle, Props>(
                       placeholder="SELECT …"
                     />
                   </div>
+                  {queryParams.length > 0 && (
+                    <div className="params-bar" aria-label="Parameters">
+                      <ParamFields
+                        params={queryParams.map(
+                          (n) =>
+                            savedParams.find((p) => p.name === n) ?? {
+                              name: n,
+                              type: "",
+                              default: "",
+                              choices: [],
+                            },
+                        )}
+                        values={paramValues}
+                        onChange={(n, v) =>
+                          setParamValues((x) => ({ ...x, [n]: v }))
+                        }
+                      />
+                      <span className="muted">
+                        Sent as bound values; empty is NULL.
+                      </span>
+                    </div>
+                  )}
                   <div className="results-bar">
                     <span className="results-title">Results</span>
+                    <button
+                      className="btn small"
+                      onClick={() => props.onSave(sql)}
+                      disabled={!sql.trim()}
+                      title={
+                        savedRef?.record
+                          ? `Save to ${savedRef.query.path}`
+                          : "Keep this query as a .sql file in your saved queries"
+                      }
+                    >
+                      {savedRef?.record ? "Save" : "Save query…"}
+                    </button>
                     <div className="spacer" />
                     {meta}
                   </div>

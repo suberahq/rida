@@ -1,0 +1,81 @@
+import { WolfMark } from "./Welcome";
+
+/** The sections of the app the rail switches between, as in the design. */
+export type Section = "tables" | "query" | "saved" | "schema" | "history" | "logs";
+
+const ICONS: Record<Section, React.ReactNode> = {
+  tables: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 10h18M9 4v16" />
+    </>
+  ),
+  query: <path d="M5 7l5 5-5 5M13 17h6" />,
+  saved: <path d="M7 4h10v16l-5-4-5 4z" />,
+  schema: (
+    <>
+      <rect x="3" y="3" width="7" height="6" rx="1" />
+      <rect x="14" y="15" width="7" height="6" rx="1" />
+      <path d="M6.5 9v5a2 2 0 0 0 2 2H14" />
+    </>
+  ),
+  history: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4l3 2" />
+    </>
+  ),
+  logs: <path d="M5 7h14M5 12h14M5 17h9" />,
+};
+
+export const SECTIONS: { section: Section; label: string; title: string }[] = [
+  { section: "tables", label: "Tables", title: "Browse tables and views" },
+  { section: "query", label: "Query", title: "Write and run SQL" },
+  { section: "saved", label: "Saved", title: "Saved queries" },
+  {
+    section: "schema",
+    label: "Schema",
+    title: "Tables, keys, indexes and DDL",
+  },
+  {
+    section: "history",
+    label: "History",
+    title: "Statements you have run, on every connection",
+  },
+  { section: "logs", label: "Logs", title: "The server's log and Rida's own" },
+];
+
+/** The dark rail down the left edge: the mark, then one button per section. */
+export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Section) => void }) {
+  return (
+    <nav className="rail" aria-label="Main">
+      <span className="rail-mark">
+        <WolfMark size={34} />
+      </span>
+      {SECTIONS.map((s) => (
+        <button
+          key={s.section}
+          className={`rail-button${s.section === current ? " on" : ""}`}
+          aria-current={s.section === current ? "page" : undefined}
+          title={s.title}
+          onClick={() => onSelect(s.section)}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {ICONS[s.section]}
+          </svg>
+          <span>{s.label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}

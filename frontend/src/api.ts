@@ -6,6 +6,7 @@ import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/conne
 import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
+import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
 import type {
   ActivityEntry,
   ConnectForm,
@@ -35,7 +36,13 @@ import type {
   TableInfo,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import { FilterOp, ObjectKind } from "../bindings/github.com/suberahq/rida/internal/driver/models";
-import type { Connection, HistoryEntry } from "../bindings/github.com/suberahq/rida/internal/store/models";
+import type {
+  Connection,
+  HistoryEntry,
+  SavedList,
+  SavedParam,
+  SavedQuery,
+} from "../bindings/github.com/suberahq/rida/internal/store/models";
 import { Environment } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import { HistoryAdded, QueryProgress } from "../bindings/events";
 
@@ -64,6 +71,24 @@ export type {
   TableInfo,
 };
 export { Environment, FilterOp, ObjectKind };
+
+/** A saved query with its lists present. */
+export type SavedQueryData = Omit<SavedQuery, "tags" | "params"> & { tags: string[]; params: SavedParamData[] };
+export type SavedParamData = Omit<SavedParam, "choices"> & { choices: string[] };
+export interface SavedQueries {
+  /** Where the files are, as the user would write it: "~/rida/queries". */
+  dir: string;
+  folders: string[];
+  queries: SavedQueryData[];
+}
+
+function savedData(q: SavedQuery): SavedQueryData {
+  return {
+    ...q,
+    tags: q.tags ?? [],
+    params: (q.params ?? []).map((p) => ({ ...p, choices: p.choices ?? [] })),
+  };
+}
 
 /** RoutineInfo with every list present, as api.routine returns it. */
 export type RoutineData = Omit<RoutineInfo, "args" | "dependsOn" | "usedBy" | "grants"> & {
@@ -173,6 +198,24 @@ export const api = {
     /** Rida's own log lines after seq. */
     activity: async (seq: number): Promise<ActivityLine[]> =>
       ((await LogSvc.Activity(seq)) ?? []).map((e) => ({ ...e, attrs: e.attrs ?? [] })),
+  },
+  /** Starts sql with each :name in it sent as values[name]; null is NULL. */
+  runParams: (sessionId: string, sql: string, values: Record<string, string | null>, types: Record<string, string>) =>
+    Queries.RunParams(sessionId, sql, values, types),
+  savedQueries: {
+    list: async (): Promise<SavedQueries> => {
+      const l: SavedList = await SavedSvc.List();
+      return { dir: l.dir, folders: l.folders ?? [], queries: (l.queries ?? []).map(savedData) };
+    },
+    /** Writes q, as a new file when oldPath is empty. */
+    save: async (q: SavedQueryData, oldPath: string) => savedData(await SavedSvc.Save(q as SavedQuery, oldPath)),
+    import: async (fileName: string, text: string, folder: string) =>
+      savedData(await SavedSvc.Import(fileName, text, folder)),
+    remove: (path: string) => SavedSvc.Delete(path),
+    newFolder: (folder: string) => SavedSvc.NewFolder(folder),
+    setFavorite: (path: string, on: boolean) => SavedSvc.SetFavorite(path, on),
+    recordRun: (path: string, state: string, rows: number, elapsedMs: number, connection: string) =>
+      SavedSvc.RecordRun(path, state, rows, elapsedMs, connection),
   },
   history: {
     /** Every recorded statement, newest first. */

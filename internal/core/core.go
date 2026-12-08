@@ -42,8 +42,8 @@ type Progress struct {
 	ElapsedMs float64 `json:"elapsedMs"`
 }
 
-// QueryEnd is a statement started with Run, once it has ended. It carries
-// the SQL as typed; Run takes no bound values, so there are none to leak.
+// QueryEnd is a statement started with Run or RunParams, once it has ended.
+// It carries the SQL as typed, with :name parameters and never their values.
 type QueryEnd struct {
 	SessionID string
 	SQL       string
@@ -207,7 +207,7 @@ type query struct {
 	session *session
 	cancel  context.CancelFunc
 	started time.Time
-	typed   bool
+	typed   string
 
 	mu        sync.Mutex
 	state     State
@@ -223,11 +223,29 @@ type query struct {
 // Run starts sql in a session and returns its query ID at once. Columns,
 // row counts and the outcome arrive through OnProgress.
 func (m *Manager) Run(sessionID, sql string) (string, error) {
-	return m.run(sessionID, sql, nil, true)
+	return m.run(sessionID, sql, nil, sql)
 }
 
-// run starts sql; typed marks SQL the user wrote, which goes to OnQueryEnd.
-func (m *Manager) run(sessionID, sql string, args []any, typed bool) (string, error) {
+// RunParams starts sql like Run, with each :name in it sent as a bound
+// value: values[name], or NULL when that is nil. types[name], when set, is
+// the type the value is read as. A :name without a value is an error.
+func (m *Manager) RunParams(sessionID, sql string, values map[string]*string, types map[string]string) (string, error) {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return "", ErrNoSession
+	}
+	bound, args, err := BindParams(sql, values, types, s.drv.Dialect())
+	if err != nil {
+		return "", err
+	}
+	return m.run(sessionID, bound, args, sql)
+}
+
+// run starts sql; typed is the SQL the user wrote, which goes to
+// OnQueryEnd, or empty for statements Rida built.
+func (m *Manager) run(sessionID, sql string, args []any, typed string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.sessions[sessionID]
@@ -269,7 +287,7 @@ func (m *Manager) Browse(sessionID string, sel driver.Select) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.run(sessionID, sql, args, false)
+	return m.run(sessionID, sql, args, "")
 }
 
 // Cancel stops a running query. It returns at once; the query's final
@@ -568,8 +586,8 @@ func (m *Manager) execute(ctx context.Context, q *query, sql string, args []any)
 	m.mu.Unlock()
 	p := q.progress()
 	m.opts.OnProgress(p)
-	if q.typed {
-		m.opts.OnQueryEnd(QueryEnd{SessionID: s.id, SQL: sql, Started: q.started, Progress: p})
+	if q.typed != "" {
+		m.opts.OnQueryEnd(QueryEnd{SessionID: s.id, SQL: q.typed, Started: q.started, Progress: p})
 	}
 	m.log.Info("query ended", "query", q.id, "state", p.State, "elapsedMs", p.ElapsedMs)
 }
