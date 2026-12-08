@@ -29,9 +29,9 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL** today. The AI features it is
-designed around (asking about your schema, agents with guarded access,
-reviewed writes) come next; see [What's next](#whats-next).
+Rida is early. It works with **PostgreSQL** today. Ask Rida answers
+questions about your data with the model you choose; agents with guarded
+access come next; see [What's next](#whats-next).
 
 ## Contents
 
@@ -208,17 +208,54 @@ connection or writes only, and open any statement again. History stays on
 your computer. Parameter values are never recorded, and passwords in SQL are
 masked.
 
+### Ask Rida
+
+<img src="docs/screenshots/ask-rida.png" alt="Ask Rida beside the orders table: it described two tables, ran two read-only queries, and proposed an UPDATE for review" width="900">
+
+Press **Ask Rida** and ask about your data, or describe a change. It reads the
+tables it needs and answers from read-only queries, each shown as a step you
+can open to see its SQL and rows. It never writes: a change comes back as one
+statement, already checked by the database's planner, that you open in a
+query tab, review and run yourself.
+
+Its queries run in a read-only transaction with a 10 second limit and at
+most 200 rows, and functions that act outside a transaction (ending
+sessions, sleeping, advisory locks, reading server files) are refused. They
+appear in History as run by Ask Rida.
+
+<img src="docs/screenshots/ai-settings.png" alt="AI settings: three providers, which one Ask Rida uses, the production rule, what goes into a request, the last request sent and masked columns" width="900">
+
+Rida hosts no models; you choose where requests go, under **Settings → AI**:
+
+- **Providers.** Ollama on your computer, Anthropic, OpenAI, or any
+  OpenAI-compatible endpoint such as a company gateway. API keys live in the
+  system keychain. Requests to Anthropic go through its Messages API with
+  server-side fallbacks on, so a request one model declines may be answered
+  by another Anthropic model.
+- **Production stays local.** Production connections use only models on this
+  computer, unless you allow any provider.
+- **What is sent.** Table and column names and types always; keys, indexes
+  and constraints, and your recent queries, unless you turn them off. Rows
+  Ask Rida reads go to models on your computer, and to cloud providers only
+  when you turn that on.
+- **Masked columns** are replaced before anything is sent, wherever they
+  appear.
+- **Last request sent** shows what went to the model, part by part, and the
+  exact text.
+
 ### Settings
 
 <img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">
 
-Press <kbd>⌘ ,</kbd> or **Settings** in the rail. Choose compact or
-comfortable rows, the interface font size, an accent color, what opens on
+Press <kbd>⌘ ,</kbd> or **Settings** in the rail. Choose a light or dark
+theme, or follow the system; compact or comfortable rows, the interface font size, an accent color, what opens on
 launch (the welcome screen, saved connections, or the last connection,
 connected), how many rows browsing reads at a time, and how `NULL` looks in
 the grid. Closing Rida with row changes not committed asks first, unless you
 turn that off. Changes apply at once and are kept in `settings.json` beside
 your connections. Rida sends no usage data; there is nothing to turn off.
+
+<img src="docs/screenshots/dark.png" alt="The table browser in the dark theme, with a row's details beside the grid" width="900">
 
 ### When there is nothing to show, or something goes wrong
 
@@ -258,7 +295,10 @@ code:
 - **Passwords live only in the OS keychain.** They are never written to
   Rida's files, logs or history.
 - **Nothing logs query text, parameters, passwords or connection strings.**
-- **No telemetry.** Rida makes no network calls except to your databases.
+- **No telemetry.** Rida makes no network calls except to your databases,
+  and to the AI providers you add, only when you use Ask Rida.
+- **AI reads, you write.** Ask Rida runs only read-only statements, and
+  proposes changes for you to run. Prompts and API keys are never logged.
 - **Parameters are bound,** never spliced into SQL.
 - **Structure changes show their SQL and cost first,** run all-or-nothing, and
   do not run on production from the app.
@@ -352,7 +392,9 @@ cmd/app/           the application: services the interface calls
 internal/core/     sessions, running queries, row spooling, parameters
 internal/driver/   the driver interface and its capabilities
 internal/driver/postgres/   the PostgreSQL driver (pgx)
-internal/store/    connections, history and saved queries on disk
+internal/store/    connections, history, saved queries and settings on disk
+internal/ai/       the model interface, and clients for Anthropic and
+                   OpenAI-compatible endpoints (OpenAI, Ollama, gateways)
 frontend/          the React interface
 ```
 
@@ -364,8 +406,7 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **Ask Rida:** questions about your schema and data, answered with SQL you
-  can read before it runs.
+- **Inline SQL help** in the query editor: generate, explain and fix.
 - **Agents with guarded access,** and approvals for writes on production.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.

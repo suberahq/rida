@@ -1,13 +1,15 @@
 import { Browser } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
-import { api, Density, OnLaunch, type About, type Settings } from "./api";
+import { api, Density, OnLaunch, Theme, type About, type Settings } from "./api";
+import { AISettings } from "./AISettings";
 import { ACCENTS, useSettings, useUpdateSettings } from "./settings";
 import { MOD } from "./TabView";
 
-type Page = "general" | "shortcuts" | "about";
+type Page = "general" | "ai" | "shortcuts" | "about";
 
 const PAGES: { page: Page; label: string }[] = [
   { page: "general", label: "General" },
+  { page: "ai", label: "AI" },
   { page: "shortcuts", label: "Keyboard shortcuts" },
   { page: "about", label: "About" },
 ];
@@ -52,7 +54,16 @@ const fmtInt = (n: number) => n.toLocaleString("en-US");
  * left, a searchable list of settings on the right. A change is saved and
  * applied at once.
  */
-export function SettingsView({ id, active }: { id: string; active: boolean }) {
+export function SettingsView({
+  id,
+  active,
+  openPage,
+}: {
+  id: string;
+  active: boolean;
+  /** Shows a page when it changes, as when Ask Rida sends the user to AI. */
+  openPage?: { page: Page; n: number } | null;
+}) {
   const settings = useSettings();
   const update = useUpdateSettings();
   const [page, setPage] = useState<Page>("general");
@@ -76,6 +87,12 @@ export function SettingsView({ id, active }: { id: string; active: boolean }) {
       .catch(() => {});
   }, [active]);
   useEffect(() => setNullText(settings.nullText), [settings.nullText]);
+  useEffect(() => {
+    if (openPage) {
+      setPage(openPage.page);
+      setSearch("");
+    }
+  }, [openPage]);
 
   const set = (patch: Partial<Settings>) => {
     setError("");
@@ -98,6 +115,22 @@ export function SettingsView({ id, active }: { id: string; active: boolean }) {
   );
 
   const rows: Row[] = [
+    {
+      page: "general",
+      group: "Appearance",
+      label: "Theme",
+      hint: "System follows your computer's light or dark setting",
+      control: segmented(
+        settings.theme,
+        [
+          { value: Theme.ThemeSystem, label: "System" },
+          { value: Theme.ThemeLight, label: "Light" },
+          { value: Theme.ThemeDark, label: "Dark" },
+        ],
+        "Theme",
+        (theme) => set({ theme }),
+      ),
+    },
     {
       page: "general",
       group: "Appearance",
@@ -147,7 +180,7 @@ export function SettingsView({ id, active }: { id: string; active: boolean }) {
               aria-label={a.label}
               title={a.label}
               className={`accent-swatch${settings.accent === a.accent ? " on" : ""}`}
-              style={{ background: a.color, color: a.color }}
+              style={{ background: a.light.color, color: a.light.color }}
               onClick={() => set({ accent: a.accent })}
             />
           ))}
@@ -323,35 +356,39 @@ export function SettingsView({ id, active }: { id: string; active: boolean }) {
             </button>
           ))}
         </nav>
-        <main className="settings-main">
-          {error && (
-            <div className="alert" role="alert">
-              {error}
-            </div>
-          )}
-          {groups.map((g) => (
-            <section key={g} className="settings-group" aria-label={g}>
-              <div className="group-label">{g}</div>
-              {shown
-                .filter((r) => (q ? `${pageLabel(r.page)} · ${r.group}` : r.group) === g)
-                .map((r) => (
-                  <div key={r.label} className={`settings-row${r.page === "shortcuts" ? " shortcut" : ""}`}>
-                    <span>
-                      <span className="strong">{r.label}</span>
-                      {r.hint && (
-                        <>
-                          <br />
-                          <span className="muted">{r.hint}</span>
-                        </>
-                      )}
-                    </span>
-                    {r.control}
-                  </div>
-                ))}
-            </section>
-          ))}
-          {shown.length === 0 && <p className="muted">No setting matches “{search.trim()}”.</p>}
-        </main>
+        {page === "ai" && !q ? (
+          <AISettings active={active} />
+        ) : (
+          <main className="settings-main">
+            {error && (
+              <div className="alert" role="alert">
+                {error}
+              </div>
+            )}
+            {groups.map((g) => (
+              <section key={g} className="settings-group" aria-label={g}>
+                <div className="group-label">{g}</div>
+                {shown
+                  .filter((r) => (q ? `${pageLabel(r.page)} · ${r.group}` : r.group) === g)
+                  .map((r) => (
+                    <div key={r.label} className={`settings-row${r.page === "shortcuts" ? " shortcut" : ""}`}>
+                      <span>
+                        <span className="strong">{r.label}</span>
+                        {r.hint && (
+                          <>
+                            <br />
+                            <span className="muted">{r.hint}</span>
+                          </>
+                        )}
+                      </span>
+                      {r.control}
+                    </div>
+                  ))}
+              </section>
+            ))}
+            {shown.length === 0 && <p className="muted">No setting matches “{search.trim()}”.</p>}
+          </main>
+        )}
       </div>
     </div>
   );

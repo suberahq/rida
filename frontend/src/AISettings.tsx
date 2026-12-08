@@ -1,0 +1,505 @@
+import { useEffect, useState } from "react";
+import { AIKind, api, type AIProvider, type AIProviderView, type AISettingsData, type SentRequestData } from "./api";
+import { SentParts } from "./AskPanel";
+
+const KINDS: { kind: AIKind; label: string; url: string; model: string; key: "required" | "optional" | "none" }[] = [
+  {
+    kind: AIKind.AIAnthropic,
+    label: "Anthropic",
+    url: "https://api.anthropic.com",
+    model: "claude-opus-5-5",
+    key: "required",
+  },
+  { kind: AIKind.AIOpenAI, label: "OpenAI", url: "https://api.openai.com/v1", model: "", key: "required" },
+  { kind: AIKind.AIOllama, label: "Ollama", url: "http://localhost:11434/v1", model: "", key: "none" },
+  { kind: AIKind.AICompatible, label: "OpenAI-compatible endpoint", url: "", model: "", key: "optional" },
+];
+
+const kindInfo = (k: AIKind) => KINDS.find((x) => x.kind === k) ?? KINDS[0];
+
+/** Where a provider is, for its card: its host, or the usual one. */
+function where(p: AIProviderView): string {
+  const url = p.baseUrl || kindInfo(p.kind).url;
+  try {
+    const u = new URL(url);
+    return u.host + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * AISettings is the AI page of settings, as in the design: the providers
+ * Rida may send requests to, which one Ask Rida uses, what goes into a
+ * request, the columns that are masked, and the last request sent.
+ */
+export function AISettings({ active }: { active: boolean }) {
+  const [s, setS] = useState<AISettingsData | null>(null);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState<AIProviderView | "new" | null>(null);
+  const [sent, setSent] = useState<SentRequestData | null>(null);
+  const [showText, setShowText] = useState(false);
+  const [mask, setMask] = useState("");
+
+  useEffect(() => {
+    if (!active) return;
+    api.ai
+      .get()
+      .then(setS)
+      .catch((e) => setError(String(e)));
+    api.ask
+      .lastSent()
+      .then(setSent)
+      .catch(() => {});
+  }, [active]);
+
+  async function save(patch: Partial<AISettingsData>) {
+    if (!s) return;
+    const next = { ...s, ...patch };
+    setS(next);
+    try {
+      setS(await api.ai.save({ ...next, providers: [] }));
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  function addMask() {
+    const m = mask.trim();
+    if (!s || !m) return;
+    setMask("");
+    if (!s.masked.some((x) => x.toLowerCase() === m.toLowerCase())) save({ masked: [...s.masked, m] });
+  }
+
+  if (!s)
+    return (
+      <div className="ai-settings">
+        {error ? (
+          <div className="alert" role="alert">
+            {error}
+          </div>
+        ) : (
+          <p className="muted">Loading…</p>
+        )}
+      </div>
+    );
+
+  const ask = s.providers.find((p) => p.id === s.askProvider) ?? s.providers[0];
+  return (
+    <div className="ai-settings">
+      <main className="ai-main">
+        {error && (
+          <div className="alert" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="ai-title">
+          <span className="ai-h">Providers</span>
+          <span className="muted">Rida hosts no models. You choose where requests go.</span>
+          <div className="spacer" />
+          <button className="btn primary" onClick={() => setEditing("new")}>
+            Add provider
+          </button>
+        </div>
+        {s.providers.length === 0 && (
+          <div className="ai-card empty-card">
+            <span>
+              <span className="strong">No providers yet</span>
+              <br />
+              <span className="muted">
+                Add Ollama to keep everything on this computer, or Anthropic, OpenAI or a company gateway.
+              </span>
+            </span>
+          </div>
+        )}
+        {s.providers.map((p) => (
+          <div key={p.id} className="ai-card">
+            <span className="ai-card-name">
+              <span className="strong">{p.name}</span>
+              <br />
+              <span className="m muted">
+                {[p.model, where(p)].filter(Boolean).join(" · ")}
+                {kindInfo(p.kind).key !== "none" && (p.hasKey ? " · key in system keychain" : " · no key")}
+              </span>
+            </span>
+            <span className="muted ai-card-role">
+              {p.local ? "Nothing leaves this computer" : "Requests leave this computer"}
+            </span>
+            {p.id === ask?.id ? <span className="ok">Ask Rida</span> : <span />}
+            <button className="btn" onClick={() => setEditing(p)}>
+              Edit
+            </button>
+          </div>
+        ))}
+
+        <span className="ai-h">Which model does what</span>
+        <div>
+          <div className="ai-rule">
+            <span>
+              <span className="strong">Ask Rida</span>
+              <br />
+              <span className="muted">Questions and tasks that read the schema and run read-only queries</span>
+            </span>
+            <select
+              className="input"
+              value={ask?.id ?? ""}
+              disabled={s.providers.length === 0}
+              onChange={(e) => save({ askProvider: e.target.value })}
+              aria-label="Provider for Ask Rida"
+            >
+              {s.providers.length === 0 && <option value="">No providers</option>}
+              {s.providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="ai-rule">
+            <span>
+              <span className="strong">Production connections</span>
+              <br />
+              <span className="muted">Overrides the choice above</span>
+            </span>
+            <select
+              className="input"
+              value={s.productionAnyProvider ? "any" : "local"}
+              onChange={(e) => save({ productionAnyProvider: e.target.value === "any" })}
+              aria-label="Providers for production connections"
+            >
+              <option value="local">Local models only</option>
+              <option value="any">Any provider</option>
+            </select>
+          </div>
+        </div>
+
+        <span className="ai-h">What goes into a request</span>
+        <div className="ai-checks">
+          <label>
+            <input type="checkbox" checked disabled />
+            <span>
+              Table and column names, types <span className="muted">always</span>
+            </span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={s.context.keys}
+              onChange={(e) => save({ context: { ...s.context, keys: e.target.checked } })}
+            />
+            <span>Keys, indexes and constraints</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={s.context.recentQueries}
+              onChange={(e) => save({ context: { ...s.context, recentQueries: e.target.checked } })}
+            />
+            <span>
+              Your recent queries <span className="muted">SQL text only</span>
+            </span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={s.context.rowsToCloud}
+              onChange={(e) => save({ context: { ...s.context, rowsToCloud: e.target.checked } })}
+            />
+            <span>
+              Rows it reads, to cloud providers <span className="muted">masked</span>
+            </span>
+          </label>
+        </div>
+        <p className="muted ai-note">
+          Local models always see the rows Ask Rida reads, with masked columns replaced. Cloud providers see only the
+          schema and row counts unless rows are turned on above.
+        </p>
+      </main>
+
+      <aside className="ai-aside" aria-label="Last request sent">
+        <div className="sent-head">
+          <span className="strong">Last request sent</span>
+          {sent && (
+            <span className="muted">
+              {new Date(sent.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {sent.provider}
+            </span>
+          )}
+        </div>
+        {sent ? (
+          <>
+            <SentParts sent={sent} />
+            <button className="btn" onClick={() => setShowText((x) => !x)}>
+              {showText ? "Hide the text" : "View the exact text sent"}
+            </button>
+            {showText && <pre className="sent-text m">{sent.text}</pre>}
+          </>
+        ) : (
+          <span className="muted">Nothing has been sent to a model since Rida started.</span>
+        )}
+        <div className="ai-card mask-card">
+          <span className="strong">Masked columns</span>
+          <span className="mask-chips">
+            {s.masked.length === 0 && <span className="muted">None</span>}
+            {s.masked.map((m) => (
+              <span key={m} className="mask-chip m">
+                {m}
+                <button
+                  aria-label={`Stop masking ${m}`}
+                  title="Stop masking"
+                  onClick={() => save({ masked: s.masked.filter((x) => x !== m) })}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </span>
+          <form
+            className="mask-add"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addMask();
+            }}
+          >
+            <input
+              className="input m"
+              placeholder="customers.email"
+              aria-label="Column to mask"
+              value={mask}
+              onChange={(e) => setMask(e.target.value)}
+            />
+            <button className="btn" type="submit" disabled={!mask.trim()}>
+              Mask
+            </button>
+          </form>
+          <span className="muted">
+            Masked values are replaced before anything is sent. Name a column as table.column, or a bare name to mask it
+            in every table.
+          </span>
+        </div>
+      </aside>
+
+      {editing && (
+        <ProviderDialog
+          provider={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={(next) => {
+            setS(next);
+            setEditing(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Adds or edits a provider; the key goes to the keychain and never back. */
+function ProviderDialog({
+  provider,
+  onClose,
+  onSaved,
+}: {
+  provider: AIProviderView | null;
+  onClose: () => void;
+  onSaved: (s: AISettingsData) => void;
+}) {
+  const [kind, setKind] = useState<AIKind>(provider?.kind ?? AIKind.AIOllama);
+  const [name, setName] = useState(provider?.name ?? kindInfo(AIKind.AIOllama).label);
+  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? "");
+  const [model, setModel] = useState(provider?.model ?? "");
+  const [key, setKey] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [test, setTest] = useState<{ state: "running" | "ok" | "failed"; text: string } | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const info = kindInfo(kind);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+
+  const draft = (): AIProvider => ({
+    id: provider?.id ?? "",
+    name: name.trim(),
+    kind,
+    baseUrl: baseUrl.trim(),
+    model: model.trim(),
+  });
+
+  async function runTest() {
+    setTest({ state: "running", text: "Reaching the provider…" });
+    try {
+      const list = (await api.ai.test(draft(), key)).sort();
+      setModels(list);
+      if (!model && list.length > 0) setModel(list.includes(info.model) ? info.model : list[0]);
+      setTest({
+        state: "ok",
+        text: list.length === 0 ? "Reached it; it lists no models." : `Reached it · ${list.length} models`,
+      });
+    } catch (e) {
+      setTest({ state: "failed", text: String(e).replace(/^Error: /, "") });
+    }
+  }
+
+  async function save() {
+    setSaving(true);
+    setError("");
+    try {
+      onSaved(await api.ai.saveProvider(draft(), key));
+    } catch (e) {
+      setError(String(e).replace(/^Error: /, ""));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove() {
+    if (!provider) return;
+    try {
+      onSaved(await api.ai.deleteProvider(provider.id));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  const keyHint =
+    info.key === "none"
+      ? ""
+      : provider?.hasKey
+        ? "Kept in the system keychain. Leave empty to keep it."
+        : info.key === "required"
+          ? "Kept in the system keychain, never in Rida's files."
+          : "If the endpoint needs one. Kept in the system keychain.";
+  const needsModel = kind !== AIKind.AIAnthropic;
+  const canSave =
+    name.trim() !== "" &&
+    (!needsModel || model.trim() !== "") &&
+    (kind !== AIKind.AICompatible || baseUrl.trim() !== "") &&
+    (info.key !== "required" || key.trim() !== "" || provider?.hasKey === true);
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        className="modal provider-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={provider ? `Edit ${provider.name}` : "Add provider"}
+      >
+        <span className="ai-h">{provider ? `Edit ${provider.name}` : "Add provider"}</span>
+        <label className="field">
+          <span>Kind</span>
+          <select
+            className="input"
+            value={kind}
+            disabled={provider !== null}
+            onChange={(e) => {
+              const k = e.target.value as AIKind;
+              if (name === info.label || name === "") setName(kindInfo(k).label);
+              setKind(k);
+              setModel(kindInfo(k).model);
+              setModels([]);
+              setTest(null);
+            }}
+          >
+            {KINDS.map((k) => (
+              <option key={k.kind} value={k.kind}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Name</span>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>
+            URL{" "}
+            <span className="muted">
+              {kind === AIKind.AICompatible ? "the endpoint's /v1 address" : "empty for the usual"}
+            </span>
+          </span>
+          <input
+            className="input m"
+            value={baseUrl}
+            placeholder={info.url || "https://llm.example.com/v1"}
+            onChange={(e) => setBaseUrl(e.target.value)}
+          />
+        </label>
+        {info.key !== "none" && (
+          <label className="field">
+            <span>
+              API key <span className="muted">{keyHint}</span>
+            </span>
+            <input
+              className="input m"
+              type="password"
+              autoComplete="off"
+              value={key}
+              placeholder={provider?.hasKey ? "••••••••" : ""}
+              onChange={(e) => setKey(e.target.value)}
+            />
+          </label>
+        )}
+        <label className="field">
+          <span>
+            Model{" "}
+            <span className="muted">
+              {kind === AIKind.AIAnthropic ? `empty for ${info.model}` : "Test lists the models it has"}
+            </span>
+          </span>
+          <input
+            className="input m"
+            list="provider-models"
+            value={model}
+            placeholder={info.model}
+            onChange={(e) => setModel(e.target.value)}
+          />
+          <datalist id="provider-models">
+            {models.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </label>
+        {test && (
+          <span className={test.state === "ok" ? "ok" : test.state === "failed" ? "bad" : "muted"} role="status">
+            {test.text}
+          </span>
+        )}
+        {error && (
+          <div className="alert" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="provider-actions">
+          {provider &&
+            (confirmDelete ? (
+              <>
+                <span className="muted">Remove it and its key?</span>
+                <button className="btn danger" onClick={remove}>
+                  Remove
+                </button>
+              </>
+            ) : (
+              <button className="btn" onClick={() => setConfirmDelete(true)}>
+                Remove…
+              </button>
+            ))}
+          <div className="spacer" />
+          <button className="btn" onClick={runTest} disabled={test?.state === "running"}>
+            Test
+          </button>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={save} disabled={!canSave || saving}>
+            {provider ? "Save" : "Add"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

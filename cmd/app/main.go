@@ -23,6 +23,7 @@ func init() {
 	application.RegisterEvent[ImportDropped](EventImportDropped)
 	application.RegisterEvent[TestProgress](EventConnectionTest)
 	application.RegisterEvent[int](EventCloseBlocked)
+	application.RegisterEvent[ChatState](EventAskChat)
 }
 
 // EventImportDropped carries a file dropped on the import page, read.
@@ -73,6 +74,12 @@ func main() {
 		os.Exit(1)
 	}
 	settings := newSettingsService(settingsFile, dir, queriesShown)
+	aiFile, err := store.NewAIFile(dir)
+	if err != nil {
+		log.Error("open AI settings", "err", err)
+		os.Exit(1)
+	}
+	aiSettings := newAIService(aiFile, store.Keychain{})
 
 	var app *application.App
 	recorder := newHistoryRecorder(history, func(e store.HistoryEntry) { app.Event.Emit(EventHistoryAdded, e) }, log)
@@ -81,6 +88,7 @@ func main() {
 		OnQueryEnd: recorder.record,
 		Logger:     log,
 	})
+	ask := newAskService(mgr, aiSettings, recorder, func(c ChatState) { app.Event.Emit(EventAskChat, c) }, log)
 	bench := newBenchService(mgr, func() { app.Quit() })
 	imports := &ImportService{mgr: mgr, history: recorder}
 	settings.onBlocked = func(n int) { app.Event.Emit(EventCloseBlocked, n) }
@@ -101,6 +109,8 @@ func main() {
 			application.NewService(imports),
 			application.NewService(&CellService{}),
 			application.NewService(settings),
+			application.NewService(aiSettings),
+			application.NewService(ask),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
 			application.NewService(bench),
 		},
@@ -144,6 +154,12 @@ func main() {
 		}
 		out.File = f
 		app.Event.Emit(EventImportDropped, out)
+	})
+
+	// The title bar follows the theme, from the start and as it changes.
+	settings.onTheme = setAppearance
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		setAppearance(settings.theme())
 	})
 
 	if err := app.Run(); err != nil {

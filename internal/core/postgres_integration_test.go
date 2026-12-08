@@ -283,3 +283,35 @@ func TestLostConnectionFromPostgres(t *testing.T) {
 		t.Errorf("after Reconnect: %+v", p)
 	}
 }
+
+// TestQueryReadOnlyFromPostgres: reads work and stop at the row cap; writes,
+// and a second statement that would end the transaction, do not.
+func TestQueryReadOnlyFromPostgres(t *testing.T) {
+	cfg := pgConfig(t)
+	m := core.NewManager(core.Options{OnProgress: func(core.Progress) {}, SpoolDir: t.TempDir()})
+	defer m.Shutdown(context.Background())
+	ctx := context.Background()
+	s, err := m.Connect(ctx, "postgres", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, rows, truncated, err := m.QueryReadOnly(ctx, s.ID, "SELECT g AS n FROM generate_series(1, 50) g", 10, 5*time.Second)
+	if err != nil || len(cols) != 1 || cols[0].Name != "n" || len(rows) != 10 || !truncated || *rows[9][0] != "10" {
+		t.Fatalf("read: %v rows, truncated %v, err %v", len(rows), truncated, err)
+	}
+	for _, sql := range []string{
+		"CREATE TEMP TABLE ro_t (a int)",
+		"SELECT 1; COMMIT; CREATE TEMP TABLE ro_t2 (a int)",
+	} {
+		if _, _, _, err := m.QueryReadOnly(ctx, s.ID, sql, 10, 5*time.Second); err == nil {
+			t.Errorf("%q ran", sql)
+		}
+	}
+	if _, _, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT pg_sleep(2)", 10, 200*time.Millisecond); err == nil {
+		t.Error("the time limit did not stop the statement")
+	}
+	// The session is usable afterwards, outside any transaction.
+	if _, rows, _, err := m.QueryReadOnly(ctx, s.ID, "SELECT 1", 10, time.Second); err != nil || len(rows) != 1 {
+		t.Errorf("after: %v", err)
+	}
+}

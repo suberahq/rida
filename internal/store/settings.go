@@ -28,6 +28,16 @@ const (
 	AccentGraphite Accent = "graphite"
 )
 
+// Theme is whether the window is light or dark.
+type Theme string
+
+const (
+	// ThemeSystem follows the operating system's appearance.
+	ThemeSystem Theme = "system"
+	ThemeLight  Theme = "light"
+	ThemeDark   Theme = "dark"
+)
+
 // OnLaunch is what opens when Rida starts.
 type OnLaunch string
 
@@ -48,6 +58,7 @@ var (
 // Settings are the user's preferences for the app. The zero value of each
 // field means its default.
 type Settings struct {
+	Theme   Theme   `json:"theme"`
 	Density Density `json:"density"`
 	// FontSize is the interface font size in pixels.
 	FontSize int      `json:"fontSize"`
@@ -64,7 +75,7 @@ type Settings struct {
 // DefaultSettings is what a new install starts with.
 func DefaultSettings() Settings {
 	return Settings{
-		Density: DensityCompact, FontSize: 13, Accent: AccentBlue, OnLaunch: LaunchWelcome,
+		Theme: ThemeSystem, Density: DensityCompact, FontSize: 13, Accent: AccentBlue, OnLaunch: LaunchWelcome,
 		BrowseRows: 1000, NullText: "NULL",
 	}
 }
@@ -78,6 +89,9 @@ const MaxNullText = 12
 // withDefaults fills fields left at their zero value.
 func (s Settings) withDefaults() Settings {
 	d := DefaultSettings()
+	if s.Theme == "" {
+		s.Theme = d.Theme
+	}
 	if s.Density == "" {
 		s.Density = d.Density
 	}
@@ -106,6 +120,12 @@ type field struct {
 }
 
 var fields = []field{
+	{func(s Settings) error {
+		if !slices.Contains([]Theme{ThemeSystem, ThemeLight, ThemeDark}, s.Theme) {
+			return fmt.Errorf("theme %q: %w", s.Theme, ErrBadSetting)
+		}
+		return nil
+	}, func(s *Settings, d Settings) { s.Theme = d.Theme }},
 	{func(s Settings) error {
 		if s.Density != DensityCompact && s.Density != DensityComfortable {
 			return fmt.Errorf("density %q: %w", s.Density, ErrBadSetting)

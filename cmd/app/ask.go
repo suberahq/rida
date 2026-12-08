@@ -1,0 +1,811 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/suberahq/rida/internal/ai"
+	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/store"
+)
+
+// EventAskChat carries a chat's state each time it changes.
+const EventAskChat = "ask:chat"
+
+// Limits on one task and on what goes to the model.
+const (
+	maxSteps        = 12
+	maxReadRows     = 200
+	rowsForModel    = 50
+	rowsForUser     = 50
+	maxCellForModel = 200
+	readTimeout     = 10 * time.Second
+	chatTimeout     = 3 * time.Minute
+)
+
+// ChatItemKind is what a line of a chat is.
+type ChatItemKind string
+
+const (
+	ItemUser      ChatItemKind = "user"
+	ItemAssistant ChatItemKind = "assistant"
+	ItemStep      ChatItemKind = "step"
+	ItemProposal  ChatItemKind = "proposal"
+	ItemError     ChatItemKind = "error"
+)
+
+// StepState is how a tool step went.
+type AskStepState string
+
+const (
+	AskStepRunning AskStepState = "running"
+	AskStepDone    AskStepState = "done"
+	AskStepFailed  AskStepState = "failed"
+)
+
+// ChatItem is one line of a chat.
+type ChatItem struct {
+	Kind ChatItemKind `json:"kind"`
+	Text string       `json:"text"`
+	// A step: the tool, what it was asked, how it went.
+	Tool    string       `json:"tool"`
+	Summary string       `json:"summary"`
+	State   AskStepState `json:"state"`
+	Detail  string       `json:"detail"`
+	SQL     string       `json:"sql"`
+	// Rows a step read, as the user sees them; masking applies only to
+	// what goes to the model.
+	Columns []string    `json:"columns"`
+	Rows    [][]*string `json:"rows"`
+	// A proposal: whether its plan checked out, or was not planned at all.
+	Checked     bool   `json:"checked"`
+	Unchecked   bool   `json:"unchecked"`
+	CheckDetail string `json:"checkDetail"`
+}
+
+// ChatState is a chat as the panel shows it.
+type ChatState struct {
+	ID        string     `json:"id"`
+	SessionID string     `json:"sessionId"`
+	Provider  string     `json:"provider"`
+	Model     string     `json:"model"`
+	Local     bool       `json:"local"`
+	Items     []ChatItem `json:"items"`
+	Busy      bool       `json:"busy"`
+	// Context says what the model may see: the tables it described, and
+	// whether row values go to it.
+	Context string   `json:"context"`
+	Usage   ai.Usage `json:"usage"`
+}
+
+// SentPart is one part of the last request, with its size.
+type SentPart struct {
+	Label  string `json:"label"`
+	Tokens int    `json:"tokens"`
+}
+
+// SentRequest is what the last request to a model contained.
+type SentRequest struct {
+	At       time.Time  `json:"at"`
+	Provider string     `json:"provider"`
+	Parts    []SentPart `json:"parts"`
+	// RowValues says whether rows went, in words.
+	RowValues string `json:"rowValues"`
+	// Text is the request as sent, in readable form.
+	Text string `json:"text"`
+}
+
+type chat struct {
+	state    ChatState
+	history  []ai.Message
+	cancel   context.CancelFunc
+	client   ai.Client
+	provider store.AIProvider
+	rows     bool // row values may go to the model
+	masked   []string
+	keys     bool
+	recent   []string
+	tables   []string // described so far, for Context
+	system   string
+	sentInit bool
+}
+
+// AskService is Ask Rida: a model that reads the schema and runs read-only
+// queries to answer, and proposes changes for the user to review. It
+// never writes.
+type AskService struct {
+	mgr       *core.Manager
+	ai        *AIService
+	history   *historyRecorder
+	emit      func(ChatState)
+	log       *slog.Logger
+	mu        sync.Mutex
+	chats     map[string]*chat
+	lastSent  *SentRequest
+	newChatID func() string
+}
+
+func newAskService(mgr *core.Manager, aiSvc *AIService, history *historyRecorder, emit func(ChatState), log *slog.Logger) *AskService {
+	n := 0
+	return &AskService{
+		mgr: mgr, ai: aiSvc, history: history, emit: emit, log: log, chats: map[string]*chat{},
+		newChatID: func() string { n++; return fmt.Sprintf("chat-%d-%d", time.Now().UnixNano(), n) },
+	}
+}
+
+// ErrNoProvider is returned when no provider may be used for a connection.
+var ErrNoProvider = errors.New("add a model provider in Settings → AI to use Ask Rida")
+
+// ErrProductionLocalOnly is returned for a production connection when only
+// cloud providers are set up and production is kept to local ones.
+var ErrProductionLocalOnly = errors.New("production connections use only models on this computer; add Ollama, or allow any provider for production in Settings → AI")
+
+// Start opens a chat about a session's database.
+func (s *AskService) Start(sessionID string) (ChatState, error) {
+	settings, err := s.ai.file.Load()
+	if err != nil {
+		return ChatState{}, err
+	}
+	conn, known := s.history.connection(sessionID)
+	production := !known || conn.Environment == store.EnvProduction
+	p, err := pickProvider(settings, production)
+	if err != nil {
+		return ChatState{}, err
+	}
+	client, local, err := s.ai.client(p)
+	if err != nil {
+		return ChatState{}, err
+	}
+	c := &chat{
+		client: client, provider: p,
+		rows:   local || settings.Context.RowsToCloud,
+		masked: settings.Masked,
+		keys:   settings.Context.Keys,
+	}
+	if settings.Context.RecentQueries {
+		c.recent = s.history.recentSQL(sessionID, 5)
+	}
+	env := "an unknown environment"
+	if known {
+		env = string(conn.Environment)
+	}
+	c.system = systemPrompt(env)
+	c.state = ChatState{
+		ID: s.newChatID(), SessionID: sessionID, Provider: p.Name, Model: p.Model, Local: local, Items: []ChatItem{},
+	}
+	c.state.Context = c.contextLine()
+	s.mu.Lock()
+	s.chats[c.state.ID] = c
+	s.mu.Unlock()
+	return c.state, nil
+}
+
+// pickProvider is the provider Ask Rida uses: the chosen one, or the first;
+// on production, a local one unless any is allowed.
+func pickProvider(s store.AISettings, production bool) (store.AIProvider, error) {
+	if len(s.Providers) == 0 {
+		return store.AIProvider{}, ErrNoProvider
+	}
+	chosen := s.Providers[0]
+	if p, ok := s.Provider(s.AskProvider); ok {
+		chosen = p
+	}
+	if !production || s.ProductionAnyProvider || isLocalProvider(chosen) {
+		return chosen, nil
+	}
+	for _, p := range s.Providers {
+		if isLocalProvider(p) {
+			return p, nil
+		}
+	}
+	return store.AIProvider{}, ErrProductionLocalOnly
+}
+
+// Send adds the user's message and lets the model work on it. focus names
+// the table open in Rida, if any. Progress arrives as EventAskChat.
+func (s *AskService) Send(chatID, text, focus string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("write a question first")
+	}
+	s.mu.Lock()
+	c, ok := s.chats[chatID]
+	if !ok {
+		s.mu.Unlock()
+		return errors.New("this chat has ended; start a new one")
+	}
+	if c.state.Busy {
+		s.mu.Unlock()
+		return errors.New("Ask Rida is still working on the last message")
+	}
+	c.state.Items = append(c.state.Items, ChatItem{Kind: ItemUser, Text: text})
+	c.state.Busy = true
+	ctx, cancel := context.WithTimeout(context.Background(), chatTimeout)
+	c.cancel = cancel
+	c.history = append(c.history, ai.Message{Role: ai.RoleUser, Text: c.preamble(focus) + text})
+	state := c.state
+	s.mu.Unlock()
+	s.emit(cloneState(state))
+	go s.work(ctx, c)
+	return nil
+}
+
+// Stop cancels what the model is doing in a chat.
+func (s *AskService) Stop(chatID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.chats[chatID]; ok && c.cancel != nil {
+		c.cancel()
+	}
+}
+
+// End forgets a chat.
+func (s *AskService) End(chatID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.chats[chatID]; ok {
+		if c.cancel != nil {
+			c.cancel()
+		}
+		delete(s.chats, chatID)
+	}
+}
+
+// LastSent is what the last request to any model contained.
+func (s *AskService) LastSent() (SentRequest, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastSent == nil {
+		return SentRequest{}, false
+	}
+	return *s.lastSent, true
+}
+
+// preamble goes before the user's first message, and names the open table.
+func (c *chat) preamble(focus string) string {
+	var b strings.Builder
+	if !c.sentInit {
+		c.sentInit = true
+		if len(c.recent) > 0 {
+			b.WriteString("The user's recent queries on this connection, newest first:\n")
+			for _, q := range c.recent {
+				b.WriteString("---\n" + strings.TrimSpace(q) + "\n")
+			}
+			b.WriteString("---\n\n")
+		}
+	}
+	if focus != "" {
+		fmt.Fprintf(&b, "(Open in Rida: %s)\n\n", focus)
+	}
+	return b.String()
+}
+
+func (c *chat) contextLine() string {
+	what := "schema only"
+	if c.rows {
+		what = "schema and rows it reads"
+		if len(c.masked) > 0 {
+			what += ", masked columns hidden"
+		}
+	}
+	if len(c.tables) == 0 {
+		return what
+	}
+	return strings.Join(c.tables, ", ") + " · " + what
+}
+
+func (s *AskService) work(ctx context.Context, c *chat) {
+	defer func() {
+		s.mu.Lock()
+		c.state.Busy = false
+		c.cancel = nil
+		c.state.Context = c.contextLine()
+		state := c.state
+		s.mu.Unlock()
+		s.emit(cloneState(state))
+	}()
+	tools := askTools()
+	for step := 0; step < maxSteps; step++ {
+		req := ai.Request{System: c.system, Messages: c.history, Tools: tools}
+		s.recordSent(c, req)
+		resp, err := c.client.Chat(ctx, req)
+		if err != nil {
+			msg := err.Error()
+			if ctx.Err() == context.Canceled {
+				msg = "Stopped."
+			} else if ctx.Err() == context.DeadlineExceeded {
+				msg = "Ask Rida took too long on this and stopped."
+			}
+			s.add(c, ChatItem{Kind: ItemError, Text: msg})
+			return
+		}
+		s.mu.Lock()
+		c.history = append(c.history, resp.Message)
+		c.state.Usage.InputTokens += resp.Usage.InputTokens
+		c.state.Usage.OutputTokens += resp.Usage.OutputTokens
+		s.mu.Unlock()
+		if t := strings.TrimSpace(resp.Message.Text); t != "" {
+			s.add(c, ChatItem{Kind: ItemAssistant, Text: t})
+		}
+		switch resp.Stop {
+		case ai.StopRefusal:
+			s.add(c, ChatItem{Kind: ItemError, Text: "The model declined to answer this."})
+			return
+		case ai.StopMaxTokens:
+			s.add(c, ChatItem{Kind: ItemError, Text: "The answer was cut off at the model's length limit."})
+			return
+		}
+		if len(resp.Message.ToolCalls) == 0 {
+			return
+		}
+		results := make([]ai.ToolResult, 0, len(resp.Message.ToolCalls))
+		for _, call := range resp.Message.ToolCalls {
+			results = append(results, s.runTool(ctx, c, call))
+		}
+		s.mu.Lock()
+		c.history = append(c.history, ai.Message{Role: ai.RoleUser, ToolResults: results})
+		s.mu.Unlock()
+	}
+	s.add(c, ChatItem{Kind: ItemError, Text: fmt.Sprintf("Ask Rida stopped after %d steps. Ask it to go on if it should.", maxSteps)})
+}
+
+// add appends an item and tells the panel.
+func (s *AskService) add(c *chat, it ChatItem) int {
+	s.mu.Lock()
+	c.state.Items = append(c.state.Items, it)
+	i := len(c.state.Items) - 1
+	state := c.state
+	s.mu.Unlock()
+	s.emit(cloneState(state))
+	return i
+}
+
+// update changes an item and tells the panel.
+func (s *AskService) update(c *chat, i int, f func(*ChatItem)) {
+	s.mu.Lock()
+	f(&c.state.Items[i])
+	c.state.Context = c.contextLine()
+	state := c.state
+	s.mu.Unlock()
+	s.emit(cloneState(state))
+}
+
+func cloneState(st ChatState) ChatState {
+	st.Items = slices.Clone(st.Items)
+	return st
+}
+
+func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.ToolResult {
+	fail := func(msg string) ai.ToolResult { return ai.ToolResult{CallID: call.ID, Content: msg, IsError: true} }
+	switch call.Name {
+	case "list_tables":
+		i := s.add(c, ChatItem{Kind: ItemStep, Tool: call.Name, Summary: "tables and views", State: AskStepRunning})
+		text, n, err := s.listTables(ctx, c.state.SessionID)
+		if err != nil {
+			s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepFailed, err.Error() })
+			return fail(err.Error())
+		}
+		s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepDone, plural(n, "object") })
+		return ai.ToolResult{CallID: call.ID, Content: text}
+
+	case "describe":
+		var in struct {
+			Tables []string `json:"tables"`
+		}
+		if err := json.Unmarshal(call.Input, &in); err != nil || len(in.Tables) == 0 {
+			return fail(`describe needs {"tables": ["name", ...]}`)
+		}
+		if len(in.Tables) > 20 {
+			in.Tables = in.Tables[:20]
+		}
+		i := s.add(c, ChatItem{Kind: ItemStep, Tool: call.Name, Summary: strings.Join(in.Tables, ", "), State: AskStepRunning})
+		text, found, err := s.describe(ctx, c, in.Tables)
+		if err != nil {
+			s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepFailed, err.Error() })
+			return fail(err.Error())
+		}
+		s.mu.Lock()
+		for _, t := range found {
+			if !slices.Contains(c.tables, t) {
+				c.tables = append(c.tables, t)
+			}
+		}
+		s.mu.Unlock()
+		s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepDone, plural(len(found), "table") })
+		return ai.ToolResult{CallID: call.ID, Content: text}
+
+	case "run_readonly":
+		var in struct {
+			SQL     string `json:"sql"`
+			Purpose string `json:"purpose"`
+		}
+		if err := json.Unmarshal(call.Input, &in); err != nil || strings.TrimSpace(in.SQL) == "" {
+			return fail(`run_readonly needs {"sql": "...", "purpose": "..."}`)
+		}
+		summary := strings.TrimSpace(in.Purpose)
+		if summary == "" {
+			summary = "a read-only query"
+		}
+		i := s.add(c, ChatItem{Kind: ItemStep, Tool: call.Name, Summary: summary, SQL: in.SQL, State: AskStepRunning})
+		if err := readOnlyPolicy(in.SQL); err != nil {
+			s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepFailed, err.Error() })
+			return fail(err.Error())
+		}
+		started := time.Now()
+		cols, rows, truncated, err := s.mgr.QueryReadOnly(ctx, c.state.SessionID, in.SQL, maxReadRows, readTimeout)
+		s.history.recordRun(c.state.SessionID, "Ask Rida", in.SQL, started, int64(len(rows)), err)
+		if err != nil {
+			msg := err.Error()
+			if errors.Is(err, core.ErrBusy) {
+				msg = "the connection is running another query; try again once it ends"
+			}
+			s.update(c, i, func(it *ChatItem) { it.State, it.Detail = AskStepFailed, msg })
+			return fail(msg)
+		}
+		ms := time.Since(started).Milliseconds()
+		names := make([]string, len(cols))
+		for j, col := range cols {
+			names[j] = col.Name
+		}
+		count := plural(len(rows), "row")
+		if truncated {
+			count = fmt.Sprintf("first %d rows", len(rows))
+		}
+		s.update(c, i, func(it *ChatItem) {
+			it.State, it.Detail = AskStepDone, fmt.Sprintf("%s · %d ms", count, ms)
+			it.Columns, it.Rows = names, rows[:min(len(rows), rowsForUser)]
+		})
+		return ai.ToolResult{CallID: call.ID, Content: resultForModel(cols, rows, truncated, c.rows, c.masked)}
+
+	case "propose_change":
+		var in struct {
+			SQL     string `json:"sql"`
+			Summary string `json:"summary"`
+		}
+		if err := json.Unmarshal(call.Input, &in); err != nil || strings.TrimSpace(in.SQL) == "" {
+			return fail(`propose_change needs {"sql": "...", "summary": "..."}`)
+		}
+		item := ChatItem{Kind: ItemProposal, Text: strings.TrimSpace(in.Summary), SQL: strings.TrimSpace(in.SQL)}
+		check := "The database planned it without errors."
+		if err := plannable(in.SQL); err != nil {
+			item.Unchecked, item.CheckDetail = true, err.Error()
+			check = "It was not checked: " + err.Error()
+		} else {
+			// EXPLAIN plans the statement without running it; in a
+			// read-only transaction even that cannot write.
+			_, _, _, err := s.mgr.QueryReadOnly(ctx, c.state.SessionID, "EXPLAIN "+in.SQL, 1000, readTimeout)
+			item.Checked = err == nil
+			if err != nil {
+				item.CheckDetail = err.Error()
+				check = "Planning it failed: " + err.Error()
+			}
+		}
+		s.add(c, item)
+		return ai.ToolResult{CallID: call.ID, Content: "Shown to the user to review and run themselves; it has not run. " + check}
+	}
+	return fail("there is no tool called " + call.Name)
+}
+
+func (s *AskService) objects(ctx context.Context, sessionID string) ([]driver.Object, error) {
+	return s.mgr.Objects(ctx, sessionID)
+}
+
+func (s *AskService) listTables(ctx context.Context, sessionID string) (string, int, error) {
+	objs, err := s.objects(ctx, sessionID)
+	if err != nil {
+		return "", 0, err
+	}
+	var b strings.Builder
+	n := 0
+	for _, o := range objs {
+		if o.Kind != driver.KindTable && o.Kind != driver.KindView {
+			continue
+		}
+		if n == 500 {
+			b.WriteString("… and more\n")
+			break
+		}
+		n++
+		fmt.Fprintf(&b, "%s.%s (%s", o.Schema, o.Name, o.Kind)
+		if o.RowEstimate >= 0 && o.Kind == driver.KindTable {
+			fmt.Fprintf(&b, ", about %d rows", o.RowEstimate)
+		}
+		b.WriteString(")\n")
+	}
+	if n == 0 {
+		return "No tables or views.", 0, nil
+	}
+	return b.String(), n, nil
+}
+
+// describe writes the tables' columns, and their keys, indexes and
+// constraints when the context allows them.
+func (s *AskService) describe(ctx context.Context, c *chat, names []string) (string, []string, error) {
+	objs, err := s.objects(ctx, c.state.SessionID)
+	if err != nil {
+		return "", nil, err
+	}
+	var b strings.Builder
+	var found []string
+	for _, name := range names {
+		o, ok := findObject(objs, name)
+		if !ok {
+			fmt.Fprintf(&b, "%s: no such table or view.\n\n", name)
+			continue
+		}
+		st, err := s.mgr.Structure(ctx, c.state.SessionID, o)
+		if err != nil {
+			fmt.Fprintf(&b, "%s: %v\n\n", name, err)
+			continue
+		}
+		found = append(found, o.Name)
+		fmt.Fprintf(&b, "%s.%s (%s)\n", o.Schema, o.Name, o.Kind)
+		for _, col := range st.Columns {
+			fmt.Fprintf(&b, "  %s %s", col.Name, col.Type)
+			if col.NotNull {
+				b.WriteString(" not null")
+			}
+			if c.keys && len(col.Keys) > 0 {
+				b.WriteString(" [" + strings.Join(col.Keys, ", ") + "]")
+			}
+			if len(col.Choices) > 0 {
+				b.WriteString(" one of: " + strings.Join(col.Choices, ", "))
+			}
+			b.WriteString("\n")
+		}
+		if c.keys {
+			for _, ix := range st.Indexes {
+				fmt.Fprintf(&b, "  index: %s\n", ix.Definition)
+			}
+			for _, k := range st.Constraints {
+				fmt.Fprintf(&b, "  %s: %s\n", k.Kind, k.Definition)
+			}
+		}
+		b.WriteString("\n")
+	}
+	return b.String(), found, nil
+}
+
+// findObject finds "table" or "schema.table", preferring public.
+func findObject(objs []driver.Object, name string) (driver.Object, bool) {
+	schema, table, qualified := strings.Cut(strings.Trim(name, `" `), ".")
+	if !qualified {
+		table, schema = schema, ""
+	}
+	var match driver.Object
+	found := false
+	for _, o := range objs {
+		if o.Kind != driver.KindTable && o.Kind != driver.KindView {
+			continue
+		}
+		if !strings.EqualFold(o.Name, table) || (schema != "" && !strings.EqualFold(o.Schema, schema)) {
+			continue
+		}
+		if !found || o.Schema == "public" {
+			match, found = o, true
+		}
+	}
+	return match, found
+}
+
+var (
+	firstWord = regexp.MustCompile(`^\s*(?:\(\s*)*([A-Za-z]+)`)
+	comments  = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/`)
+	// Functions that act outside the read-only transaction: on other
+	// sessions, the server, files, locks or settings that outlive it.
+	sideEffects = regexp.MustCompile(`(?i)\b(pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_sleep\w*|dblink\w*|lo_\w+|pg_(try_)?advisory\w*|set_config|pg_notify|pg_read_(binary_)?file|pg_ls_\w+|pg_stat_file|pg_switch_wal|pg_create_restore_point|pg_promote|pg_logical_emit_message|pg_file_\w+)\s*\(`)
+)
+
+// readOnlyPolicy allows only statements that read: the transaction is
+// read-only as well, and this stops functions that act outside it.
+func readOnlyPolicy(sql string) error {
+	clean := comments.ReplaceAllString(sql, " ")
+	m := firstWord.FindStringSubmatch(clean)
+	if m == nil || !slices.Contains([]string{"select", "with", "values", "table", "show", "explain"}, strings.ToLower(m[1])) {
+		return errors.New("Ask Rida runs only statements that read (SELECT, WITH, VALUES, TABLE, SHOW, EXPLAIN); propose a change instead")
+	}
+	if f := sideEffects.FindStringSubmatch(clean); f != nil {
+		return fmt.Errorf("%s acts outside a read-only query, so Ask Rida does not run it", f[1])
+	}
+	return nil
+}
+
+// plannable says whether EXPLAIN may be put before a proposal to check it.
+// A proposal starting with ANALYZE or EXPLAIN would become EXPLAIN ANALYZE,
+// which runs the statement; only statements EXPLAIN plans without running
+// are checked, and none that calls a function acting outside the
+// transaction.
+func plannable(sql string) error {
+	m := firstWord.FindStringSubmatch(comments.ReplaceAllString(sql, " "))
+	if m == nil || !slices.Contains([]string{"select", "with", "values", "insert", "update", "delete", "merge"}, strings.ToLower(m[1])) {
+		return errors.New("only SELECT, INSERT, UPDATE, DELETE and MERGE are planned before you run them")
+	}
+	if f := sideEffects.FindStringSubmatch(sql); f != nil {
+		return fmt.Errorf("it calls %s, which acts outside a transaction", f[1])
+	}
+	return nil
+}
+
+// maskedColumn reports whether a result column is masked: masks name a
+// column with or without its table and schema.
+func maskedColumn(name string, masked []string) bool {
+	for _, m := range masked {
+		parts := strings.Split(m, ".")
+		if strings.EqualFold(strings.TrimSpace(parts[len(parts)-1]), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// resultForModel is a query result as the model sees it: rows only when
+// allowed, masked columns replaced, long values cut.
+func resultForModel(cols []driver.Column, rows [][]*string, truncated, allowed bool, masked []string) string {
+	var b strings.Builder
+	names := make([]string, len(cols))
+	for i, c := range cols {
+		names[i] = c.Name + " " + c.Type
+	}
+	more := ""
+	if truncated {
+		more = " (more not read)"
+	}
+	fmt.Fprintf(&b, "%d rows%s. Columns: %s\n", len(rows), more, strings.Join(names, ", "))
+	if !allowed {
+		b.WriteString("Row values are not shared with this model; the user sees them in Rida.")
+		return b.String()
+	}
+	hide := make([]bool, len(cols))
+	for i, c := range cols {
+		hide[i] = maskedColumn(c.Name, masked)
+	}
+	for _, row := range rows[:min(len(rows), rowsForModel)] {
+		cells := make([]string, len(row))
+		for i, v := range row {
+			switch {
+			case hide[i]:
+				cells[i] = "[masked]"
+			case v == nil:
+				cells[i] = "NULL"
+			case len(*v) > maxCellForModel:
+				cells[i] = (*v)[:maxCellForModel] + "…"
+			default:
+				cells[i] = *v
+			}
+		}
+		b.WriteString(strings.Join(cells, " | ") + "\n")
+	}
+	if len(rows) > rowsForModel {
+		fmt.Fprintf(&b, "… %d more rows not shown\n", len(rows)-rowsForModel)
+	}
+	return b.String()
+}
+
+// recordSent keeps what is about to go to the model, for "What was sent".
+func (s *AskService) recordSent(c *chat, req ai.Request) {
+	tokens := func(text string) int { return (len(text) + 3) / 4 }
+	var parts []SentPart
+	parts = append(parts, SentPart{Label: "Instructions and tools", Tokens: tokens(req.System) + tokens(fmt.Sprint(req.Tools))})
+	var question, schema, results, answers int
+	var text strings.Builder
+	fmt.Fprintf(&text, "[system]\n%s\n\n", req.System)
+	toolNames := map[string]string{}
+	for _, m := range req.Messages {
+		for _, call := range m.ToolCalls {
+			toolNames[call.ID] = call.Name
+		}
+	}
+	for _, m := range req.Messages {
+		switch {
+		case m.Role == ai.RoleAssistant:
+			answers += tokens(m.Text)
+			fmt.Fprintf(&text, "[assistant]\n%s\n", m.Text)
+			for _, call := range m.ToolCalls {
+				answers += tokens(string(call.Input))
+				fmt.Fprintf(&text, "→ %s %s\n", call.Name, call.Input)
+			}
+			text.WriteString("\n")
+		case len(m.ToolResults) > 0:
+			for _, r := range m.ToolResults {
+				if n := toolNames[r.CallID]; n == "describe" || n == "list_tables" {
+					schema += tokens(r.Content)
+				} else {
+					results += tokens(r.Content)
+				}
+				fmt.Fprintf(&text, "[%s result]\n%s\n\n", toolNames[r.CallID], r.Content)
+			}
+		default:
+			question += tokens(m.Text)
+			fmt.Fprintf(&text, "[user]\n%s\n\n", m.Text)
+		}
+	}
+	parts = append(parts, SentPart{Label: "Your messages", Tokens: question})
+	if schema > 0 {
+		parts = append(parts, SentPart{Label: "Schema it read", Tokens: schema})
+	}
+	if results > 0 {
+		parts = append(parts, SentPart{Label: "Query results", Tokens: results})
+	}
+	if answers > 0 {
+		parts = append(parts, SentPart{Label: "Its earlier answers", Tokens: answers})
+	}
+	rowValues := "None sent"
+	if c.rows && results > 0 {
+		rowValues = "Rows it read"
+		if len(c.masked) > 0 {
+			rowValues += ", masked columns replaced"
+		}
+	}
+	s.mu.Lock()
+	s.lastSent = &SentRequest{At: time.Now(), Provider: c.provider.Name, Parts: parts, RowValues: rowValues, Text: text.String()}
+	s.mu.Unlock()
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+func systemPrompt(environment string) string {
+	return `You are Ask Rida, the assistant in Rida, a desktop client for PostgreSQL. You help the user understand and fix the data in the database they are connected to, which is in ` + environment + `.
+
+You have four tools. Use list_tables to see what exists and describe to read tables' columns and keys before writing SQL against them. Use run_readonly to answer from the data: it runs one statement that only reads (SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN), in a read-only transaction with a 10 second limit, and returns at most 200 rows, so aggregate or add LIMIT. You may be told row values are not shared with you; then work from row counts and column names, and let the user read the rows in Rida.
+
+You cannot change data or schema. When a change would help, call propose_change with one SQL statement and a one-line summary: Rida shows it to the user, who reviews it and runs it themselves. Never say a change was made.
+
+Be brief and concrete. Lead with what you found, give the numbers, and say what you are unsure of. Do not repeat the tools' output in full; the user sees each step.`
+}
+
+func askTools() []ai.Tool {
+	return []ai.Tool{
+		{
+			Name:        "list_tables",
+			Description: "List the database's tables and views, with each table's estimated row count.",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "describe",
+			Description: "Read tables' columns and types, and their keys, indexes and constraints when shared. Name tables as table or schema.table.",
+			Schema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"tables": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tables or views to describe"}},
+				"required":   []string{"tables"},
+			},
+		},
+		{
+			Name:        "run_readonly",
+			Description: "Run one statement that only reads, and get its result. Say in purpose, in a few words, what it checks; the user sees it.",
+			Schema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"sql":     map[string]any{"type": "string", "description": "One SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN statement"},
+					"purpose": map[string]any{"type": "string", "description": "What it checks, such as \"pending orders by day, last 14 days\""},
+				},
+				"required": []string{"sql", "purpose"},
+			},
+		},
+		{
+			Name:        "propose_change",
+			Description: "Propose one statement that changes data or schema, for the user to review and run. It does not run.",
+			Schema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"sql":     map[string]any{"type": "string", "description": "One SQL statement"},
+					"summary": map[string]any{"type": "string", "description": "What it changes and why, in one sentence"},
+				},
+				"required": []string{"sql", "summary"},
+			},
+		},
+	}
+}

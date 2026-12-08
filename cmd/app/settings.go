@@ -28,6 +28,8 @@ type SettingsService struct {
 	onBlocked func(pending int)
 	// quit closes the app.
 	quit func()
+	// onTheme hears that the theme changed.
+	onTheme func(store.Theme)
 
 	mu      sync.Mutex
 	current store.Settings
@@ -80,9 +82,20 @@ func (s *SettingsService) Set(next store.Settings) (store.Settings, error) {
 		return store.Settings{}, err
 	}
 	s.mu.Lock()
+	themeChanged := saved.Theme != s.current.Theme
 	s.current = saved
 	s.mu.Unlock()
+	if themeChanged && s.onTheme != nil {
+		s.onTheme(saved.Theme)
+	}
 	return saved, nil
+}
+
+// theme is the theme in use.
+func (s *SettingsService) theme() store.Theme {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current.Theme
 }
 
 // Defaults returns the settings a new install starts with.

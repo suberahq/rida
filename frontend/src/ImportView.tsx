@@ -1072,7 +1072,8 @@ function FileIcon({ excel }: { excel: boolean }) {
       height="26"
       viewBox="0 0 24 24"
       fill="none"
-      stroke={excel ? "#1D6B34" : "#5B6470"}
+      stroke="currentColor"
+      style={{ color: excel ? "var(--ok)" : "var(--muted)" }}
       strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"

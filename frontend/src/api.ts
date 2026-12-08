@@ -1,6 +1,8 @@
 // Thin wrappers over the generated Wails bindings, plus the progress event
 // stream. Everything that crosses into Go goes through this file.
 import { Events } from "@wailsio/runtime";
+import * as AISvc from "../bindings/github.com/suberahq/rida/cmd/app/aiservice";
+import * as AskSvc from "../bindings/github.com/suberahq/rida/cmd/app/askservice";
 import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
 import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
 import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/historyservice";
@@ -11,7 +13,15 @@ import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservi
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
 import * as SettingsSvc from "../bindings/github.com/suberahq/rida/cmd/app/settingsservice";
-import type { About } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  About,
+  AIProviderView,
+  AISettingsView,
+  ChatItem,
+  ChatState,
+  SentRequest,
+} from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import { AskStepState, ChatItemKind } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type {
   ActivityEntry,
   ConnectForm,
@@ -85,15 +95,31 @@ import {
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import { StepState } from "../bindings/github.com/suberahq/rida/internal/core/models";
 import type {
+  AIProvider,
+  AISettings,
   Connection,
   HistoryEntry,
   SavedList,
   SavedParam,
   SavedQuery,
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
-import { Accent, Density, Environment, OnLaunch } from "../bindings/github.com/suberahq/rida/internal/store/models";
+import {
+  AIKind,
+  Accent,
+  Density,
+  Environment,
+  OnLaunch,
+  Theme,
+} from "../bindings/github.com/suberahq/rida/internal/store/models";
 import type { Settings } from "../bindings/github.com/suberahq/rida/internal/store/models";
-import { AppCloseBlocked, ConnectionTest, HistoryAdded, ImportDropped, QueryProgress } from "../bindings/events";
+import {
+  AppCloseBlocked,
+  AskChat,
+  ConnectionTest,
+  HistoryAdded,
+  ImportDropped,
+  QueryProgress,
+} from "../bindings/events";
 
 export type {
   Grant,
@@ -129,7 +155,7 @@ export type {
   RowChange,
   RowProblem,
 };
-export { Accent, Density, Environment, FilterOp, ObjectKind, OnLaunch, RowChangeKind, StepState, TLSMode };
+export { Accent, Density, Environment, FilterOp, ObjectKind, OnLaunch, RowChangeKind, StepState, Theme, TLSMode };
 export type { About, Settings };
 export type { TestStep };
 
@@ -432,6 +458,27 @@ export const api = {
     recordRun: (path: string, state: string, rows: number, elapsedMs: number, connection: string) =>
       SavedSvc.RecordRun(path, state, rows, elapsedMs, connection),
   },
+  ai: {
+    get: async () => aiSettings(await AISvc.Get()),
+    /** Saves which provider does what, the context and masked columns. */
+    save: async (s: AISettings) => aiSettings(await AISvc.Save(s)),
+    /** Adds or changes a provider; an empty key keeps the one kept. */
+    saveProvider: async (p: AIProvider, apiKey: string) => aiSettings(await AISvc.SaveProvider(p, apiKey)),
+    deleteProvider: async (id: string) => aiSettings(await AISvc.DeleteProvider(id)),
+    /** Reaches the provider and lists its models. */
+    test: async (p: AIProvider, apiKey: string) => (await AISvc.Test(p, apiKey)) ?? [],
+  },
+  ask: {
+    start: async (sessionId: string) => chatState(await AskSvc.Start(sessionId)),
+    send: (chatId: string, text: string, focus: string) => AskSvc.Send(chatId, text, focus),
+    stop: (chatId: string) => AskSvc.Stop(chatId),
+    end: (chatId: string) => AskSvc.End(chatId),
+    /** What the last request to a model contained, or null before any. */
+    lastSent: async (): Promise<SentRequestData | null> => {
+      const [r, ok] = await AskSvc.LastSent();
+      return ok ? { ...r, parts: r.parts ?? [] } : null;
+    },
+  },
   history: {
     /** Every recorded statement, newest first. */
     list: async (): Promise<HistoryEntry[]> => (await HistorySvc.List()) ?? [],
@@ -538,6 +585,36 @@ export function onCloseBlocked(l: (pending: number) => void): () => void {
 /** Calls l with a running connection test's steps as they change. */
 export function onTestProgress(l: (testId: string, steps: TestStep[]) => void): () => void {
   return Events.On(ConnectionTest, (ev) => l(ev.data.testId, ev.data.steps ?? []));
+}
+
+export type ChatItemData = Omit<ChatItem, "columns" | "rows"> & { columns: string[]; rows: (string | null)[][] };
+export type ChatStateData = Omit<ChatState, "items"> & { items: ChatItemData[] };
+export type AISettingsData = Omit<AISettingsView, "providers" | "masked"> & {
+  providers: AIProviderView[];
+  masked: string[];
+};
+export type SentRequestData = Omit<SentRequest, "parts"> & { parts: NonNullable<SentRequest["parts"]> };
+export type { AIProvider, AIProviderView, AISettings };
+export { AIKind, AskStepState, ChatItemKind };
+
+function aiSettings(s: AISettingsView): AISettingsData {
+  return { ...s, providers: s.providers ?? [], masked: s.masked ?? [] };
+}
+
+function chatState(c: ChatState): ChatStateData {
+  return {
+    ...c,
+    items: (c.items ?? []).map((it) => ({
+      ...it,
+      columns: it.columns ?? [],
+      rows: (it.rows ?? []).map((r) => r ?? []),
+    })),
+  };
+}
+
+/** Calls l with a chat each time it changes. */
+export function onAskChat(l: (c: ChatStateData) => void): () => void {
+  return Events.On(AskChat, (ev) => l(chatState(ev.data)));
 }
 
 /** Calls l with each statement as history records it. */

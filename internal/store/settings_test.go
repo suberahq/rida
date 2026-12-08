@@ -18,7 +18,7 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("no file: %+v, %v", s, err)
 	}
 
-	s.Density, s.FontSize, s.Accent, s.BrowseRows, s.NullText = DensityComfortable, 15, AccentTeal, 5000, "∅"
+	s.Theme, s.Density, s.FontSize, s.Accent, s.BrowseRows, s.NullText = ThemeDark, DensityComfortable, 15, AccentTeal, 5000, "∅"
 	if _, err := f.Save(s); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestSettings(t *testing.T) {
 	}
 
 	for _, bad := range []Settings{
-		{FontSize: 40}, {BrowseRows: 7}, {Accent: "pink"}, {Density: "huge"}, {OnLaunch: "nowhere"},
+		{FontSize: 40}, {BrowseRows: 7}, {Accent: "pink"}, {Density: "huge"}, {OnLaunch: "nowhere"}, {Theme: "sepia"},
 		{NullText: "far too long for a cell"},
 	} {
 		if _, err := f.Save(bad); err == nil {
@@ -39,11 +39,11 @@ func TestSettings(t *testing.T) {
 	}
 
 	// A file with one value no longer offered keeps the rest.
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"fontSize": 99, "accent": "violet", "density": "comfortable"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"fontSize": 99, "accent": "violet", "density": "comfortable", "theme": "dusk"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.Load()
-	if err != nil || got.FontSize != 13 || got.Accent != AccentViolet || got.Density != DensityComfortable || got.NullText != "NULL" {
+	if err != nil || got.FontSize != 13 || got.Accent != AccentViolet || got.Density != DensityComfortable || got.NullText != "NULL" || got.Theme != ThemeSystem {
 		t.Errorf("partly bad file: %+v, %v", got, err)
 	}
 }

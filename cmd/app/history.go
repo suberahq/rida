@@ -1,12 +1,15 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/store"
@@ -92,6 +95,53 @@ func (r *historyRecorder) record(q core.QueryEnd) {
 	r.emit(e)
 }
 
+// recordRun keeps a statement run outside the query tabs, such as Ask
+// Rida's reads, in history under runBy.
+func (r *historyRecorder) recordRun(sessionID, runBy, sql string, started time.Time, rows int64, runErr error) {
+	if r == nil || r.h == nil {
+		return
+	}
+	c, ok := r.connection(sessionID)
+	if !ok {
+		return
+	}
+	e := store.HistoryEntry{
+		ID: newHistoryID(), At: started.UTC(), ConnectionID: c.ID, Connection: c.Name, Environment: c.Environment,
+		RunBy: runBy, SQL: maskPasswords(sql), State: "done", Rows: rows,
+		ElapsedMs: float64(time.Since(started).Microseconds()) / 1000,
+	}
+	if runErr != nil {
+		e.State, e.Error = "failed", runErr.Error()
+	}
+	if err := r.h.Add(e); err != nil {
+		r.log.Error("save history", "err", err)
+		return
+	}
+	r.emit(e)
+}
+
+// recentSQL is the SQL of the connection's last statements typed by the
+// user, newest first, without repeats.
+func (r *historyRecorder) recentSQL(sessionID string, n int) []string {
+	c, ok := r.connection(sessionID)
+	if !ok || r.h == nil {
+		return nil
+	}
+	all, err := r.h.All()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for i := len(all) - 1; i >= 0 && len(out) < n; i-- {
+		e := all[i]
+		if e.ConnectionID != c.ID || e.Browse || e.RunBy != "you" || slices.Contains(out, e.SQL) {
+			continue
+		}
+		out = append(out, e.SQL)
+	}
+	return out
+}
+
 var (
 	// PASSWORD 'secret' in CREATE ROLE, ALTER USER and the like.
 	passwordLiteral = regexp.MustCompile(`(?i)(\bPASSWORD\s+)'(?:[^']|'')*'`)
@@ -149,3 +199,10 @@ func (s *HistoryService) List() ([]store.HistoryEntry, error) {
 
 // Clear deletes the whole history.
 func (s *HistoryService) Clear() error { return s.h.Clear() }
+
+// newHistoryID names an entry that has no query ID of its own.
+func newHistoryID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "h" + hex.EncodeToString(b)
+}
