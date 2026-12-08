@@ -1,0 +1,243 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/rida-logo-on-dark.svg">
+    <img src="assets/brand/rida-logo.svg" alt="Rida" width="260">
+  </picture>
+</p>
+
+<p align="center">
+  <strong>A fast, keyboard-first database client, built to be safe to hand to an agent.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/suberahq/rida/actions/workflows/ci.yml"><img src="https://github.com/suberahq/rida/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E6BA8" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/PostgreSQL-supported-336791" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/table.png" alt="Rida browsing the orders table, with one row's details and the rows that point at it" width="900">
+</p>
+
+Rida is a desktop database client for people who live in their databases:
+developers, data engineers and the people on call. It opens a table in
+milliseconds, streams large results without freezing, and keeps your
+passwords in the system keychain. Queries you want to keep are plain `.sql`
+files you can put in git.
+
+Rida is early. It works with **PostgreSQL** today. The AI features it is
+designed around (asking about your schema, agents with guarded access,
+reviewed writes) come next; see [What's next](#whats-next).
+
+## Contents
+
+- [Features](#features)
+- [Safety by design](#safety-by-design)
+- [Getting started](#getting-started)
+- [Saved queries are plain files](#saved-queries-are-plain-files)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [How it is built](#how-it-is-built)
+- [What's next](#whats-next)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Features
+
+### Browse tables without waiting
+
+Open any table, view or function from the sidebar or with <kbd>⌘ K</kbd>.
+Rows stream in through a server-side cursor into a virtualized grid, so a
+table of millions of rows opens as fast as a small one. Filter with chips,
+follow a foreign key to the row it points at, and see which rows elsewhere
+point back here. Copy a row as JSON, or a table's row as an `INSERT`.
+
+### Write and run queries
+
+<img src="docs/screenshots/query.png" alt="A query grouping paid revenue by country, with its results" width="900">
+
+Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>. A
+`:name` in a query becomes an input above the results and is sent as a bound
+value, never pasted into the SQL.
+
+### Keep queries you run again
+
+<img src="docs/screenshots/saved.png" alt="Saved queries: folders, tags and a query with its parameters" width="900">
+
+Save a query with a name, description, tags and typed parameters, with
+defaults or a list of choices. Find it by name, tag, table or SQL text with
+<kbd>⌘ P</kbd>, run it, explain it or open it in the editor. Rida remembers
+when each one last ran, and how long it took.
+
+### See the whole schema
+
+<img src="docs/screenshots/schema.png" alt="The schema diagram of a shop database, with the orders table selected" width="900">
+
+The schema viewer draws every table and the foreign keys between them. Select
+a table to see its rows, its size split into data, indexes and TOAST, its
+dead rows and last vacuum, and how often each index is used. Switch to lists
+of columns and indexes, or the DDL. Hide tables you don't need, show only the
+ones linked to a table, drag cards around, and export the diagram as SVG.
+
+### Change structure and see what will run
+
+<img src="docs/screenshots/structure.png" alt="The structure editor adding a column, with the ALTER TABLE it will run" width="900">
+
+Rename a column, change its type, default or `NOT NULL`, add columns or drop
+them. Before anything runs, Rida shows:
+
+- the exact `ALTER TABLE` statements;
+- whether the table will be rewritten, and what lock it takes;
+- which views read the table, and anything that may fail.
+
+It asks the server how each type converts rather than guessing. Changes run
+in one transaction, so all of them apply or none do. If another session holds
+the table, Rida gives up after a few seconds instead of queueing behind it.
+On a production connection Rida shows the change but does not run it: copy it
+or save it as a migration file for your usual review.
+
+### Every statement, remembered
+
+<img src="docs/screenshots/history.png" alt="Query history filtered to today, with one statement's details" width="900">
+
+Rida records every statement you run: when it ran, on which connection, how
+long it took and how many rows it touched. Filter by day, result,
+connection or writes only, and open any statement again. History stays on
+your computer. Parameter values are never recorded, and passwords in SQL are
+masked.
+
+### Also
+
+- **Welcome screen.** Paste a `postgres://` URL or pick up a recent
+  connection. A URL for a remote host opens the form first, so you choose its
+  environment before connecting.
+- **Environments.** Every connection is local, staging or production, shown by
+  color beside its name and in its history.
+- **Functions.** Read a function's source and arguments, see what it uses and
+  what uses it, and try it read-only.
+- **Logs.** Read the server's log and Rida's own activity.
+
+<img src="docs/screenshots/welcome.png" alt="The welcome screen with recent connections" width="900">
+
+## Safety by design
+
+Rida connects to databases that matter, so these rules hold throughout the
+code:
+
+- **Passwords live only in the OS keychain.** They are never written to
+  Rida's files, logs or history.
+- **Nothing logs query text, parameters, passwords or connection strings.**
+- **No telemetry.** Rida makes no network calls except to your databases.
+- **Parameters are bound,** never spliced into SQL.
+- **Structure changes show their SQL and cost first,** run all-or-nothing, and
+  do not run on production from the app.
+
+Found a security problem? Please report it privately; see
+[SECURITY.md](SECURITY.md).
+
+## Getting started
+
+Build Rida from source. You need Go (see `go.mod`), Node.js, Docker, GNU Make
+and the Wails v3 CLI. On Linux, also install the GTK 4 and WebKitGTK 6
+development packages (`libgtk-4-dev libwebkitgtk-6.0-dev` on Debian and
+Ubuntu).
+
+```sh
+git clone https://github.com/suberahq/rida.git
+cd rida
+make tools    # install the Wails CLI pinned in go.mod
+make deps     # Go modules and frontend packages
+make doctor   # check the toolchain
+make run      # build and start Rida
+```
+
+To try it against a local database, `make db-up` starts PostgreSQL in Docker
+with a one-million-row table. Connect with:
+
+```
+postgres://rida@localhost:5432/rida
+```
+
+The password is `rida`.
+
+`make package` builds an installer for your OS: a `.dmg` on macOS, an
+AppImage, `.deb`, `.rpm` and Arch package on Linux, or an NSIS installer on
+Windows. Run `make` on its own to list every target.
+
+## Saved queries are plain files
+
+Each saved query is a `.sql` file in `~/rida/queries`. Folders are
+folders, and the header lines describe the query:
+
+```sql
+-- name: Unpaid over 7 days
+-- description: Orders still waiting for payment after a week, oldest first.
+-- tags: orders, support
+-- param: days int = 7
+-- param: status = pending | payment_failed
+SELECT o.id, c.email, o.total, o.created_at
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE o.status = :status
+  AND o.created_at < now() - make_interval(days => :days)
+ORDER BY o.created_at;
+```
+
+`-- param: name type = default` declares a parameter. `a | b` offers a list of
+choices, and the first is the default. Edit the files with any editor, review
+them in pull requests and share them with your team. Favorites and last runs
+are kept separately, on your computer.
+
+## Keyboard shortcuts
+
+| Shortcut | Does |
+| --- | --- |
+| <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> | Jump to a table, view, function, saved query or page |
+| <kbd>⌘ P</kbd> / <kbd>Ctrl P</kbd> | Search saved queries |
+| <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query |
+| <kbd>Esc</kbd> | Cancel the running query, on the server |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
+
+## How it is built
+
+Rida is a [Wails v3](https://v3.wails.io) app: a Go core with a React and
+TypeScript interface, compiled to one native binary per platform.
+
+```
+cmd/app/           the application: services the interface calls
+internal/core/     sessions, running queries, row spooling, parameters
+internal/driver/   the driver interface and its capabilities
+internal/driver/postgres/   the PostgreSQL driver (pgx)
+internal/store/    connections, history and saved queries on disk
+frontend/          the React interface
+```
+
+The core never imports a database library, and nothing outside a driver
+checks which engine it is talking to. Drivers declare what they can do, and
+the interface asks. That keeps new engines a matter of writing a driver.
+
+## What's next
+
+The design covers more than is built. Planned next:
+
+- **Ask Rida:** questions about your schema and data, answered with SQL you
+  can read before it runs.
+- **Agents with guarded access,** and approvals for writes on production.
+- **Row editing** with pending changes you review before committing.
+- **Import and export** of CSV and JSON.
+- **Health:** activity, locks and slow queries.
+- **More engines,** starting with SQLite.
+
+## Contributing
+
+Contributions are welcome. Rida uses the
+[Developer Certificate of Origin](https://developercertificate.org/), so sign
+off your commits with `git commit -s`. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+for the development setup, tests and the rules the code follows, and open an
+issue to discuss a large change first.
+
+## License
+
+Rida is open source under the [Apache License 2.0](LICENSE).
+
+Copyright 2026 [Subera OÜ](https://suberahq.com).
