@@ -29,6 +29,7 @@ import {
 } from "./api";
 import { BulkEdit, MAX_BULK } from "./BulkEdit";
 import { CellViewer } from "./CellViewer";
+import { useSettings } from "./settings";
 import {
   changeId,
   duplicateOf,
@@ -61,7 +62,6 @@ import { RowDetails, type PickedRow } from "./RowDetails";
 export const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
 /** Rows loaded when a table or view is opened, as in the design. */
-const BROWSE_ROWS = 1000;
 
 /** What a tab holds: a query with its editor, or an object from the sidebar. */
 export type TabSpec =
@@ -149,6 +149,8 @@ interface Props {
   onFollow: (ref: ColumnRef, value: string) => void;
   /** A table of the loaded schema by name, for a foreign key's lookup. */
   findTable: (schema: string, name: string) => DbObject | undefined;
+  /** Hears how many changes wait to be committed in this tab. */
+  onPendingCount?: (n: number) => void;
   onOpenReferencing: (link: RefLink) => void;
   /** Opens a table, view or routine a routine's dependency names. */
   onOpenRef: (r: RoutineRef) => void;
@@ -201,6 +203,7 @@ export const TabView = forwardRef<TabHandle, Props>(
     // Row edits waiting to be committed, the row editor, and the review.
     const [edits, setEdits] = useState<PendingChange[]>([]);
     const [editing, setEditing] = useState<EditTarget | null>(null);
+    const { browseRows } = useSettings();
     // The focused column of the picked row, and the cell open in a viewer.
     const [cellCol, setCellCol] = useState<number | null>(null);
     const [viewing, setViewing] = useState<{
@@ -393,7 +396,7 @@ export const TabView = forwardRef<TabHandle, Props>(
         columns: browseColumns(columns, chosen),
       };
       await start(() =>
-        api.browse(session.id, object, view, orderBy, BROWSE_ROWS),
+        api.browse(session.id, object, view, orderBy, browseRows),
       ).catch((err) => {
         if (isBusy(err)) return later();
         if (seq === openSeq.current)
@@ -589,6 +592,13 @@ export const TabView = forwardRef<TabHandle, Props>(
       };
     }, [needStructure, structureN, busyElsewhere]);
 
+    const onPendingCount = props.onPendingCount;
+    useEffect(
+      () => onPendingCount?.(edits.length),
+      [edits.length, onPendingCount],
+    );
+    useEffect(() => () => onPendingCount?.(0), [onPendingCount]);
+
     // New rows: an open cell would point at another row.
     useEffect(() => setViewing(null), [current?.id]);
 
@@ -755,7 +765,7 @@ export const TabView = forwardRef<TabHandle, Props>(
       }
       if (mod && !e.altKey && key === "a") {
         e.preventDefault();
-        const n = Math.min(progress?.rows ?? 0, BROWSE_ROWS);
+        const n = Math.min(progress?.rows ?? 0, browseRows);
         setSelection(new Set(Array.from({ length: n }, (_, i) => i)));
         setLead(null);
         return true;
@@ -781,7 +791,7 @@ export const TabView = forwardRef<TabHandle, Props>(
       } else if (current) {
         // Find the row among those read, which may have moved since.
         const want = JSON.stringify(p.change.key);
-        const rows = Math.min(progress?.rows ?? 0, BROWSE_ROWS);
+        const rows = Math.min(progress?.rows ?? 0, browseRows);
         for (let i = 0; i < rows; i++) {
           const r = current.cache.get(i);
           const k = r && rowKey(columns, r, keyCols);

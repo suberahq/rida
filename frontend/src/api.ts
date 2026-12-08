@@ -10,6 +10,8 @@ import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monito
 import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
+import * as SettingsSvc from "../bindings/github.com/suberahq/rida/cmd/app/settingsservice";
+import type { About } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type {
   ActivityEntry,
   ConnectForm,
@@ -89,8 +91,9 @@ import type {
   SavedParam,
   SavedQuery,
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
-import { Environment } from "../bindings/github.com/suberahq/rida/internal/store/models";
-import { ConnectionTest, HistoryAdded, ImportDropped, QueryProgress } from "../bindings/events";
+import { Accent, Density, Environment, OnLaunch } from "../bindings/github.com/suberahq/rida/internal/store/models";
+import type { Settings } from "../bindings/github.com/suberahq/rida/internal/store/models";
+import { AppCloseBlocked, ConnectionTest, HistoryAdded, ImportDropped, QueryProgress } from "../bindings/events";
 
 export type {
   Grant,
@@ -126,7 +129,8 @@ export type {
   RowChange,
   RowProblem,
 };
-export { Environment, FilterOp, ObjectKind, RowChangeKind, StepState, TLSMode };
+export { Accent, Density, Environment, FilterOp, ObjectKind, OnLaunch, RowChangeKind, StepState, TLSMode };
+export type { About, Settings };
 export type { TestStep };
 
 /** A connection test, its steps never null. */
@@ -216,6 +220,21 @@ export const api = {
   lookup: async (sessionId: string, sel: Select): Promise<{ columns: Column[]; rows: Row[] }> => {
     const r = await Queries.Lookup(sessionId, sel);
     return { columns: r.columns ?? [], rows: (r.rows ?? []).map((x) => x ?? []) };
+  },
+  settings: {
+    get: () => SettingsSvc.Get(),
+    /** Saves and returns the settings as saved. */
+    set: (s: Settings) => SettingsSvc.Set(s),
+    defaults: () => SettingsSvc.Defaults(),
+    choices: async () => {
+      const c = await SettingsSvc.Choices();
+      return { ...c, fontSizes: c.fontSizes ?? [], browseRows: c.browseRows ?? [] };
+    },
+    about: () => SettingsSvc.About(),
+    /** How many changes wait to be committed across all tabs, so closing can ask first. */
+    setPending: (n: number) => SettingsSvc.SetPending(n),
+    /** Closes the app without asking. */
+    closeNow: () => SettingsSvc.CloseNow(),
   },
   cells: {
     /** Asks where to save a cell's value and writes it; "" when cancelled. Binary values are saved as their bytes. */
@@ -507,6 +526,11 @@ function importCheck(c: ImportCheckView): ImportCheckData {
 /** Calls l with each file dropped on the import page, read, or with why it could not be. */
 export function onImportDropped(l: (file: ImportFileData | null, error: string) => void): () => void {
   return Events.On(ImportDropped, (ev) => l(importFile(ev.data.file), ev.data.error));
+}
+
+/** Calls l when closing waits to confirm, with how many changes are not committed. */
+export function onCloseBlocked(l: (pending: number) => void): () => void {
+  return Events.On(AppCloseBlocked, (ev) => l(ev.data));
 }
 
 /** Calls l with a running connection test's steps as they change. */

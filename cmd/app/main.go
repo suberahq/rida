@@ -22,6 +22,7 @@ func init() {
 	application.RegisterEvent[store.HistoryEntry](EventHistoryAdded)
 	application.RegisterEvent[ImportDropped](EventImportDropped)
 	application.RegisterEvent[TestProgress](EventConnectionTest)
+	application.RegisterEvent[int](EventCloseBlocked)
 }
 
 // EventImportDropped carries a file dropped on the import page, read.
@@ -66,6 +67,12 @@ func main() {
 		os.Exit(1)
 	}
 	saved := store.NewSavedQueries(queriesDir, queriesShown, dir)
+	settingsFile, err := store.NewSettingsFile(dir)
+	if err != nil {
+		log.Error("open settings", "err", err)
+		os.Exit(1)
+	}
+	settings := newSettingsService(settingsFile, dir, queriesShown)
 
 	var app *application.App
 	recorder := newHistoryRecorder(history, func(e store.HistoryEntry) { app.Event.Emit(EventHistoryAdded, e) }, log)
@@ -76,6 +83,8 @@ func main() {
 	})
 	bench := newBenchService(mgr, func() { app.Quit() })
 	imports := &ImportService{mgr: mgr, history: recorder}
+	settings.onBlocked = func(n int) { app.Event.Emit(EventCloseBlocked, n) }
+	settings.quit = func() { app.Quit() }
 
 	app = application.New(application.Options{
 		Name:        "rida",
@@ -91,6 +100,7 @@ func main() {
 			application.NewService(&LogService{mgr: mgr, activity: activity}),
 			application.NewService(imports),
 			application.NewService(&CellService{}),
+			application.NewService(settings),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
 			application.NewService(bench),
 		},
@@ -100,6 +110,8 @@ func main() {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		// Changes not committed hold quitting until the window confirms.
+		ShouldQuit: func() bool { return !settings.holdClose() },
 	})
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -113,6 +125,11 @@ func main() {
 		MinHeight:        480,
 		BackgroundColour: application.NewRGB(24, 24, 27),
 		URL:              "/",
+	})
+	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if settings.holdClose() {
+			e.Cancel()
+		}
 	})
 	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		files := e.Context().DroppedFiles()

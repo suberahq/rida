@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Column, Row } from "../api";
 import type { RowCache } from "./rowCache";
+import { rowHeight, useSettings } from "../settings";
 
 export const ROW_HEIGHT = 31;
 const HEADER_HEIGHT = 34;
@@ -71,6 +72,8 @@ export function Grid({
   onSelectCol,
   onOpenCell,
 }: GridProps) {
+  const { density, nullText } = useSettings();
+  const rowH = rowHeight(density);
   const ownRef = useRef<HTMLDivElement>(null);
   const ref = scrollerRef ?? ownRef;
   const [vp, setVp] = useState<Viewport>({ top: 0, left: 0, width: 0, height: 0 });
@@ -115,11 +118,11 @@ export function Grid({
   }, [widths]);
   const totalWidth = gutter + offsets[offsets.length - 1];
 
-  const { virtualHeight, firstVisible, frac } = verticalWindow(vp.top, vp.height, rowCount);
-  const visibleCount = Math.ceil(Math.max(0, vp.height - HEADER_HEIGHT) / ROW_HEIGHT) + 1;
+  const { virtualHeight, firstVisible, frac } = verticalWindow(vp.top, vp.height, rowCount, rowH);
+  const visibleCount = Math.ceil(Math.max(0, vp.height - HEADER_HEIGHT) / rowH) + 1;
   const start = Math.max(0, firstVisible - OVERSCAN_ROWS);
   const end = Math.min(rowCount, firstVisible + visibleCount + OVERSCAN_ROWS);
-  const blockTop = vp.top - frac - (firstVisible - start) * ROW_HEIGHT;
+  const blockTop = vp.top - frac - (firstVisible - start) * rowH;
 
   // Visible columns.
   let c0 = 0;
@@ -141,7 +144,9 @@ export function Grid({
         key={i % 256}
         index={i}
         row={row}
-        top={(i - start) * ROW_HEIGHT}
+        top={(i - start) * rowH}
+        height={rowH}
+        nullText={nullText}
         width={totalWidth}
         gutter={gutter}
         c0={c0}
@@ -226,7 +231,7 @@ export function Grid({
     onSelectRow(next, e.shiftKey ? "range" : undefined);
     const el = ref.current;
     if (el) {
-      const top = scrollTopForRow(next, el.scrollTop, el.clientHeight, rowCount);
+      const top = scrollTopForRow(next, el.scrollTop, el.clientHeight, rowCount, rowH);
       if (top !== el.scrollTop) el.scrollTop = top;
     }
   }
@@ -260,34 +265,40 @@ export function Grid({
  * verticalWindow maps a scroll offset to the rows on screen. When the content
  * is taller than the browser allows, the scroll range is scaled to it.
  */
-export function verticalWindow(scrollTop: number, clientHeight: number, rowCount: number) {
-  const contentHeight = rowCount * ROW_HEIGHT;
+export function verticalWindow(scrollTop: number, clientHeight: number, rowCount: number, rowH = ROW_HEIGHT) {
+  const contentHeight = rowCount * rowH;
   const virtualHeight = Math.min(contentHeight, MAX_SCROLL_PX);
   const bodyHeight = Math.max(0, clientHeight - HEADER_HEIGHT);
   const maxScroll = Math.max(0, virtualHeight - bodyHeight);
   const contentMax = Math.max(0, contentHeight - bodyHeight);
   const pos = maxScroll > 0 ? (Math.min(Math.max(scrollTop, 0), maxScroll) / maxScroll) * contentMax : 0;
-  const firstVisible = Math.floor(pos / ROW_HEIGHT);
-  const lastVisible = Math.min(rowCount, Math.ceil((pos + bodyHeight) / ROW_HEIGHT));
-  return { virtualHeight, firstVisible, lastVisible, frac: pos - firstVisible * ROW_HEIGHT };
+  const firstVisible = Math.floor(pos / rowH);
+  const lastVisible = Math.min(rowCount, Math.ceil((pos + bodyHeight) / rowH));
+  return { virtualHeight, firstVisible, lastVisible, frac: pos - firstVisible * rowH };
 }
 
 /**
  * scrollTopForRow returns the scroll offset that brings a row fully on
  * screen, moving as little as possible: scrollTop itself if it already is.
  */
-export function scrollTopForRow(index: number, scrollTop: number, clientHeight: number, rowCount: number): number {
-  const contentHeight = rowCount * ROW_HEIGHT;
+export function scrollTopForRow(
+  index: number,
+  scrollTop: number,
+  clientHeight: number,
+  rowCount: number,
+  rowH = ROW_HEIGHT,
+): number {
+  const contentHeight = rowCount * rowH;
   const virtualHeight = Math.min(contentHeight, MAX_SCROLL_PX);
   const bodyHeight = Math.max(0, clientHeight - HEADER_HEIGHT);
   const maxScroll = Math.max(0, virtualHeight - bodyHeight);
   const contentMax = Math.max(0, contentHeight - bodyHeight);
   if (maxScroll === 0) return scrollTop;
   const pos = (Math.min(Math.max(scrollTop, 0), maxScroll) / maxScroll) * contentMax;
-  const rowTop = index * ROW_HEIGHT;
+  const rowTop = index * rowH;
   let want = pos;
   if (rowTop < pos) want = rowTop;
-  else if (rowTop + ROW_HEIGHT > pos + bodyHeight) want = rowTop + ROW_HEIGHT - bodyHeight;
+  else if (rowTop + rowH > pos + bodyHeight) want = rowTop + rowH - bodyHeight;
   if (want === pos) return scrollTop;
   // Content positions map back to scroll offsets through the same scale.
   return Math.round((Math.min(want, contentMax) / contentMax) * maxScroll);
@@ -304,6 +315,8 @@ interface GridRowProps {
   offsets: number[];
   widths: number[];
   selected: boolean;
+  height: number;
+  nullText: string;
   focusCol: number | null;
   mark?: string;
   onSelect?: (index: number, how?: SelectHow) => void;
@@ -328,6 +341,8 @@ function GridRow({
   offsets,
   widths,
   selected,
+  height,
+  nullText,
   focusCol,
   mark,
   onSelect,
@@ -349,7 +364,7 @@ function GridRow({
         {row === undefined ? (
           <span className="grid-skeleton" />
         ) : (
-          <span>{v === null ? "NULL" : v!.length > MAX_CELL_CHARS ? v!.slice(0, MAX_CELL_CHARS) + "…" : v}</span>
+          <span>{v === null ? nullText : v!.length > MAX_CELL_CHARS ? v!.slice(0, MAX_CELL_CHARS) + "…" : v}</span>
         )}
       </div>,
     );
@@ -358,7 +373,7 @@ function GridRow({
     <div
       className={`grid-row${selected ? " selected" : ""}${mark ? ` pending-${mark}` : ""}`}
       role="row"
-      style={{ top, width, height: ROW_HEIGHT }}
+      style={{ top, width, height }}
       aria-rowindex={index + 2}
       aria-selected={onSelect ? selected : undefined}
       onClick={

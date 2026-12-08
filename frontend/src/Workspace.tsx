@@ -18,6 +18,7 @@ import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
 import { ActivityView } from "./ActivityView";
+import { SettingsView } from "./SettingsView";
 import { ObjectsView } from "./ObjectsView";
 import { ObjectsSidebar } from "./ObjectsSidebar";
 import { Rail, type Section } from "./Rail";
@@ -102,6 +103,30 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   // A query tab's SQL being saved as a new saved query.
   const [saving, setSaving] = useState<{ tabId: string; sql: string } | null>(null);
   const [toast, setToast] = useState("");
+
+  // Pending changes in each tab, summed for the app so closing can ask first.
+  const pendingByTab = useRef(new Map<string, number>());
+  const pendingCallbacks = useRef(new Map<string, (n: number) => void>());
+  function pendingFor(tabId: string) {
+    let f = pendingCallbacks.current.get(tabId);
+    if (!f) {
+      f = (n: number) => {
+        if (n > 0) pendingByTab.current.set(tabId, n);
+        else pendingByTab.current.delete(tabId);
+        let sum = 0;
+        for (const v of pendingByTab.current.values()) sum += v;
+        api.settings.setPending(sum).catch(() => {});
+      };
+      pendingCallbacks.current.set(tabId, f);
+    }
+    return f;
+  }
+  useEffect(
+    () => () => {
+      api.settings.setPending(0).catch(() => {});
+    },
+    [],
+  );
   // Tabs in the order they were last shown, latest last.
   const shownOrder = useRef<string[]>([]);
   const commandBar = useRef<CommandBarHandle>(null);
@@ -317,6 +342,9 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
         e.preventDefault();
         setSection("saved");
         setSavedSearch((n) => n + 1);
+      } else if (e.key === ",") {
+        e.preventDefault();
+        setSection("settings");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -516,6 +544,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                     onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
                     onFollow={followRef}
                     findTable={findTable}
+                    onPendingCount={pendingFor(t.id)}
                     onOpenReferencing={openReferencing}
                     onOpenRef={openRef}
                     onSave={(sql) => saveTab(t.id, sql)}
@@ -644,6 +673,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
             onOpenSql={(sql) => newQuery(sql)}
           />
           <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
+          <SettingsView id="settings" active={section === "settings"} />
         </div>
 
         <footer className={`statusbar${onTabs ? "" : " hidden"}`} ref={setStatusEl} />

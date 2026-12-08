@@ -205,6 +205,18 @@ connection or writes only, and open any statement again. History stays on
 your computer. Parameter values are never recorded, and passwords in SQL are
 masked.
 
+### Settings
+
+<img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">
+
+Press <kbd>⌘ ,</kbd> or **Settings** in the rail. Choose compact or
+comfortable rows, the interface font size, an accent color, what opens on
+launch (the welcome screen, saved connections, or the last connection,
+connected), how many rows browsing reads at a time, and how `NULL` looks in
+the grid. Closing Rida with row changes not committed asks first, unless you
+turn that off. Changes apply at once and are kept in `settings.json` beside
+your connections. Rida sends no usage data; there is nothing to turn off.
+
 ### Also
 
 - **Welcome screen.** Paste a `postgres://` URL or pick up a recent
@@ -296,6 +308,7 @@ are kept separately, on your computer.
 | --- | --- |
 | <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> | Jump to a table, view, function, saved query or page |
 | <kbd>⌘ P</kbd> / <kbd>Ctrl P</kbd> | Search saved queries |
+| <kbd>⌘ ,</kbd> / <kbd>Ctrl ,</kbd> | Open settings |
 | <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query |
 | <kbd>Esc</kbd> | Cancel the running query, on the server |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
