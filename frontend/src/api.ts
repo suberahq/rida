@@ -14,6 +14,11 @@ import type {
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { Progress, SessionInfo } from "../bindings/github.com/suberahq/rida/internal/core/models";
 import type {
+  Grant,
+  RoutineArg,
+  RoutineInfo,
+  RoutineRef,
+  TryResult,
   LogChunk,
   LogCursor,
   LogLine,
@@ -35,6 +40,9 @@ import { Environment } from "../bindings/github.com/suberahq/rida/internal/store
 import { HistoryAdded, QueryProgress } from "../bindings/events";
 
 export type {
+  Grant,
+  RoutineArg,
+  RoutineRef,
   ActivityEntry,
   LogCursor,
   LogLine,
@@ -56,6 +64,16 @@ export type {
   TableInfo,
 };
 export { Environment, FilterOp, ObjectKind };
+
+/** RoutineInfo with every list present, as api.routine returns it. */
+export type RoutineData = Omit<RoutineInfo, "args" | "dependsOn" | "usedBy" | "grants"> & {
+  args: RoutineArg[];
+  dependsOn: RoutineRef[];
+  usedBy: RoutineRef[];
+  grants: Grant[];
+};
+/** TryResult with its lists present. */
+export type TryData = Omit<TryResult, "columns" | "rows"> & { columns: Column[]; rows: (string | null)[][] };
 
 /** A server log read with its lines present, as api.logs.server returns it. */
 export interface ServerLogRead extends Omit<ServerLogResult, "chunk"> {
@@ -113,6 +131,22 @@ export const api = {
       })),
       foreignKeys: (s.foreignKeys ?? []).map((fk) => ({ ...fk, columns: fk.columns ?? [], refColumns: fk.refColumns ?? [] })),
     };
+  },
+  /** A function or procedure's arguments, dependencies, grants and call stats. */
+  routine: async (sessionId: string, o: DbObject): Promise<RoutineData> => {
+    const r = await Queries.Routine(sessionId, o);
+    return {
+      ...r,
+      args: r.args ?? [],
+      dependsOn: r.dependsOn ?? [],
+      usedBy: r.usedBy ?? [],
+      grants: r.grants ?? [],
+    };
+  },
+  /** Runs a function read-only; a null argument is NULL, trailing nulls keep defaults. */
+  tryRoutine: async (sessionId: string, o: DbObject, args: (string | null)[]): Promise<TryData> => {
+    const r = await Queries.TryRoutine(sessionId, o, args);
+    return { ...r, columns: r.columns ?? [], rows: (r.rows ?? []).map((row) => row ?? []) };
   },
   /** The foreign keys in any table that point at the table o. */
   references: async (sessionId: string, o: DbObject): Promise<Reference[]> =>

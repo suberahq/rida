@@ -63,6 +63,12 @@ func (c *fakeConn) References(context.Context, driver.Object) ([]driver.Referenc
 func (c *fakeConn) Schema(_ context.Context, schema string) (driver.SchemaInfo, error) {
 	return driver.SchemaInfo{Name: schema}, nil
 }
+func (c *fakeConn) Routine(_ context.Context, o driver.Object) (driver.RoutineInfo, error) {
+	return driver.RoutineInfo{Returns: "numeric", Callable: o.Kind == driver.KindFunction}, nil
+}
+func (c *fakeConn) TryRoutine(_ context.Context, o driver.Object, args []*string, maxRows int) (driver.TryResult, error) {
+	return driver.TryResult{Columns: []driver.Column{{Name: o.Name}}, Rows: [][]*string{args}, Truncated: maxRows < 1}, nil
+}
 func (c *fakeConn) ServerLog(_ context.Context, cur driver.LogCursor, maxBytes int64) (driver.LogChunk, error) {
 	return driver.LogChunk{
 		Lines: []driver.LogLine{{Level: "LOG", Message: fmt.Sprintf("read %d from %d", maxBytes, cur.Offset)}},
@@ -467,6 +473,33 @@ func TestServerLog(t *testing.T) {
 	qid, _ := m.Run(sid, "block")
 	if _, err := m.ServerLog(context.Background(), sid, driver.LogCursor{}); !errors.Is(err, ErrBusy) {
 		t.Errorf("ServerLog during a query = %v, want ErrBusy", err)
+	}
+	m.Cancel(qid)
+	log.wait(t)
+}
+
+func TestRoutineAndTry(t *testing.T) {
+	m, log, sid := newTestManager(t)
+	fn := driver.Object{Schema: "public", Name: "order_total", Kind: driver.KindFunction, Ref: "1"}
+	info, err := m.Routine(context.Background(), sid, fn)
+	if err != nil || info.Returns != "numeric" || !info.Callable {
+		t.Fatalf("Routine = %+v, %v", info, err)
+	}
+	v := "7"
+	res, err := m.TryRoutine(context.Background(), sid, fn, []*string{&v, nil})
+	if err != nil || len(res.Rows) != 1 || *res.Rows[0][0] != "7" || res.Rows[0][1] != nil || res.Truncated {
+		t.Fatalf("TryRoutine = %+v, %v", res, err)
+	}
+	table := driver.Object{Schema: "public", Name: "orders", Kind: driver.KindTable}
+	if _, err := m.Routine(context.Background(), sid, table); err == nil {
+		t.Error("Routine on a table succeeded")
+	}
+	if _, err := m.TryRoutine(context.Background(), sid, table, nil); err == nil {
+		t.Error("TryRoutine on a table succeeded")
+	}
+	qid, _ := m.Run(sid, "block")
+	if _, err := m.TryRoutine(context.Background(), sid, fn, nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("TryRoutine during a query = %v, want ErrBusy", err)
 	}
 	m.Cancel(qid)
 	log.wait(t)

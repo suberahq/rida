@@ -257,6 +257,17 @@ func (s *QueryService) Browse(sessionID string, sel driver.Select) (string, erro
 	return s.mgr.Browse(sessionID, sel)
 }
 
+// Routine describes a function or procedure, for the function viewer.
+func (s *QueryService) Routine(ctx context.Context, sessionID string, o driver.Object) (driver.RoutineInfo, error) {
+	return s.mgr.Routine(ctx, sessionID, o)
+}
+
+// TryRoutine runs a function read-only with the given arguments, a nil
+// one being NULL. It returns at most core.MaxTryRows rows.
+func (s *QueryService) TryRoutine(ctx context.Context, sessionID string, o driver.Object, args []*string) (driver.TryResult, error) {
+	return s.mgr.TryRoutine(ctx, sessionID, o, args)
+}
+
 // Schema describes the tables of a schema, for the schema viewer.
 func (s *QueryService) Schema(ctx context.Context, sessionID, schema string) (driver.SchemaInfo, error) {
 	return s.mgr.Schema(ctx, sessionID, schema)

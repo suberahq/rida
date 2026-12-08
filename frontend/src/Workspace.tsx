@@ -2,7 +2,7 @@ import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
-import { FilterOp, type ColumnRef, type Environment, type DbObject, type Filter, type SessionInfo, type TableColumn } from "./api";
+import { FilterOp, type RoutineRef, type ColumnRef, type Environment, type DbObject, type Filter, type SessionInfo, type TableColumn } from "./api";
 import { Brand } from "./Brand";
 import { ObjectsSidebar } from "./ObjectsSidebar";
 import { isRoutine, sameObject } from "./objects";
@@ -135,6 +135,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   function followRef(ref: ColumnRef, value: string) {
     const target = findTable(ref.schema, ref.table);
     if (target) openObject(target, [{ column: ref.column, op: FilterOp.OpEq, value }], true);
+  }
+
+  /** Opens a table, view or routine named by a routine's dependencies. */
+  function openRef(r: RoutineRef) {
+    const routine = r.kind === "function" || r.kind === "procedure";
+    const named = objectsRef.current.filter(
+      (o) => o.schema === r.schema && o.name === r.name && isRoutine(o) === routine,
+    );
+    const target = (routine && named.find((o) => o.signature === r.detail)) || named[0];
+    if (target) openObject(target);
   }
 
   /** Opens the rows of another table that point at a picked row. */
@@ -318,6 +328,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 onColumns={(cols) => setColumnsByTab((m) => ({ ...m, [t.id]: cols }))}
                 onFollow={followRef}
                 onOpenReferencing={openReferencing}
+                onOpenRef={openRef}
               />
               ),
             )}

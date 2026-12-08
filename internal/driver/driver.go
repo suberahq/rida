@@ -150,6 +150,17 @@ type Conn interface {
 	// file, ErrLogAccess when the user may not read it, and errors.ErrUnsupported
 	// when the engine has no such log.
 	ServerLog(ctx context.Context, cur LogCursor, maxBytes int64) (LogChunk, error)
+	// Routine describes a function or procedure from Objects: its
+	// arguments, what it depends on and what uses it, who may run it and
+	// how often it has run.
+	Routine(ctx context.Context, o Object) (RoutineInfo, error)
+	// TryRoutine runs a function from Objects with the given arguments,
+	// one per input argument (nil for NULL; trailing nils leave defaults
+	// in place), inside a read-only transaction that is rolled back and
+	// a short time limit. It keeps at most maxRows rows. It returns
+	// ErrInTransaction inside a transaction and ErrNotCallable for a
+	// routine RoutineInfo.Callable says cannot run.
+	TryRoutine(ctx context.Context, o Object, args []*string, maxRows int) (TryResult, error)
 	// IsClosed reports whether the connection is lost and must be reopened.
 	IsClosed() bool
 	Close(ctx context.Context) error
@@ -172,6 +183,10 @@ func (k ObjectKind) IsRoutine() bool { return k == KindFunction || k == KindProc
 
 // ErrNoDefinition is returned by Definition for objects without one.
 var ErrNoDefinition = errors.New("driver: this object has no definition")
+
+// ErrNotCallable is returned by TryRoutine for a routine it cannot run,
+// such as a procedure or a trigger function.
+var ErrNotCallable = errors.New("driver: this routine cannot be run on its own")
 
 // ErrInTransaction is returned by calls that would disturb a transaction
 // the user opened.

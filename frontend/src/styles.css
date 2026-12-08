@@ -1421,3 +1421,92 @@ button.link:hover {
 .log-scroller > .message {
   height: 100%;
 }
+
+/* Function viewer, as in the design. */
+.routine-source {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.routine-source > .source {
+  flex: 0 1 auto;
+  min-height: 120px;
+}
+.try-it {
+  border-top: 1px solid var(--border);
+  padding: 12px 16px 16px;
+  background: var(--chrome-2);
+}
+.try-it h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.try-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 16px;
+}
+.try-arg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.try-input {
+  display: flex;
+  gap: 4px;
+}
+.try-input input {
+  width: 180px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.btn.small.on {
+  background: var(--accent-soft);
+  border-color: #b5d2e8;
+  color: var(--accent-dark);
+}
+.try-run {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.try-value {
+  font-size: 13px;
+}
+.try-table {
+  margin-top: 10px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+}
+.try-it .history-error {
+  margin-top: 10px;
+}
+.routine-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+.schema-list > .routine-note {
+  padding: 0 12px 12px;
+}
+.data-table tbody tr.static {
+  cursor: default;
+}
+.history-facts dd.routine-args {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}

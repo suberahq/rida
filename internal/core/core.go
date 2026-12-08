@@ -347,6 +347,37 @@ func (m *Manager) Schema(ctx context.Context, sessionID, schema string) (driver.
 	return info, err
 }
 
+// Routine describes a function or procedure for the function viewer.
+func (m *Manager) Routine(ctx context.Context, sessionID string, o driver.Object) (driver.RoutineInfo, error) {
+	if !o.Kind.IsRoutine() {
+		return driver.RoutineInfo{}, errors.New("routine: not a function or procedure")
+	}
+	var info driver.RoutineInfo
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		info, err = c.Routine(ctx, o)
+		return err
+	})
+	return info, err
+}
+
+// MaxTryRows caps the rows TryRoutine keeps.
+const MaxTryRows = 50
+
+// TryRoutine runs a function read-only with the given arguments, for the
+// function viewer's "Try it". The values are bound, never written into
+// the SQL, and are not logged.
+func (m *Manager) TryRoutine(ctx context.Context, sessionID string, o driver.Object, args []*string) (driver.TryResult, error) {
+	if !o.Kind.IsRoutine() {
+		return driver.TryResult{}, errors.New("try: not a function")
+	}
+	var res driver.TryResult
+	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
+		res, err = c.TryRoutine(ctx, o, args, MaxTryRows)
+		return err
+	})
+	return res, err
+}
+
 // MaxLogRead caps how much of the server log one ServerLog call reads.
 const MaxLogRead = 1 << 20
 
