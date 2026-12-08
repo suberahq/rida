@@ -58,9 +58,12 @@ export function SettingsView({
   id,
   active,
   openPage,
+  sessionId,
 }: {
   id: string;
   active: boolean;
+  /** The connected session, for reading sample values to mask. */
+  sessionId: string;
   /** Shows a page when it changes, as when Ask Rida sends the user to AI. */
   openPage?: { page: Page; n: number } | null;
 }) {
@@ -357,7 +360,7 @@ export function SettingsView({
           ))}
         </nav>
         {page === "ai" && !q ? (
-          <AISettings active={active} />
+          <AISettings active={active} sessionId={sessionId} />
         ) : (
           <main className="settings-main">
             {error && (

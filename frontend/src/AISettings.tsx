@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { AIKind, api, type AIProvider, type AIProviderView, type AISettingsData, type SentRequestData } from "./api";
+import {
+  AIKind,
+  api,
+  MaskMode,
+  type AIProvider,
+  type AIProviderView,
+  type AISettingsData,
+  type MaskSample,
+  type MaskSuggestion,
+  type SentRequestData,
+} from "./api";
 import { SentParts } from "./AskPanel";
 
 const KINDS: { kind: AIKind; label: string; url: string; model: string; key: "required" | "optional" | "none" }[] = [
@@ -33,13 +43,13 @@ function where(p: AIProviderView): string {
  * Rida may send requests to, which one Ask Rida uses, what goes into a
  * request, the columns that are masked, and the last request sent.
  */
-export function AISettings({ active }: { active: boolean }) {
+export function AISettings({ active, sessionId }: { active: boolean; sessionId: string }) {
   const [s, setS] = useState<AISettingsData | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<AIProviderView | "new" | null>(null);
   const [sent, setSent] = useState<SentRequestData | null>(null);
   const [showText, setShowText] = useState(false);
-  const [mask, setMask] = useState("");
+  const [masking, setMasking] = useState<string | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -65,11 +75,22 @@ export function AISettings({ active }: { active: boolean }) {
     }
   }
 
-  function addMask() {
-    const m = mask.trim();
-    if (!s || !m) return;
-    setMask("");
-    if (!s.masked.some((x) => x.toLowerCase() === m.toLowerCase())) save({ masked: [...s.masked, m] });
+  function saveMask(column: string, mode: MaskMode) {
+    if (!s) return;
+    const same = s.masked.find((x) => x.toLowerCase() === column.toLowerCase()) ?? column;
+    const masked = s.masked.includes(same) ? s.masked : [...s.masked, same];
+    const maskModes = { ...s.maskModes };
+    if (mode === MaskMode.MaskFake) delete maskModes[same];
+    else maskModes[same] = mode;
+    save({ masked, maskModes });
+    setMasking(null);
+  }
+
+  function unmask(column: string) {
+    if (!s) return;
+    const maskModes = { ...s.maskModes };
+    delete maskModes[column];
+    save({ masked: s.masked.filter((x) => x !== column), maskModes });
   }
 
   if (!s)
@@ -243,42 +264,37 @@ export function AISettings({ active }: { active: boolean }) {
             {s.masked.length === 0 && <span className="muted">None</span>}
             {s.masked.map((m) => (
               <span key={m} className="mask-chip m">
-                {m}
-                <button
-                  aria-label={`Stop masking ${m}`}
-                  title="Stop masking"
-                  onClick={() => save({ masked: s.masked.filter((x) => x !== m) })}
-                >
+                <button className="mask-chip-name" title="Change how it is masked" onClick={() => setMasking(m)}>
+                  {m}
+                  {s.maskModes[m] && (
+                    <span className="muted"> · {MODES.find((x) => x.mode === s.maskModes[m])?.short}</span>
+                  )}
+                </button>
+                <button aria-label={`Stop masking ${m}`} title="Stop masking" onClick={() => unmask(m)}>
                   ×
                 </button>
               </span>
             ))}
           </span>
-          <form
-            className="mask-add"
-            onSubmit={(e) => {
-              e.preventDefault();
-              addMask();
-            }}
-          >
-            <input
-              className="input m"
-              placeholder="customers.email"
-              aria-label="Column to mask"
-              value={mask}
-              onChange={(e) => setMask(e.target.value)}
-            />
-            <button className="btn" type="submit" disabled={!mask.trim()}>
-              Mask
-            </button>
-          </form>
+          <button className="btn" onClick={() => setMasking("")}>
+            Mask a column…
+          </button>
           <span className="muted">
-            Masked values are replaced before anything is sent. Name a column as table.column, or a bare name to mask it
-            in every table.
+            Masked values are replaced on this computer before anything is sent. You always see real values in the grid.
           </span>
         </div>
       </aside>
 
+      {masking !== null && (
+        <MaskDialog
+          sessionId={sessionId}
+          column={masking}
+          mode={masking ? (s.maskModes[masking] ?? MaskMode.MaskFake) : MaskMode.MaskFake}
+          masked={s.masked}
+          onClose={() => setMasking(null)}
+          onSave={saveMask}
+        />
+      )}
       {editing && (
         <ProviderDialog
           provider={editing === "new" ? null : editing}
@@ -309,7 +325,7 @@ function ProviderDialog({
   const [model, setModel] = useState(provider?.model ?? "");
   const [key, setKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
-  const [test, setTest] = useState<{ state: "running" | "ok" | "failed"; text: string } | null>(null);
+  const [test, setTest] = useState<{ state: "running" | "ok" | "failed"; text: string; detail?: string } | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -331,13 +347,20 @@ function ProviderDialog({
 
   async function runTest() {
     setTest({ state: "running", text: "Reaching the provider…" });
+    const started = performance.now();
     try {
       const list = (await api.ai.test(draft(), key)).sort();
+      const ms = Math.round(performance.now() - started);
       setModels(list);
       if (!model && list.length > 0) setModel(list.includes(info.model) ? info.model : list[0]);
       setTest({
         state: "ok",
-        text: list.length === 0 ? "Reached it; it lists no models." : `Reached it · ${list.length} models`,
+        text: `Test passed · ${ms} ms`,
+        detail:
+          (list.length === 0
+            ? "It answered and lists no models."
+            : `It answered and lists ${list.length} ${list.length === 1 ? "model" : "models"}.`) +
+          " No schema was sent.",
       });
     } catch (e) {
       setTest({ state: "failed", text: String(e).replace(/^Error: /, "") });
@@ -386,9 +409,9 @@ function ProviderDialog({
         className="modal provider-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={provider ? `Edit ${provider.name}` : "Add provider"}
+        aria-label={provider ? `Edit ${provider.name}` : "Add an AI provider"}
       >
-        <span className="ai-h">{provider ? `Edit ${provider.name}` : "Add provider"}</span>
+        <span className="ai-h">{provider ? `Edit ${provider.name}` : "Add an AI provider"}</span>
         <label className="field">
           <span>Kind</span>
           <select
@@ -465,9 +488,13 @@ function ProviderDialog({
           </datalist>
         </label>
         {test && (
-          <span className={test.state === "ok" ? "ok" : test.state === "failed" ? "bad" : "muted"} role="status">
-            {test.text}
-          </span>
+          <div className="test-card" role="status">
+            <span className={test.state === "ok" ? "ok" : test.state === "failed" ? "bad" : "muted"}>
+              {test.state === "failed" ? "Test failed" : test.text}
+            </span>
+            {test.state === "failed" && <span className="muted">{test.text}</span>}
+            {test.detail && <span className="muted">{test.detail}</span>}
+          </div>
         )}
         {error && (
           <div className="alert" role="alert">
@@ -489,17 +516,173 @@ function ProviderDialog({
               </button>
             ))}
           <div className="spacer" />
-          <button className="btn" onClick={runTest} disabled={test?.state === "running"}>
-            Test
-          </button>
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
+          <button className="btn" onClick={runTest} disabled={test?.state === "running"}>
+            Test
+          </button>
           <button className="btn primary" onClick={save} disabled={!canSave || saving}>
-            {provider ? "Save" : "Add"}
+            {provider ? "Save" : "Add provider"}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+const MODES = [
+  { mode: MaskMode.MaskFake, label: "A stable fake value (same input, same output)", short: "fake" },
+  { mode: MaskMode.MaskStars, label: "Stars: ****", short: "stars" },
+  { mode: MaskMode.MaskType, label: "The type only: <text>", short: "type" },
+];
+
+/**
+ * MaskDialog picks a column to mask and how, and shows one real value
+ * beside what a model would see of it.
+ */
+function MaskDialog({
+  sessionId,
+  column: initial,
+  mode: initialMode,
+  masked,
+  onClose,
+  onSave,
+}: {
+  sessionId: string;
+  column: string;
+  mode: MaskMode;
+  masked: string[];
+  onClose: () => void;
+  onSave: (column: string, mode: MaskMode) => void;
+}) {
+  const editing = initial !== "";
+  const [column, setColumn] = useState(initial);
+  const [mode, setMode] = useState(initialMode);
+  const [suggestions, setSuggestions] = useState<MaskSuggestion[] | null>(null);
+  const [sample, setSample] = useState<{ column: string; mode: MaskMode; data?: MaskSample; error?: string } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+
+  useEffect(() => {
+    if (editing) return;
+    api.ask
+      .suggestMasks(sessionId)
+      .then((list) => {
+        setSuggestions(list);
+        if (list.length > 0) setColumn((c) => c || list[0].column);
+      })
+      .catch(() => setSuggestions([]));
+  }, [sessionId]);
+
+  const name = column.trim();
+  const bare = name !== "" && !name.includes(".");
+  useEffect(() => {
+    if (name === "" || bare) {
+      setSample(null);
+      return;
+    }
+    let p: ReturnType<typeof api.ask.sampleMask> | null = null;
+    const t = setTimeout(() => {
+      p = api.ask.sampleMask(sessionId, name, mode);
+      p.then((data) => setSample({ column: name, mode, data })).catch((e) =>
+        setSample({ column: name, mode, error: String(e).replace(/^Error: /, "") }),
+      );
+    }, 250);
+    return () => {
+      clearTimeout(t);
+      p?.cancel();
+    };
+  }, [sessionId, name, mode]);
+
+  const current = sample?.column === name ? sample : null;
+  const already = !editing && masked.some((m) => m.toLowerCase() === name.toLowerCase());
+  const reason = suggestions?.find((x) => x.column === name)?.reason;
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form
+        className="modal provider-dialog mask-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Mask a column"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name && !already) onSave(name, mode);
+        }}
+      >
+        <span className="ai-h">{editing ? `Mask ${initial}` : "Mask a column"}</span>
+        {!editing && (
+          <label className="field">
+            <span>
+              Column{" "}
+              <span className="muted">
+                {reason ? `looks like ${reason}` : "table.column, or a bare name for every table"}
+              </span>
+            </span>
+            <input
+              className="input m"
+              list="mask-suggestions"
+              autoFocus
+              value={column}
+              placeholder="customers.email"
+              onChange={(e) => setColumn(e.target.value)}
+            />
+            <datalist id="mask-suggestions">
+              {(suggestions ?? []).map((x) => (
+                <option key={x.column} value={x.column}>
+                  {x.reason}
+                </option>
+              ))}
+            </datalist>
+          </label>
+        )}
+        <label className="field">
+          <span>Replace values with</span>
+          <select className="input" value={mode} onChange={(e) => setMode(e.target.value as MaskMode)}>
+            {MODES.map((m) => (
+              <option key={m.mode} value={m.mode}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="mask-preview">
+          <span>
+            <span className="muted">Real</span>
+            <span className="m">
+              {bare ? "—" : current?.data ? (current.data.real ?? "no values yet") : current?.error ? "—" : "…"}
+            </span>
+          </span>
+          <span>
+            <span className="muted">What a model sees</span>
+            <span className="m">
+              {bare ? "—" : current?.data?.real != null && current.mode === mode ? current.data.masked : "…"}
+            </span>
+          </span>
+        </div>
+        {bare && <span className="muted">A bare name masks the column in every table that has it.</span>}
+        {current?.error && <span className="muted">{current.error}</span>}
+        {already && <span className="muted">{name} is masked already.</span>}
+        <span className="muted">
+          Masking happens on this computer before anything is sent. You always see real values in the grid.
+        </span>
+        <div className="provider-actions">
+          <div className="spacer" />
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary" disabled={!name || already}>
+            {editing ? "Save" : "Mask column"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

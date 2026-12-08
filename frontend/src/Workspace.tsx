@@ -722,7 +722,12 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               onOpenSql={(sql) => newQuery(sql)}
             />
             <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
-            <SettingsView id="settings" active={section === "settings"} openPage={settingsPage} />
+            <SettingsView
+              id="settings"
+              active={section === "settings"}
+              openPage={settingsPage}
+              sessionId={session.id}
+            />
           </div>
           {asking && (
             <AskPanel

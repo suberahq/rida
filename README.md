@@ -254,10 +254,18 @@ Rida hosts no models; you choose where requests go, under **Settings → AI**:
   and constraints, and your recent queries, unless you turn them off. Rows
   Ask Rida reads go to models on your computer, and to cloud providers only
   when you turn that on.
-- **Masked columns** are replaced before anything is sent, wherever they
-  appear.
+- **Masked columns** are replaced on your computer before anything is sent,
+  wherever they appear: with a stable fake value (the same input always
+  gives the same fake, so values can still be compared), with stars, or
+  with the type only. **Mask a column…** suggests columns that look like
+  emails, names, phone numbers, addresses, payment details or secrets, and
+  shows one real value beside what a model would see. Fakes come from a
+  key made each time Rida starts, so they cannot be turned back into
+  values by guessing.
 - **Last request sent** shows what went to the model, part by part, and the
   exact text.
+
+<img src="docs/screenshots/mask-column.png" alt="The Mask a column dialog: customers.email suggested as an email address, a real value beside the fake one a model sees" width="440"> <img src="docs/screenshots/add-provider.png" alt="The Add an AI provider dialog for an OpenAI-compatible gateway, with a passed test" width="440">
 
 ### Settings
 

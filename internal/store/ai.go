@@ -60,12 +60,39 @@ type AISettings struct {
 	// Masked are columns whose values are replaced before anything is
 	// sent: "table.column", "schema.table.column" or a bare column name.
 	Masked []string `json:"masked"`
+	// MaskModes says how each masked column is replaced; a column without
+	// one gets a stable fake value.
+	MaskModes map[string]MaskMode `json:"maskModes"`
+}
+
+// MaskMode is how a masked column's values are replaced.
+type MaskMode string
+
+const (
+	// MaskFake is a fake value that is the same for the same input, so
+	// values can still be compared and joined.
+	MaskFake MaskMode = "fake"
+	// MaskStars is ****.
+	MaskStars MaskMode = "stars"
+	// MaskType is the column's type only, such as <text>.
+	MaskType MaskMode = "type"
+)
+
+// MaskMode is how column, one of Masked, is replaced.
+func (s AISettings) MaskMode(column string) MaskMode {
+	if m, ok := s.MaskModes[column]; ok {
+		return m
+	}
+	return MaskFake
 }
 
 // DefaultAISettings is what a new install starts with: no providers, keys
 // and recent queries in the context, rows kept from cloud providers.
 func DefaultAISettings() AISettings {
-	return AISettings{Providers: []AIProvider{}, Context: AIContext{Keys: true, RecentQueries: true}, Masked: []string{}}
+	return AISettings{
+		Providers: []AIProvider{}, Context: AIContext{Keys: true, RecentQueries: true},
+		Masked: []string{}, MaskModes: map[string]MaskMode{},
+	}
 }
 
 // ErrBadProvider is returned for a provider that cannot be used as given.
@@ -105,6 +132,11 @@ func (s AISettings) Check() error {
 	for _, m := range s.Masked {
 		if strings.TrimSpace(m) == "" || len(m) > 200 {
 			return fmt.Errorf("masked column %q: %w", m, ErrBadProvider)
+		}
+	}
+	for col, mode := range s.MaskModes {
+		if !slices.Contains(s.Masked, col) || !slices.Contains([]MaskMode{MaskFake, MaskStars, MaskType}, mode) {
+			return fmt.Errorf("mask %q for %q: %w", mode, col, ErrBadProvider)
 		}
 	}
 	return nil
@@ -153,6 +185,9 @@ func (f *AIFile) Load() (AISettings, error) {
 	}
 	if s.Masked == nil {
 		s.Masked = []string{}
+	}
+	if s.MaskModes == nil {
+		s.MaskModes = map[string]MaskMode{}
 	}
 	return s, nil
 }

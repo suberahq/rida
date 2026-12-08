@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -59,12 +60,13 @@ func TestResultForModel(t *testing.T) {
 	cols := []driver.Column{{Name: "id", Type: "int8"}, {Name: "email", Type: "text"}, {Name: "note", Type: "text"}}
 	rows := [][]*string{{v("1"), v("a@x.io"), nil}, {v("2"), v("b@x.io"), v(strings.Repeat("z", 300))}}
 
-	got := resultForModel(cols, rows, true, true, []string{"public.customers.email"})
-	if !strings.Contains(got, "2 rows (more not read)") || !strings.Contains(got, "1 | [masked] | NULL") ||
+	m := newMasker()
+	got := resultForModel(cols, rows, true, true, []maskRule{{column: "public.customers.email", mode: store.MaskFake}}, m)
+	if !strings.Contains(got, "2 rows (more not read)") || !regexp.MustCompile(`1 \| user_[0-9a-f]{4}@masked\.example \| NULL`).MatchString(got) ||
 		strings.Contains(got, "a@x.io") || strings.Contains(got, strings.Repeat("z", 201)) {
 		t.Errorf("shared:\n%s", got)
 	}
-	got = resultForModel(cols, rows, false, false, nil)
+	got = resultForModel(cols, rows, false, false, nil, m)
 	if strings.Contains(got, "a@x.io") || !strings.Contains(got, "not shared") || !strings.Contains(got, "email text") {
 		t.Errorf("not shared:\n%s", got)
 	}
@@ -219,7 +221,7 @@ func TestAskEndToEnd(t *testing.T) {
 	if !strings.Contains(results["2"].Content, "email text not null") || !strings.Contains(results["2"].Content, "primary key") {
 		t.Errorf("describe: %s", results["2"].Content)
 	}
-	if c := results["3"].Content; !strings.Contains(c, "1 | [masked] | 5") || strings.Contains(c, "ann@x.io") {
+	if c := results["3"].Content; !regexp.MustCompile(`1 \| user_[0-9a-f]{4}@masked\.example \| 5`).MatchString(c) || strings.Contains(c, "ann@x.io") {
 		t.Errorf("rows the model saw: %s", c)
 	}
 	if !results["4"].IsError {
@@ -240,5 +242,57 @@ func TestAskEndToEnd(t *testing.T) {
 	}
 	if sent, ok := ask.LastSent(); !ok || sent.RowValues != "Rows it read, masked columns replaced" || !strings.Contains(sent.Text, "[run_readonly result]") {
 		t.Errorf("last sent %+v", sent)
+	}
+
+	// A mask can be checked on a real value before it is saved.
+	sample, err := ask.SampleMask(ctx, sess.ID, "ask_people.email", store.MaskFake)
+	if err != nil || sample.Column != "public.ask_people.email" || sample.Real == nil || *sample.Real != "ann@x.io" && *sample.Real != "bo@x.io" ||
+		!strings.HasSuffix(sample.Masked, "@masked.example") {
+		t.Errorf("sample %+v %v", sample, err)
+	}
+	if s, _ := ask.SampleMask(ctx, sess.ID, "public.ask_people.email", store.MaskStars); s.Masked != "****" {
+		t.Errorf("stars %+v", s)
+	}
+	if _, err := ask.SampleMask(ctx, sess.ID, "ask_people.nope", store.MaskFake); err == nil {
+		t.Error("a missing column gave no error")
+	}
+	if _, err := ask.SampleMask(ctx, sess.ID, "email", store.MaskFake); err == nil {
+		t.Error("a bare column gave no error")
+	}
+}
+
+func TestMasker(t *testing.T) {
+	m, other := newMasker(), newMasker()
+	a := m.Mask("m.tamm@example.com", "customers.email", "text", store.MaskFake)
+	if a != m.Mask("m.tamm@example.com", "customers.email", "text", store.MaskFake) || !strings.HasSuffix(a, "@masked.example") {
+		t.Errorf("fake email %q is not stable", a)
+	}
+	if a == other.Mask("m.tamm@example.com", "customers.email", "text", store.MaskFake) {
+		t.Error("two runs gave the same fake")
+	}
+	if p := m.Mask("+372 5123 4567", "phone", "text", store.MaskFake); len(p) != len("+372 5123 4567") || p[:1] != "+" || p[4] != ' ' {
+		t.Errorf("phone %q lost its shape", p)
+	}
+	if n := m.Mask("Mari Tamm", "customers.name", "text", store.MaskFake); !strings.HasPrefix(n, "name_") || strings.Contains(n, "Mari") {
+		t.Errorf("name %q", n)
+	}
+	if m.Mask("x", "c", "text", store.MaskStars) != "****" || m.Mask("x", "c", "int8", store.MaskType) != "<int8>" {
+		t.Error("stars or type")
+	}
+}
+
+func TestSuggestMasks(t *testing.T) {
+	objs := []driver.Object{{Name: "customers", Kind: driver.KindTable}, {Name: "products", Kind: driver.KindTable}, {Name: "v", Kind: driver.KindView}}
+	cols := map[string][]driver.TableColumn{
+		"customers": {{Name: "id"}, {Name: "email"}, {Name: "name"}, {Name: "phone_number"}, {Name: "created_at"}},
+		"products":  {{Name: "name"}, {Name: "sku"}},
+	}
+	got := suggestMasks(context.Background(), objs, func(o driver.Object) ([]driver.TableColumn, error) { return cols[o.Name], nil }, []string{"customers.email"})
+	names := []string{}
+	for _, g := range got {
+		names = append(names, g.Column)
+	}
+	if strings.Join(names, ",") != "customers.name,customers.phone_number" {
+		t.Errorf("suggested %v", names)
 	}
 }

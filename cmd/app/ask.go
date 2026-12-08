@@ -111,7 +111,7 @@ type chat struct {
 	client   ai.Client
 	provider store.AIProvider
 	rows     bool // row values may go to the model
-	masked   []string
+	masks    []maskRule
 	keys     bool
 	recent   []string
 	tables   []string // described so far, for Context
@@ -128,6 +128,7 @@ type AskService struct {
 	history   *historyRecorder
 	emit      func(ChatState)
 	log       *slog.Logger
+	masker    *masker
 	mu        sync.Mutex
 	chats     map[string]*chat
 	lastSent  *SentRequest
@@ -137,7 +138,7 @@ type AskService struct {
 func newAskService(mgr *core.Manager, aiSvc *AIService, history *historyRecorder, emit func(ChatState), log *slog.Logger) *AskService {
 	n := 0
 	return &AskService{
-		mgr: mgr, ai: aiSvc, history: history, emit: emit, log: log, chats: map[string]*chat{},
+		mgr: mgr, ai: aiSvc, history: history, emit: emit, log: log, chats: map[string]*chat{}, masker: newMasker(),
 		newChatID: func() string { n++; return fmt.Sprintf("chat-%d-%d", time.Now().UnixNano(), n) },
 	}
 }
@@ -167,9 +168,9 @@ func (s *AskService) Start(sessionID string) (ChatState, error) {
 	}
 	c := &chat{
 		client: client, provider: p,
-		rows:   local || settings.Context.RowsToCloud,
-		masked: settings.Masked,
-		keys:   settings.Context.Keys,
+		rows:  local || settings.Context.RowsToCloud,
+		masks: maskRules(settings),
+		keys:  settings.Context.Keys,
 	}
 	if settings.Context.RecentQueries {
 		c.recent = s.history.recentSQL(sessionID, 5)
@@ -270,6 +271,94 @@ func (s *AskService) LastSent() (SentRequest, bool) {
 	return *s.lastSent, true
 }
 
+// MaskSample is one value of a column and what a model would see of it.
+type MaskSample struct {
+	// Column is the column found, as "schema.table.column".
+	Column string `json:"column"`
+	Type   string `json:"type"`
+	// Real is a value read from the column, or nil when it has none.
+	Real   *string `json:"real"`
+	Masked string  `json:"masked"`
+}
+
+// maxSampleChars bounds the sample shown.
+const maxSampleChars = 200
+
+// SampleMask reads one value of column, named as in settings ("col",
+// "table.col" or "schema.table.col"), in a read-only transaction, and
+// masks it with mode, so the mask can be checked before it is saved.
+func (s *AskService) SampleMask(ctx context.Context, sessionID, column string, mode store.MaskMode) (MaskSample, error) {
+	parts := strings.Split(strings.TrimSpace(column), ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return MaskSample{}, errors.New("name the column as table.column")
+	}
+	col, table, schema := parts[len(parts)-1], parts[len(parts)-2], ""
+	if len(parts) == 3 {
+		schema = parts[0]
+	}
+	objs, err := s.mgr.Objects(ctx, sessionID)
+	if err != nil {
+		return MaskSample{}, err
+	}
+	for _, o := range objs {
+		if o.Kind != driver.KindTable && o.Kind != driver.KindView || !strings.EqualFold(o.Name, table) ||
+			schema != "" && !strings.EqualFold(o.Schema, schema) {
+			continue
+		}
+		cols, err := s.mgr.Columns(ctx, sessionID, o)
+		if err != nil {
+			return MaskSample{}, err
+		}
+		for _, c := range cols {
+			if !strings.EqualFold(c.Name, col) {
+				continue
+			}
+			out := MaskSample{Column: o.Schema + "." + o.Name + "." + c.Name, Type: c.Type}
+			sql, args, err := s.mgr.SelectSQL(sessionID, driver.Select{
+				Schema: o.Schema, Name: o.Name, Columns: []string{c.Name},
+				Filters: []driver.Filter{{Column: c.Name, Op: driver.OpNotNull}}, Limit: 1,
+			})
+			if err != nil {
+				return MaskSample{}, err
+			}
+			if len(args) > 0 {
+				return MaskSample{}, errors.New("sample needs no parameters")
+			}
+			_, rows, _, err := s.mgr.QueryReadOnly(ctx, sessionID, sql, 1, readTimeout)
+			if err != nil {
+				return MaskSample{}, err
+			}
+			if len(rows) > 0 && len(rows[0]) > 0 && rows[0][0] != nil {
+				v := *rows[0][0]
+				if len(v) > maxSampleChars {
+					v = v[:maxSampleChars] + "…"
+				}
+				out.Real = &v
+				out.Masked = s.masker.Mask(*rows[0][0], column, c.Type, mode)
+			}
+			return out, nil
+		}
+		return MaskSample{}, fmt.Errorf("%s has no column %s", o.Name, col)
+	}
+	return MaskSample{}, fmt.Errorf("no table %s", table)
+}
+
+// SuggestMasks lists the session's columns that look personal or secret
+// and are not masked yet.
+func (s *AskService) SuggestMasks(ctx context.Context, sessionID string) ([]MaskSuggestion, error) {
+	settings, err := s.ai.file.Load()
+	if err != nil {
+		return nil, err
+	}
+	objs, err := s.mgr.Objects(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return suggestMasks(ctx, objs, func(o driver.Object) ([]driver.TableColumn, error) {
+		return s.mgr.Columns(ctx, sessionID, o)
+	}, settings.Masked), nil
+}
+
 // preamble goes before the user's first message, and names the open table.
 func (c *chat) preamble(focus string) string {
 	var b strings.Builder
@@ -293,7 +382,7 @@ func (c *chat) contextLine() string {
 	what := "schema only"
 	if c.rows {
 		what = "schema and rows it reads"
-		if len(c.masked) > 0 {
+		if len(c.masks) > 0 {
 			what += ", masked columns hidden"
 		}
 	}
@@ -464,7 +553,7 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 			it.State, it.Detail = AskStepDone, fmt.Sprintf("%s · %d ms", count, ms)
 			it.Columns, it.Rows = names, rows[:min(len(rows), rowsForUser)]
 		})
-		return ai.ToolResult{CallID: call.ID, Content: resultForModel(cols, rows, truncated, c.rows, c.masked)}
+		return ai.ToolResult{CallID: call.ID, Content: resultForModel(cols, rows, truncated, c.rows, c.masks, s.masker)}
 
 	case "propose_change":
 		var in struct {
@@ -635,21 +724,9 @@ func plannable(sql string) error {
 	return nil
 }
 
-// maskedColumn reports whether a result column is masked: masks name a
-// column with or without its table and schema.
-func maskedColumn(name string, masked []string) bool {
-	for _, m := range masked {
-		parts := strings.Split(m, ".")
-		if strings.EqualFold(strings.TrimSpace(parts[len(parts)-1]), name) {
-			return true
-		}
-	}
-	return false
-}
-
 // resultForModel is a query result as the model sees it: rows only when
 // allowed, masked columns replaced, long values cut.
-func resultForModel(cols []driver.Column, rows [][]*string, truncated, allowed bool, masked []string) string {
+func resultForModel(cols []driver.Column, rows [][]*string, truncated, allowed bool, masks []maskRule, m *masker) string {
 	var b strings.Builder
 	names := make([]string, len(cols))
 	for i, c := range cols {
@@ -664,18 +741,20 @@ func resultForModel(cols []driver.Column, rows [][]*string, truncated, allowed b
 		b.WriteString("Row values are not shared with this model; the user sees them in Rida.")
 		return b.String()
 	}
-	hide := make([]bool, len(cols))
+	rule := make([]*maskRule, len(cols))
 	for i, c := range cols {
-		hide[i] = maskedColumn(c.Name, masked)
+		if r, ok := ruleFor(c.Name, masks); ok {
+			rule[i] = &r
+		}
 	}
 	for _, row := range rows[:min(len(rows), rowsForModel)] {
 		cells := make([]string, len(row))
 		for i, v := range row {
 			switch {
-			case hide[i]:
-				cells[i] = "[masked]"
 			case v == nil:
 				cells[i] = "NULL"
+			case rule[i] != nil:
+				cells[i] = m.Mask(*v, rule[i].column, cols[i].Type, rule[i].mode)
 			case len(*v) > maxCellForModel:
 				cells[i] = (*v)[:maxCellForModel] + "…"
 			default:
@@ -741,7 +820,7 @@ func (s *AskService) recordSent(c *chat, req ai.Request) {
 	rowValues := "None sent"
 	if c.rows && results > 0 {
 		rowValues = "Rows it read"
-		if len(c.masked) > 0 {
+		if len(c.masks) > 0 {
 			rowValues += ", masked columns replaced"
 		}
 	}

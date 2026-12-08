@@ -5253,12 +5253,39 @@ button.ask-step-head:hover {
 .mask-chip button:hover {
   color: inherit;
 }
-.mask-add {
+.test-card {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
 }
-.mask-add .input {
-  flex: 1;
+.mask-card > .btn {
+  align-self: flex-start;
+}
+.mask-chip-name {
+  color: inherit !important;
+  padding: 0 !important;
+}
+.mask-preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--chrome-2);
+}
+.mask-preview > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mask-preview .m {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .provider-dialog {
   flex-direction: column;

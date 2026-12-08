@@ -19,6 +19,8 @@ import type {
   AISettingsView,
   ChatItem,
   ChatState,
+  MaskSample,
+  MaskSuggestion,
   SentRequest,
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import { AskStepState, ChatItemKind } from "../bindings/github.com/suberahq/rida/cmd/app/models";
@@ -108,6 +110,7 @@ import type {
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import {
   AIKind,
+  MaskMode,
   Accent,
   Density,
   Environment,
@@ -495,6 +498,10 @@ export const api = {
       const [r, ok] = await AskSvc.LastSent();
       return ok ? { ...r, parts: r.parts ?? [] } : null;
     },
+    /** Columns that look personal or secret and are not masked yet. */
+    suggestMasks: async (sessionId: string) => (await AskSvc.SuggestMasks(sessionId)) ?? [],
+    /** Reads one value of a column, read-only, and masks it as a model would see it. */
+    sampleMask: (sessionId: string, column: string, mode: MaskMode) => AskSvc.SampleMask(sessionId, column, mode),
   },
   history: {
     /** Every recorded statement, newest first. */
@@ -606,16 +613,22 @@ export function onTestProgress(l: (testId: string, steps: TestStep[]) => void): 
 
 export type ChatItemData = Omit<ChatItem, "columns" | "rows"> & { columns: string[]; rows: (string | null)[][] };
 export type ChatStateData = Omit<ChatState, "items"> & { items: ChatItemData[] };
-export type AISettingsData = Omit<AISettingsView, "providers" | "masked"> & {
+export type AISettingsData = Omit<AISettingsView, "providers" | "masked" | "maskModes"> & {
   providers: AIProviderView[];
   masked: string[];
+  maskModes: Record<string, MaskMode>;
 };
 export type SentRequestData = Omit<SentRequest, "parts"> & { parts: NonNullable<SentRequest["parts"]> };
-export type { AIProvider, AIProviderView, AISettings };
-export { AIKind, AskStepState, ChatItemKind };
+export type { AIProvider, AIProviderView, AISettings, MaskSample, MaskSuggestion };
+export { AIKind, AskStepState, ChatItemKind, MaskMode };
 
 function aiSettings(s: AISettingsView): AISettingsData {
-  return { ...s, providers: s.providers ?? [], masked: s.masked ?? [] };
+  return {
+    ...s,
+    providers: s.providers ?? [],
+    masked: s.masked ?? [],
+    maskModes: Object.fromEntries(Object.entries(s.maskModes ?? {}).filter(([, m]) => m)) as Record<string, MaskMode>,
+  };
 }
 
 function chatState(c: ChatState): ChatStateData {

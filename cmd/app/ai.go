@@ -80,6 +80,13 @@ func (s *AIService) Save(next store.AISettings) (AISettingsView, error) {
 		}
 	}
 	next.Masked = masked
+	modes := map[string]store.MaskMode{}
+	for col, mode := range next.MaskModes {
+		if contains(masked, col) && mode != store.MaskFake {
+			modes[col] = mode
+		}
+	}
+	next.MaskModes = modes
 	if err := s.file.Save(next); err != nil {
 		return AISettingsView{}, err
 	}
