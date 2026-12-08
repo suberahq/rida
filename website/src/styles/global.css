@@ -574,6 +574,123 @@ h1 {
   color: var(--ink);
 }
 
+/* Download */
+.btn svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.download {
+  padding: 110px 0 20px;
+}
+
+.download-head {
+  max-width: 720px;
+  margin: 0 auto 48px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+}
+
+.download-head h2 {
+  font-size: clamp(30px, 4vw, 44px);
+  font-weight: 700;
+}
+
+.download-head .eyebrow {
+  margin-bottom: 0;
+}
+
+.downloads {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+
+.download-card {
+  position: relative;
+  padding: 30px 28px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.download-card .btn {
+  margin-top: 14px;
+  align-self: stretch;
+}
+
+.download-card.mine {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+
+.mine-label {
+  display: none;
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-dark);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.download-card.mine .mine-label {
+  display: block;
+}
+
+.os-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: var(--blue-soft);
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+}
+
+.os-icon svg {
+  width: 24px;
+  height: 24px;
+  fill: var(--blue);
+}
+
+.download-card h3 {
+  font-size: 21px;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.also {
+  font-size: 14.5px;
+  color: var(--muted);
+  align-self: center;
+}
+
+.download-foot {
+  margin-top: 28px;
+  text-align: center;
+  font-size: 15px;
+  color: var(--muted);
+}
+
 /* Get started */
 .start {
   display: grid;
@@ -699,6 +816,7 @@ h1 {
   .lede {
     font-size: 18px;
   }
+  .downloads,
   .ask-grid,
   .ask-grid.flip,
   .feature,

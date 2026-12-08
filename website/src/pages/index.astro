@@ -17,7 +17,7 @@ import activity from "../../../docs/screenshots/activity.png";
 import importShot from "../../../docs/screenshots/import.png";
 import masking from "../../../docs/screenshots/column-masking.png";
 
-const repo = "https://github.com/suberahq/rida";
+import { allReleases, checksums, downloads, releasePage, repo, version } from "../release";
 const year = new Date().getFullYear();
 ---
 
@@ -35,7 +35,7 @@ const year = new Date().getFullYear();
         <a href="#ask">Ask Rida</a>
         <a href="#features">Features</a>
         <a href="#safety">Safety</a>
-        <a href="#start">Get started</a>
+        <a href="#download">Download</a>
       </nav>
       <a class="btn small" href={repo}>GitHub</a>
     </div>
@@ -52,10 +52,15 @@ const year = new Date().getFullYear();
           saw it and said yes.
         </p>
         <div class="cta">
-          <a class="btn primary" href="#start">Get started</a>
+          <a class="btn primary" href="#download" id="hero-download">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
+            <span>Download Rida</span>
+          </a>
           <a class="btn" href={repo}>View the code on GitHub</a>
         </div>
-        <p class="fine">Free under the Apache 2.0 license. No account, no telemetry.</p>
+        <p class="fine">
+          Version {version} for macOS, Windows and Linux. Free under the Apache 2.0 license. No account, no telemetry.
+        </p>
       </div>
       <div class="wrap">
         <figure class="shot hero-shot">
@@ -337,20 +342,81 @@ const year = new Date().getFullYear();
       </div>
     </section>
 
+    <section class="download" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <div class="download-head">
+          <p class="eyebrow">Download</p>
+          <h2 id="download-title">Get Rida {version}</h2>
+          <p class="lede">
+            Install it, connect to PostgreSQL with a <code>postgres://</code> URL or the connection form, and open your
+            first table. Rida is early: PostgreSQL is the only database it works with today.
+          </p>
+        </div>
+        <div class="downloads">
+          {
+            downloads.map((d) => (
+              <article class="download-card" data-platform={d.platform}>
+                <span class="os-icon" aria-hidden="true">
+                  {d.platform === "macos" && (
+                    <svg viewBox="0 0 24 24">
+                      <path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.9-.9-3.1-.8-1.6 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.2.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3.1.7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.5 1.3-2.6-.1 0-2.5-1-2.5-3.7zM14.1 5.8c.6-.8 1.1-1.8 1-2.8-.9 0-2 .6-2.7 1.4-.6.7-1.1 1.7-1 2.7 1 .1 2-.5 2.7-1.3z" />
+                    </svg>
+                  )}
+                  {d.platform === "windows" && (
+                    <svg viewBox="0 0 24 24">
+                      <path d="M3 5.5l7.4-1v7.1H3zM11.3 4.4L21 3v8.6h-9.7zM3 12.5h7.4v7.1L3 18.5zM11.3 12.5H21V21l-9.7-1.4z" />
+                    </svg>
+                  )}
+                  {d.platform === "linux" && (
+                    <svg viewBox="0 0 24 24">
+                      <path d="M12 2.5c-2.2 0-3.4 1.8-3.4 4.4 0 1.2.2 2-.6 3.2-1 1.4-2.6 3.6-2.6 6 0 .6.1 1.1.3 1.6-.8.4-1.6.9-1.6 1.6 0 1 1.6 1.2 3 1.7 1.3.5 2 .9 2.9.9.8 0 1.3-.5 1.6-1h.8c.3.5.8 1 1.6 1 .9 0 1.6-.4 2.9-.9 1.4-.5 3-.7 3-1.7 0-.7-.8-1.2-1.6-1.6.2-.5.3-1 .3-1.6 0-2.4-1.6-4.6-2.6-6-.8-1.2-.6-2-.6-3.2 0-2.6-1.2-4.4-3.4-4.4zm-1.6 4c.5 0 .8.5.8 1.1 0 .6-.3 1-.8 1s-.8-.4-.8-1c0-.6.3-1.1.8-1.1zm3.2 0c.5 0 .8.5.8 1.1 0 .6-.3 1-.8 1s-.8-.4-.8-1c0-.6.3-1.1.8-1.1zM12 9.4c.8 0 2 .5 2 .9 0 .5-1.2 1.1-2 1.1s-2-.6-2-1.1c0-.4 1.2-.9 2-.9z" />
+                    </svg>
+                  )}
+                </span>
+                <h3>{d.name}</h3>
+                <p class="muted">{d.detail}</p>
+                <span class="mine-label">For this computer</span>
+                <a class="btn primary" href={d.primary.href}>
+                  {d.primary.label}
+                </a>
+                {d.more.length > 0 && (
+                  <p class="also">
+                    Also as{" "}
+                    {d.more.map((m, i) => (
+                      <>
+                        {i > 0 && (i === d.more.length - 1 ? " or " : ", ")}
+                        <a href={m.href}>{m.label}</a>
+                      </>
+                    ))}
+                  </p>
+                )}
+              </article>
+            ))
+          }
+        </div>
+        <p class="download-foot">
+          <a href={releasePage}>Release notes and every file</a>
+          {" · "}
+          <a href={checksums}>SHA256 checksums</a>
+          {" · "}
+          <a href={allReleases}>Earlier versions</a>
+        </p>
+      </div>
+    </section>
+
     <section class="start wrap" id="start" aria-labelledby="start-title">
       <div>
-        <p class="eyebrow">Get started</p>
-        <h2 id="start-title">Build it, connect, and open your first table</h2>
+        <p class="eyebrow">Build from source</p>
+        <h2 id="start-title">Or build it yourself</h2>
         <p>
-          Rida is early and works with PostgreSQL today. Build it from source with Go, Node.js, Docker, GNU Make and the
-          Wails v3 CLI. <code>make package</code> makes an installer for your system: a <code>.dmg</code>, an AppImage,
-          <code>.deb</code> or <code>.rpm</code>, or a Windows installer.
+          You need Go, Node.js, Docker, GNU Make and the Wails v3 CLI. <code>make package</code> makes an installer for
+          your system: a <code>.dmg</code>, an AppImage, <code>.deb</code> or <code>.rpm</code>, or a Windows
+          installer.
         </p>
         <p>
           <code>make db-up</code> starts PostgreSQL in Docker with a million-row table to try it on.
         </p>
         <div class="cta">
-          <a class="btn primary" href={repo}>Get Rida on GitHub</a>
           <a class="btn" href={`${repo}#getting-started`}>Read the full guide</a>
         </div>
       </div>
@@ -381,3 +447,27 @@ const year = new Date().getFullYear();
     </div>
   </footer>
 </Layout>
+
+<script>
+  // Offers this computer's download first. Without the script the button
+  // goes to the download section, which lists them all.
+  const ua = navigator.userAgent;
+  const platform = /Mac/.test(ua) && !/iPhone|iPad/.test(ua)
+    ? "macos"
+    : /Windows/.test(ua)
+      ? "windows"
+      : /Linux/.test(ua) && !/Android/.test(ua)
+        ? "linux"
+        : null;
+  const card = platform && document.querySelector<HTMLElement>(`.download-card[data-platform="${platform}"]`);
+  if (card) {
+    card.classList.add("mine");
+    const link = card.querySelector<HTMLAnchorElement>("a.btn.primary");
+    const hero = document.getElementById("hero-download");
+    const label = hero?.querySelector("span");
+    if (link && hero && label) {
+      hero.setAttribute("href", link.href);
+      label.textContent = `Download for ${card.querySelector("h3")?.textContent}`;
+    }
+  }
+</script>
