@@ -20,6 +20,7 @@ import (
 // file so a folder of them works with git, like saved queries:
 //
 //	name: Shop overview
+//	connection: shop-prod
 //	refresh: 5m
 //	params:
 //	  days: "30"
@@ -37,6 +38,9 @@ type Board struct {
 	// Path is the file name in the folder of boards: "shop-overview.yaml".
 	Path string `json:"path" yaml:"-"`
 	Name string `json:"name" yaml:"name"`
+	// Connection is the connection the board is for, by name; empty in a
+	// file written before boards were tied to one.
+	Connection string `json:"connection" yaml:"connection,omitempty"`
 	// RefreshMinutes is how often the tiles run again while the board is
 	// shown; 0 is never.
 	RefreshMinutes int `json:"refreshMinutes" yaml:"-"`
@@ -114,8 +118,11 @@ const maxTiles = 60
 
 // BoardInfo is a board in the folder, without its tiles.
 type BoardInfo struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	Connection string `json:"connection"`
+	// Queries are the saved queries its tiles show.
+	Queries []string `json:"-"`
 	// Error says why the file could not be read; such a board is listed so
 	// it can be fixed.
 	Error string `json:"error"`
@@ -161,7 +168,10 @@ func (b *Boards) List() ([]BoardInfo, error) {
 		if board, err := b.Load(e.Name()); err != nil {
 			info.Error = err.Error()
 		} else {
-			info.Name = board.Name
+			info.Name, info.Connection = board.Name, board.Connection
+			for _, t := range board.Tiles {
+				info.Queries = append(info.Queries, t.Query)
+			}
 		}
 		out = append(out, info)
 	}
@@ -376,6 +386,34 @@ func (b *Boards) RenameQuery(from, to string) (int, error) {
 		if !changed {
 			continue
 		}
+		if _, err := b.Save(board); err != nil {
+			return n, fmt.Errorf("%s: %w", info.Path, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
+// RenameConnection ties the boards for the connection from to to instead,
+// and says how many changed.
+func (b *Boards) RenameConnection(from, to string) (int, error) {
+	if from == "" || to == "" || from == to {
+		return 0, nil
+	}
+	list, err := b.List()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, info := range list {
+		if info.Error != "" || !strings.EqualFold(info.Connection, from) {
+			continue
+		}
+		board, err := b.Load(info.Path)
+		if err != nil {
+			continue
+		}
+		board.Connection = to
 		if _, err := b.Save(board); err != nil {
 			return n, fmt.Errorf("%s: %w", info.Path, err)
 		}

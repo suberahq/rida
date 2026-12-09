@@ -1,8 +1,16 @@
 // Thin wrappers over the generated Wails bindings, plus the progress event
 // stream. Everything that crosses into Go goes through this file.
 import { Events } from "@wailsio/runtime";
+import type { BackupProgress as BackupProgressModel } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  Info as BackupInfoModel,
+  Meta as BackupMetaModel,
+  Options as BackupOptionsModel,
+} from "../bindings/github.com/suberahq/rida/internal/backup/models";
+import { Format, Stage, Verified } from "../bindings/github.com/suberahq/rida/internal/backup/models";
 import * as AISvc from "../bindings/github.com/suberahq/rida/cmd/app/aiservice";
 import * as AskSvc from "../bindings/github.com/suberahq/rida/cmd/app/askservice";
+import * as BackupSvc from "../bindings/github.com/suberahq/rida/cmd/app/backupservice";
 import * as BoardSvc from "../bindings/github.com/suberahq/rida/cmd/app/boardservice";
 import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
 import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
@@ -131,6 +139,7 @@ import type { Settings } from "../bindings/github.com/suberahq/rida/internal/sto
 import {
   AppCloseBlocked,
   AskChat,
+  BackupProgress as BackupProgressEvent,
   ConnectionTest,
   HistoryAdded,
   ImportDropped,
@@ -179,7 +188,12 @@ export type { TestStep };
 export type ConnTestData = Omit<ConnTest, "steps"> & { steps: TestStep[] };
 
 /** A saved query with its lists present. */
-export type SavedQueryData = Omit<SavedQuery, "tags" | "params"> & { tags: string[]; params: SavedParamData[] };
+/** A saved query; connection is the one its file names, empty for none. */
+export type SavedQueryData = Omit<SavedQuery, "tags" | "params" | "connection"> & {
+  tags: string[];
+  params: SavedParamData[];
+  connection?: string;
+};
 export type SavedParamData = Omit<SavedParam, "choices"> & { choices: string[] };
 export interface SavedQueries {
   /** Where the files are, as the user would write it: "~/rida/queries". */
@@ -226,6 +240,22 @@ export interface SchemaTable extends Omit<TableInfo, "columns" | "indexes"> {
 
 /** A row as display text; null is SQL NULL. */
 export type Row = (string | null)[];
+
+export type BackupInfo = Omit<BackupInfoModel, "meta"> & { meta: BackupMetaModel | null };
+export type BackupOptions = Omit<BackupOptionsModel, "tables" | "excludeData"> & {
+  tables: string[];
+  excludeData: string[];
+};
+export type { BackupPrep, BackupProgress } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+export { Format as BackupFormat, Stage as BackupStage, Verified as BackupVerified };
+
+/** Calls a backup progress listener; returns the unsubscribe. */
+export function onBackupProgress(l: (p: BackupProgressModel) => void): () => void {
+  return Events.On(BackupProgressEvent, (ev) => l(ev.data as BackupProgressModel));
+}
+
+/** The window's session, which saved queries and boards are listed for. */
+let scopeSession = "";
 
 export const api = {
   drivers: async () => (await Connections.Drivers()) ?? [],
@@ -488,14 +518,38 @@ export const api = {
   /** Starts sql with each :name in it sent as values[name]; null is NULL. */
   runParams: (sessionId: string, sql: string, values: Record<string, string | null>, types: Record<string, string>) =>
     Queries.RunParams(sessionId, sql, values, types),
+  /**
+   * Sets the window's session. Saved queries and boards are listed for its
+   * connection only, and new ones are tied to it.
+   */
+  useSession: (id: string) => {
+    scopeSession = id;
+  },
+  backup: {
+    /** Finds pg_dump and reads the database's name, version and size. */
+    prepare: (sessionId: string) => BackupSvc.Prepare(sessionId),
+    /** The backups in a folder, newest first. */
+    list: async (dir: string): Promise<BackupInfo[]> => (await BackupSvc.List(dir)) ?? [],
+    /** Free space where the folder is or would be; -1 when not known. */
+    free: (dir: string) => BackupSvc.Free(dir),
+    /** The command, without a password, to show and copy. */
+    command: (sessionId: string, o: BackupOptions) => BackupSvc.Command(sessionId, o),
+    /** Starts a backup; progress comes through onBackupProgress. */
+    start: (sessionId: string, o: BackupOptions) => BackupSvc.Start(sessionId, o),
+    cancel: (id: string) => BackupSvc.Cancel(id),
+    /** Asks for a folder; "" when cancelled. */
+    chooseFolder: (dir: string) => BackupSvc.ChooseFolder(dir),
+    reveal: (path: string) => BackupSvc.Reveal(path),
+  },
   boards: {
     list: async () => {
-      const l = await BoardSvc.List();
+      const l = await BoardSvc.List(scopeSession);
       return { dir: l.dir, boards: l.boards ?? [] };
     },
     get: async (path: string) => boardData(await BoardSvc.Get(path)),
     /** Writes a board, as a new file when its path is empty. */
-    save: async (b: BoardData) => boardData(await BoardSvc.Save(b)),
+    save: async (b: BoardData) =>
+      boardData(await BoardSvc.Save({ ...b, connection: b.connection ?? "" } as Board, scopeSession)),
     delete: (path: string) => BoardSvc.Delete(path),
     /** The parameters of the board's saved queries, each name once. */
     params: async (queries: string[]): Promise<TileParamData[]> =>
@@ -515,13 +569,14 @@ export const api = {
   },
   savedQueries: {
     list: async (): Promise<SavedQueries> => {
-      const l: SavedList = await SavedSvc.List();
+      const l: SavedList = await SavedSvc.List(scopeSession);
       return { dir: l.dir, folders: l.folders ?? [], queries: (l.queries ?? []).map(savedData) };
     },
     /** Writes q, as a new file when oldPath is empty. */
-    save: async (q: SavedQueryData, oldPath: string) => savedData(await SavedSvc.Save(q as SavedQuery, oldPath)),
+    save: async (q: SavedQueryData, oldPath: string) =>
+      savedData(await SavedSvc.Save({ ...q, connection: q.connection ?? "" } as SavedQuery, oldPath, scopeSession)),
     import: async (fileName: string, text: string, folder: string) =>
-      savedData(await SavedSvc.Import(fileName, text, folder)),
+      savedData(await SavedSvc.Import(fileName, text, folder, scopeSession)),
     remove: (path: string) => SavedSvc.Delete(path),
     newFolder: (folder: string) => SavedSvc.NewFolder(folder),
     setFavorite: (path: string, on: boolean) => SavedSvc.SetFavorite(path, on),
@@ -675,7 +730,11 @@ export type AISettingsData = Omit<AISettingsView, "providers" | "masked" | "mask
   masked: string[];
   maskModes: Record<string, MaskMode>;
 };
-export type BoardData = Omit<Board, "params" | "tiles"> & { params: Record<string, string>; tiles: BoardTile[] };
+export type BoardData = Omit<Board, "params" | "tiles" | "connection"> & {
+  params: Record<string, string>;
+  tiles: BoardTile[];
+  connection?: string;
+};
 export type TileParamData = Omit<TileParam, "choices"> & { choices: string[] };
 export type TileResultData = Omit<TileResult, "params" | "columns" | "rows"> & {
   params: TileParamData[];

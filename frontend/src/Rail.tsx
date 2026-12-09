@@ -1,7 +1,8 @@
 import { WolfMark } from "./Welcome";
 
 /** The sections of the app the rail switches between, as in the design. */
-export type Section = "tables" | "query" | "saved" | "boards" | "schema" | "history" | "logs" | "activity" | "settings";
+export type Section =
+  "tables" | "query" | "saved" | "boards" | "schema" | "history" | "logs" | "activity" | "settings" | "backup";
 
 const ICONS: Record<Section, React.ReactNode> = {
   tables: (
@@ -35,6 +36,12 @@ const ICONS: Record<Section, React.ReactNode> = {
   ),
   logs: <path d="M5 7h14M5 12h14M5 17h9" />,
   activity: <path d="M3 12h4l2-6 4 12 2-6h6" />,
+  backup: (
+    <>
+      <rect x="3" y="4" width="18" height="5" rx="1.5" />
+      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+    </>
+  ),
   settings: (
     <>
       <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
@@ -44,7 +51,8 @@ const ICONS: Record<Section, React.ReactNode> = {
   ),
 };
 
-export const SECTIONS: { section: Section; label: string; title: string }[] = [
+/** Sections on the rail; the rest open from the command bar and menus. */
+export const SECTIONS: { section: Section; label: string; title: string; rail?: false }[] = [
   { section: "tables", label: "Tables", title: "Browse tables and views" },
   { section: "query", label: "Query", title: "Write and run SQL" },
   { section: "saved", label: "Saved", title: "Saved queries" },
@@ -66,6 +74,7 @@ export const SECTIONS: { section: Section; label: string; title: string }[] = [
     title: "The server's sessions, what they hold and wait for",
   },
   { section: "settings", label: "Settings", title: "Settings (⌘ ,)" },
+  { section: "backup", label: "Backup", title: "Back up this database with pg_dump", rail: false },
 ];
 
 /** The dark rail down the left edge: the mark, then one button per section. */
@@ -75,7 +84,7 @@ export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Se
       <span className="rail-mark">
         <WolfMark size={34} />
       </span>
-      {SECTIONS.map((s) => (
+      {SECTIONS.filter((s) => s.rail !== false).map((s) => (
         <button
           key={s.section}
           className={`rail-button${s.section === current ? " on" : ""}`}

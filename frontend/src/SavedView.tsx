@@ -17,6 +17,7 @@ import {
 } from "./saved";
 import { fmtMs, MOD } from "./TabView";
 import { StatePanel } from "./States";
+import { AddToBoard } from "./BoardsView";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -38,6 +39,7 @@ interface Props {
   select: { path: string; n: number } | null;
   /** A new value focuses the search box. */
   focusSearch: number;
+  onToast: (msg: string) => void;
 }
 
 /**
@@ -332,6 +334,7 @@ export function SavedView(props: Props) {
               onRun={(v) => props.onRun(current, v)}
               onExplain={(v) => props.onExplain(current, v)}
               onOpenInEditor={(v) => props.onOpenInEditor(current, v)}
+              onToast={props.onToast}
             />
           ) : (
             <aside className="row-details saved-details" aria-label="Selected saved query">
@@ -426,6 +429,7 @@ function SavedDetails({
   onRun,
   onExplain,
   onOpenInEditor,
+  onToast,
 }: {
   q: SavedQueryData;
   now: Date;
@@ -436,6 +440,7 @@ function SavedDetails({
   onRun: (values: Record<string, string>) => void;
   onExplain: (values: Record<string, string>) => void;
   onOpenInEditor: (values: Record<string, string>) => void;
+  onToast: (msg: string) => void;
 }) {
   const [values, setValues] = useState(() => initialValues(q.params));
   const run = q.lastRun;
@@ -503,6 +508,7 @@ function SavedDetails({
           <button className="btn" disabled={busy} onClick={() => onExplain(values)}>
             Explain
           </button>
+          <AddToBoard query={q.path} onToast={onToast} />
         </div>
         <div className="muted">
           Runs on {connection}
@@ -522,6 +528,8 @@ function SavedDetails({
         <dl className="history-facts">
           <dt>Path</dt>
           <dd className="m">{q.path}</dd>
+          <dt>For</dt>
+          <dd>{q.connection || "Any connection"}</dd>
           <dt>Changed</dt>
           <dd>{fmtLastRun(q.changed, now).replace("Never run", "")}</dd>
         </dl>

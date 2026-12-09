@@ -407,7 +407,7 @@ func TestAskSavedQueries(t *testing.T) {
 	}
 	svc := &SavedService{s: saved, boards: boards}
 	q.Folder = "kept"
-	moved, err := svc.Save(q, q.Path)
+	moved, err := svc.Save(q, q.Path, "")
 	if err != nil || moved.Path != "kept/recent-series.sql" {
 		t.Fatalf("moved %+v %v", moved, err)
 	}

@@ -20,6 +20,7 @@ import { LogsView } from "./LogsView";
 import { ActivityView } from "./ActivityView";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
+import { BackupView } from "./BackupView";
 import { ObjectsView } from "./ObjectsView";
 import { ObjectsSidebar } from "./ObjectsSidebar";
 import { Rail, type Section } from "./Rail";
@@ -57,6 +58,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   { session, label, environment = "", connectionId = "", onDisconnect, showObjects = true },
   handle,
 ) {
+  // Set during render, so the panels' first reads are already scoped.
+  api.useSession(session.id);
   const [tabs, setTabs] = useState<TabSpec[]>(() => [
     {
       id: newTabId(),
@@ -167,7 +170,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   }, []);
   useEffect(() => {
     reloadSaved();
-  }, [reloadSaved]);
+  }, [reloadSaved, session.id]);
 
   useEffect(() => {
     if (!toast) return;
@@ -411,6 +414,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
           version={session.serverVersion}
           processId={session.processId}
           onDisconnect={onDisconnect}
+          onSection={show}
         />
         <CommandBar
           ref={commandBar}
@@ -688,6 +692,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 onOpenInEditor={(q, v) => openSaved(q, v, "edit")}
                 select={savedSelect}
                 focusSearch={savedSearch}
+                onToast={setToast}
               />
               <BoardsView
                 active={section === "boards"}
@@ -767,6 +772,14 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 onOpenSql={(sql) => newQuery(sql)}
               />
               <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
+              <BackupView
+                id="backup"
+                active={section === "backup"}
+                session={session}
+                environment={environment}
+                objects={objects}
+                onToast={setToast}
+              />
               <SettingsView
                 id="settings"
                 active={section === "settings"}
@@ -857,12 +870,14 @@ function ConnectionMenu({
   version,
   processId,
   onDisconnect,
+  onSection,
 }: {
   label: string;
   environment: Environment | "";
   version: string;
   processId: number;
   onDisconnect: () => void;
+  onSection: (s: Section) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -890,6 +905,15 @@ function ConnectionMenu({
           <div className="muted">
             {environment ? `${envLabel(environment)} · ` : ""}server process {processId}
           </div>
+          <button
+            className="btn"
+            onClick={() => {
+              setOpen(false);
+              onSection("backup");
+            }}
+          >
+            Back up…
+          </button>
           <button className="btn" onClick={onDisconnect}>
             Disconnect and choose another
           </button>

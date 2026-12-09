@@ -25,6 +25,7 @@ func init() {
 	application.RegisterEvent[int](EventCloseBlocked)
 	application.RegisterEvent[ChatState](EventAskChat)
 	application.RegisterEvent[bool](EventFullscreen)
+	application.RegisterEvent[BackupProgress](EventBackupProgress)
 }
 
 // EventFullscreen tells the page the window went full screen (true) or
@@ -118,12 +119,12 @@ func main() {
 		Description: "AI-native database client",
 		Services: []application.Service{
 			application.NewService(&ConnectionService{
-				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder,
+				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder, saved: saved, boards: boards,
 				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
 			}),
 			application.NewService(&QueryService{mgr: mgr, history: recorder}),
 			application.NewService(&HistoryService{h: history, commits: commits}),
-			application.NewService(&SavedService{s: saved, boards: boards}),
+			application.NewService(&SavedService{s: saved, boards: boards, history: recorder}),
 			application.NewService(&BoardService{boards: boards, saved: saved, mgr: mgr, history: recorder}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),
 			application.NewService(imports),
@@ -132,6 +133,10 @@ func main() {
 			application.NewService(aiSettings),
 			application.NewService(ask),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
+			application.NewService(&BackupService{
+				mgr: mgr, history: recorder, log: log,
+				emit: func(p BackupProgress) { app.Event.Emit(EventBackupProgress, p) },
+			}),
 			application.NewService(bench),
 		},
 		Assets: application.AssetOptions{

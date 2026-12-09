@@ -169,10 +169,11 @@ lower is better, as for a refund rate.
 
 Boards are plain files in `~/rida/boards`, so they are shared and reviewed
 like the queries. Renaming or moving a saved query updates the boards that
-show it.
+show it. A board is shown only on the connection it was made for.
 
 ```yaml
 name: Shop overview
+connection: shop-prod
 refresh: 5m
 params:
   days: "30"
@@ -279,6 +280,21 @@ long it took and how many rows it touched. Filter by day, result,
 connection or writes only, and open any statement again. History stays on
 your computer. Parameter values are never recorded, and passwords in SQL are
 masked.
+
+### Back up a database
+
+**Back up…** in the connection menu, or Backup in the command bar, takes a
+backup with the `pg_dump` installed on your computer. Back up the whole
+database, chosen tables, or the structure alone. Leave out the rows of
+tables such as sessions, and save the roles beside it, without passwords.
+Before it starts you see the exact command, the database's size, the free
+space where the backup goes, and, once there is an earlier backup to go
+by, an estimate of the file's size and time. The backup is read back when
+it finishes, and the backups already taken are listed with their size and
+whether they passed. The password reaches `pg_dump` through its
+environment, never its command line, so the command you copy has none.
+Rida looks for `pg_dump` on your PATH and where installers put it; set
+`RIDA_PG_BIN` to use another. It must be at least as new as the server.
 
 ### Ask Rida
 
@@ -468,6 +484,7 @@ folders, and the header lines describe the query:
 
 ```sql
 -- name: Unpaid over 7 days
+-- connection: shop-prod
 -- description: Orders still waiting for payment after a week, oldest first.
 -- tags: orders, support
 -- param: days int = 7
@@ -481,7 +498,10 @@ ORDER BY o.created_at;
 ```
 
 `-- param: name type = default` declares a parameter. `a | b` offers a list of
-choices, and the first is the default. Edit the files with any editor, review
+choices, and the first is the default. `-- connection:` names the connection
+the query was written for. It is only listed there, since its tables are
+not in other databases. Leave the line out for a query that works anywhere.
+Renaming a connection updates the files that name it. Edit the files with any editor, review
 them in pull requests and share them with your team. Favorites and last runs
 are kept separately, on your computer.
 
@@ -530,6 +550,7 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **Inline SQL help** in the query editor: generate, explain and fix.
+- **Restore** a backup into a new database, with checks first.
 - **Agents with guarded access,** and approvals for writes on production.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.

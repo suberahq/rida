@@ -5,12 +5,11 @@ import {
   AskStepState,
   ChatItemKind,
   onAskChat,
-  type BoardInfo,
   type ChatItemData,
   type ChatStateData,
   type SentRequestData,
 } from "./api";
-import { newTile } from "./BoardsView";
+import { AddToBoard } from "./BoardsView";
 import { BarList, chartData, ColumnChart, formatNumber, LineChart, pointsOf, shapeOf, toNumber } from "./Charts";
 import { SqlCode } from "./SqlCode";
 import { StatePanel } from "./States";
@@ -440,47 +439,6 @@ function DraftCard({ item, index, chatId, onOpenSql, onToast, onSaved, onDismiss
 }
 
 /** Adds a saved query to a board as a tile. */
-function AddToBoard({ query, onToast }: { query: string; onToast: (msg: string) => void }) {
-  const [boards, setBoards] = useState<BoardInfo[] | null>(null);
-  useEffect(() => {
-    api.boards
-      .list()
-      .then((l) => setBoards(l.boards.filter((b) => !b.error)))
-      .catch(() => setBoards([]));
-  }, []);
-  if (!boards || boards.length === 0) return null;
-  return (
-    <select
-      className="input ask-board-pick"
-      aria-label="Add to board"
-      value=""
-      onChange={async (e) => {
-        const path = e.target.value;
-        try {
-          const b = await api.boards.get(path);
-          if (b.tiles.some((t) => t.query === query)) {
-            onToast(`It is on ${b.name} already`);
-            return;
-          }
-          await api.boards.save({ ...b, tiles: [...b.tiles, newTile(query)] });
-          onToast(`Added to ${b.name}`);
-        } catch (err) {
-          onToast(`Not added: ${String(err).replace(/^Error: /, "")}`);
-        }
-      }}
-    >
-      <option value="" disabled>
-        Add to board…
-      </option>
-      {boards.map((b) => (
-        <option key={b.path} value={b.path}>
-          {b.name}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 /**
  * A tool step. A query it ran shows its result right away, as a chart when
  * the rows have that shape, and opens to show its SQL.

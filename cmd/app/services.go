@@ -25,6 +25,33 @@ type ConnectionService struct {
 	history *historyRecorder
 	// onTestStep, when set, hears a running test's steps.
 	onTestStep func(TestProgress)
+	// saved and boards follow a connection's new name; nil skips them.
+	saved  *store.SavedQueries
+	boards *store.Boards
+}
+
+// saveConnection saves c, and when it renames a saved connection, ties
+// the saved queries and boards for the old name to the new one.
+func (s *ConnectionService) saveConnection(c store.Connection) error {
+	old, err := s.conns.Get(c.ID)
+	if err := s.conns.Save(c); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(c.Name)
+	if err != nil || old.Name == name {
+		return nil
+	}
+	if s.saved != nil {
+		if _, err := s.saved.RenameConnection(old.Name, name); err != nil {
+			return fmt.Errorf("renamed, but saved queries still name %s: %w", old.Name, err)
+		}
+	}
+	if s.boards != nil {
+		if _, err := s.boards.RenameConnection(old.Name, name); err != nil {
+			return fmt.Errorf("renamed, but boards still name %s: %w", old.Name, err)
+		}
+	}
+	return nil
 }
 
 // ConnectForm is what the connection form submits.
@@ -137,7 +164,7 @@ func (s *ConnectionService) Connect(ctx context.Context, f ConnectForm) (Connect
 	res := ConnectResult{Session: info, ConnectionID: saved.ID}
 	saved.LastUsed = time.Now().UTC().Truncate(time.Second)
 	s.history.track(info.ID, saved)
-	if err := s.conns.Save(saved); err != nil {
+	if err := s.saveConnection(saved); err != nil {
 		return res, err
 	}
 	if f.Password != "" {
@@ -156,7 +183,7 @@ func (s *ConnectionService) Save(f ConnectForm) (SaveResult, error) {
 		return SaveResult{}, err
 	}
 	saved := f.connection()
-	if err := s.conns.Save(saved); err != nil {
+	if err := s.saveConnection(saved); err != nil {
 		return SaveResult{}, err
 	}
 	// Return the connection as stored, with its name trimmed.

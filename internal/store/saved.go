@@ -21,6 +21,7 @@ import (
 // lines at the top of the file; the rest is the SQL:
 //
 //	-- name: Unpaid orders older than N days
+//	-- connection: shop-prod
 //	-- description: Orders still waiting for payment, newest first.
 //	-- tags: orders, support
 //	-- param: status = pending | payment_failed
@@ -28,15 +29,19 @@ import (
 //
 //	SELECT … WHERE status = :status AND created_at < now() - :days * interval '1 day'
 //
-// Whether it is a favorite and how it last ran are kept on this computer,
-// not in the file.
+// The connection line ties the query to the connection it was written for,
+// by name; it is listed only there. Whether it is a favorite and how it
+// last ran are kept on this computer, not in the file.
 type SavedQuery struct {
 	// Path is the file, relative to the folder of saved queries, with "/"
 	// between parts: "support/unpaid-orders.sql".
 	Path string `json:"path"`
 	// Folder is the directory Path is in; empty at the top.
-	Folder      string       `json:"folder"`
-	Name        string       `json:"name"`
+	Folder string `json:"folder"`
+	Name   string `json:"name"`
+	// Connection is the connection the query is for, by name; empty in a
+	// file written before queries were tied to one.
+	Connection  string       `json:"connection"`
 	Description string       `json:"description"`
 	Tags        []string     `json:"tags"`
 	Params      []SavedParam `json:"params"`
@@ -209,7 +214,26 @@ func folderOf(rel string) string {
 	return ""
 }
 
-var headerLine = regexp.MustCompile(`(?i)^--\s*(name|description|tags|param):[ \t]?(.*)$`)
+var headerLine = regexp.MustCompile(`(?i)^--\s*(name|connection|description|tags|param):[ \t]?(.*)$`)
+
+// For reports whether q is listed on the connection named: the one its
+// file names, or for a file that names none, the one it last ran on here.
+// A query tied to neither is listed on every connection.
+func (q SavedQuery) For(connection string) bool {
+	c := q.Owner()
+	return c == "" || connection == "" || strings.EqualFold(c, connection)
+}
+
+// Owner is the connection q is listed on; empty for every connection.
+// A run records the connection as shown, "shop-prod · rida@db": the name
+// is before the dot.
+func (q SavedQuery) Owner() string {
+	if q.Connection == "" && q.LastRun != nil {
+		name, _, _ := strings.Cut(q.LastRun.Connection, " · ")
+		return strings.TrimSpace(name)
+	}
+	return q.Connection
+}
 
 // ParseSaved reads a .sql file: its header lines, then the SQL.
 func ParseSaved(text string) SavedQuery {
@@ -226,6 +250,8 @@ func ParseSaved(text string) SavedQuery {
 		switch strings.ToLower(m[1]) {
 		case "name":
 			q.Name = v
+		case "connection":
+			q.Connection = v
 		case "description":
 			q.Description = strings.TrimSpace(q.Description + " " + v)
 		case "tags":
@@ -278,6 +304,7 @@ func FormatSaved(q SavedQuery) string {
 		}
 	}
 	line("name", q.Name)
+	line("connection", q.Connection)
 	line("description", q.Description)
 	line("tags", strings.Join(q.Tags, ", "))
 	for _, p := range q.Params {
@@ -436,7 +463,7 @@ func (s *SavedQueries) write(rel, text string) error {
 
 // Import adds a .sql file's text as a saved query in folder. Without a
 // "-- name:" line it is named after fileName.
-func (s *SavedQueries) Import(fileName, text, folder string) (SavedQuery, error) {
+func (s *SavedQueries) Import(fileName, text, folder, connection string) (SavedQuery, error) {
 	if len(text) > MaxSavedFile {
 		return SavedQuery{}, ErrSavedLarge
 	}
@@ -446,7 +473,57 @@ func (s *SavedQueries) Import(fileName, text, folder string) (SavedQuery, error)
 		q.Name = strings.TrimSpace(strings.TrimSuffix(base, path.Ext(base)))
 	}
 	q.Folder = folder
+	if q.Connection == "" {
+		q.Connection = connection
+	}
 	return s.Save(q, "")
+}
+
+// RenameConnection ties the queries for the connection from to to
+// instead, in their files and in the runs kept here, and says how many
+// files changed.
+func (s *SavedQueries) RenameConnection(from, to string) (int, error) {
+	if from == "" || to == "" || from == to {
+		return 0, nil
+	}
+	list, err := s.List()
+	if err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, q := range list.Queries {
+		if !strings.EqualFold(q.Connection, from) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(q.Path)))
+		if err != nil {
+			return n, err
+		}
+		p := ParseSaved(string(b))
+		p.Connection = to
+		if err := s.write(q.Path, FormatSaved(p)); err != nil {
+			return n, err
+		}
+		n++
+	}
+	st, err := s.loadState()
+	if err != nil {
+		return n, err
+	}
+	changed := false
+	for k, r := range st.Runs {
+		if strings.EqualFold(r.Connection, from) {
+			r.Connection = to
+			st.Runs[k] = r
+			changed = true
+		}
+	}
+	if changed {
+		return n, s.saveState(st)
+	}
+	return n, nil
 }
 
 // Delete removes a saved query's file and what is kept about it here.

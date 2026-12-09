@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -109,7 +110,7 @@ func TestSavedQueries(t *testing.T) {
 	if _, err := s.NewFolder("scratch"); err != nil {
 		t.Fatal(err)
 	}
-	imp, err := s.Import("/somewhere/Top customers.sql", "SELECT 4\n", "")
+	imp, err := s.Import("/somewhere/Top customers.sql", "SELECT 4\n", "", "")
 	if err != nil || imp.Path != "top-customers.sql" || imp.Name != "Top customers" {
 		t.Errorf("import %+v %v", imp, err)
 	}
@@ -146,5 +147,21 @@ func TestSavedQueries(t *testing.T) {
 	again, _ := s.Save(SavedQuery{Name: "Unpaid orders", Folder: "reports"}, "")
 	if again.Favorite || again.LastRun != nil {
 		t.Errorf("inherited state %+v", again)
+	}
+}
+
+func TestSavedConnectionLine(t *testing.T) {
+	q := ParseSaved("-- name: Orders\n-- connection: shop-prod\n-- tags: a\n\nSELECT 1\n")
+	if q.Connection != "shop-prod" || q.Name != "Orders" || q.SQL != "SELECT 1" {
+		t.Fatalf("%+v", q)
+	}
+	if text := FormatSaved(q); !strings.HasPrefix(text, "-- name: Orders\n-- connection: shop-prod\n") {
+		t.Errorf("%q", text)
+	}
+	if !q.For("Shop-Prod") || q.For("school") || !q.For("") {
+		t.Error("For")
+	}
+	if !(SavedQuery{}).For("x") {
+		t.Error("a query tied to nothing is for every connection")
 	}
 }

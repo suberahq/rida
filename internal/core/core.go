@@ -170,6 +170,19 @@ func (m *Manager) Connect(ctx context.Context, driverName string, cfg driver.Con
 	}, nil
 }
 
+// ConnConfig is what the session connected with, password included, and
+// its driver's name, for running the engine's own tools such as pg_dump
+// against the same database. Keep the password out of arguments and logs.
+func (m *Manager) ConnConfig(sessionID string) (string, driver.ConnConfig, error) {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return "", driver.ConnConfig{}, ErrNoSession
+	}
+	return s.drv.Name(), s.cfg, nil
+}
+
 // Disconnect cancels the session's running query and closes it.
 func (m *Manager) Disconnect(ctx context.Context, sessionID string) error {
 	m.mu.Lock()

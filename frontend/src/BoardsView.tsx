@@ -40,6 +40,51 @@ type Props = {
 type Run = { data?: TileResultData; running: boolean };
 
 /**
+ * AddToBoard puts a saved query on a board as a new tile, from a pick of
+ * the boards there are; nothing shows when there are none.
+ */
+export function AddToBoard({ query, onToast }: { query: string; onToast: (msg: string) => void }) {
+  const [boards, setBoards] = useState<BoardInfo[] | null>(null);
+  useEffect(() => {
+    api.boards
+      .list()
+      .then((l) => setBoards(l.boards.filter((b) => !b.error)))
+      .catch(() => setBoards([]));
+  }, []);
+  if (!boards || boards.length === 0) return null;
+  return (
+    <select
+      className="input ask-board-pick"
+      aria-label="Add to board"
+      value=""
+      onChange={async (e) => {
+        const path = e.target.value;
+        try {
+          const b = await api.boards.get(path);
+          if (b.tiles.some((t) => t.query === query)) {
+            onToast(`It is on ${b.name} already`);
+            return;
+          }
+          await api.boards.save({ ...b, tiles: [...b.tiles, newTile(query)] });
+          onToast(`Added to ${b.name}`);
+        } catch (err) {
+          onToast(`Not added: ${String(err).replace(/^Error: /, "")}`);
+        }
+      }}
+    >
+      <option value="" disabled>
+        Add to board…
+      </option>
+      {boards.map((b) => (
+        <option key={b.path} value={b.path}>
+          {b.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
  * BoardsView shows a board, as in the design: saved queries as tiles that
  * run read-only, parameters with the same name filled once above them, and
  * a refresh every few minutes while the board is shown.

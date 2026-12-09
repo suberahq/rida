@@ -626,6 +626,9 @@ func (s *AskService) listSaved(c *chat) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
+	if conn, ok := s.history.connection(c.state.SessionID); ok {
+		list = forConnection(list, conn.Name)
+	}
 	if len(list.Queries) == 0 {
 		return "There are no saved queries yet.", 0, nil
 	}
@@ -705,7 +708,7 @@ func (s *AskService) proposeSaved(ctx context.Context, c *chat, call ai.ToolCall
 	}
 	draft.Params = withParams(store.SavedQuery{SQL: sql, Params: params})
 	if in.Replace != "" && s.saved != nil {
-		old, err := s.saved.Get(in.Replace)
+		old, err := queryFor(s.saved, s.history, c.state.SessionID, in.Replace)
 		if err != nil {
 			return fail("there is no saved query " + in.Replace + "; call list_saved_queries for the paths")
 		}
@@ -757,8 +760,10 @@ func (s *AskService) SaveDraft(chatID string, item int) (store.SavedQuery, error
 	if d.SavedPath != "" {
 		oldPath = d.SavedPath // saved before: save over it
 	}
+	conn, _ := s.history.connection(c.state.SessionID)
 	q, err := saveQuery(s.saved, s.boards, store.SavedQuery{
 		Name: d.Name, Description: d.Description, Tags: d.Tags, Folder: d.Folder, Params: d.Params, SQL: it.SQL,
+		Connection: conn.Name,
 	}, oldPath)
 	if err != nil {
 		return q, err
