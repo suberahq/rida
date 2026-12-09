@@ -1534,7 +1534,7 @@ export const TabView = forwardRef<TabHandle, Props>(
                         Add a row
                       </button>
                     )}
-                    {props.onImport && session.capabilities.EditRows && (
+                    {props.onImport && session.capabilities.Import && (
                       <button className="btn" onClick={props.onImport}>
                         Import a file
                       </button>
@@ -1866,7 +1866,7 @@ export const TabView = forwardRef<TabHandle, Props>(
                     <>
                       {meta}
                       {table.kind === ObjectKind.KindTable &&
-                        session.capabilities.EditRows &&
+                        session.capabilities.Import &&
                         props.onImport && (
                           <button
                             className="btn small"

@@ -48,6 +48,7 @@ func (pgDriver) Capabilities() driver.Capabilities {
 		ServerLog:        true,
 		EditStructure:    true,
 		EditRows:         true,
+		Import:           true,
 		Activity:         true,
 		Catalog:          true,
 		Health:           true,

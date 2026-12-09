@@ -75,6 +75,8 @@ type Capabilities struct {
 	EditStructure bool
 	// EditRows is true when CheckRows and ApplyRows work.
 	EditRows bool
+	// Import is true when connections are ImportConns.
+	Import bool
 	// Activity is true when connections are ActivityConns.
 	Activity bool
 	// Catalog is true when connections are CatalogConns.
