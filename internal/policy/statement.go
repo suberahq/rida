@@ -52,10 +52,14 @@ func (s Statement) Changes() bool {
 }
 
 var (
-	keyword     = regexp.MustCompile(`^[A-Za-z_]+`)
-	whereWord   = regexp.MustCompile(`(?i)\bwhere\b`)
-	modifyWord  = regexp.MustCompile(`(?i)\b(insert|update|delete|merge)\b`)
-	selectInto  = regexp.MustCompile(`(?i)^select\b.*?\binto\b\s+(?:temp(?:orary)?\s+|unlogged\s+|table\s+)*[A-Za-z_"]`)
+	keyword    = regexp.MustCompile(`^[A-Za-z_]+`)
+	whereWord  = regexp.MustCompile(`(?i)\bwhere\b`)
+	modifyWord = regexp.MustCompile(`(?i)\b(insert|update|delete|merge)\b`)
+	selectInto = regexp.MustCompile(`(?i)^select\b.*?\binto\b\s+(?:temp(?:orary)?\s+|unlogged\s+|table\s+)*[A-Za-z_"#\[]`)
+	// txWords follow BEGIN when it begins a transaction rather than a
+	// block of T-SQL.
+	txWords = map[string]bool{"": true, "TRAN": true, "TRANSACTION": true, "WORK": true, "ISOLATION": true, "READ": true,
+		"DEFERRABLE": true, "NOT": true, "DISTRIBUTED": true}
 	analyzeOpt  = regexp.MustCompile(`(?i)^\(([^)]*)\)`)
 	readOnlyOff = regexp.MustCompile(`(?i)^(set\s+(@@)?(session[\s.]+|local\s+|global[\s.]+)?(default_)?(transaction|tx)_read_only|set\s+session\s+characteristics|reset\s+(all|(default_)?transaction_read_only)\b|discard\s+all|(begin|start\s+transaction)\b.*\bread\s+write\b|set\s+((session|global)\s+)?transaction\b.*\bread\s+write\b)`)
 	copyFrom    = regexp.MustCompile(`(?i)^copy\b.*\bfrom\b`)
@@ -81,6 +85,11 @@ var kinds = map[string]Kind{
 	"vacuum": KindMaintenance, "analyze": KindMaintenance, "analyse": KindMaintenance,
 	"cluster": KindMaintenance, "refresh": KindMaintenance, "lock": KindMaintenance,
 	"checkpoint": KindMaintenance, "load": KindMaintenance,
+	// SQL Server's own.
+	"exec": KindCall, "bulk": KindWrite, "writetext": KindWrite, "updatetext": KindWrite,
+	"deny": KindSchema, "restore": KindSchema, "backup": KindMaintenance, "dbcc": KindMaintenance,
+	"reconfigure": KindMaintenance, "save": KindSession, "print": KindRead, "waitfor": KindRead,
+	"raiserror": KindSession, "throw": KindSession,
 	"begin": KindSession, "start": KindSession, "commit": KindSession, "end": KindSession,
 	"rollback": KindSession, "abort": KindSession, "savepoint": KindSession, "release": KindSession,
 	"set": KindSession, "reset": KindSession, "discard": KindSession, "listen": KindSession,
@@ -154,6 +163,18 @@ func classify(text, clean string) Statement {
 	case "insert", "update", "delete", "merge", "truncate", "replace":
 		s.Verb = strings.ToUpper(first)
 		s.Where = whereWord.MatchString(body)
+	case "bulk", "writetext", "updatetext":
+		s.Verb = strings.ToUpper(first)
+	case "begin":
+		// BEGIN TRY, or BEGIN … END around statements, is T-SQL that may
+		// do anything, not a transaction.
+		second := ""
+		if f := strings.Fields(strings.ToUpper(s.Words)); len(f) > 1 {
+			second = f[1]
+		}
+		if !txWords[second] || modifyWord.MatchString(body) {
+			s.Kind = KindCall
+		}
 	}
 	if s.Kind == KindSession && readOnlyOff.MatchString(body) {
 		s.Unlocks = true
