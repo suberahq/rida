@@ -13,6 +13,7 @@ import (
 	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -396,6 +397,28 @@ func (s *QueryService) RunParams(sessionID, sql string, values map[string]*strin
 	id, err := s.mgr.RunParams(sessionID, sql, values, types)
 	s.blocked(sessionID, sql, err)
 	return id, err
+}
+
+// StatementPart is one statement of the editor's text.
+type StatementPart struct {
+	// SQL is the statement as written, without its semicolon.
+	SQL string `json:"sql"`
+	// Command is its first keyword, upper case: SELECT, UPDATE, CREATE.
+	Command string `json:"command"`
+	// Reads is true when it cannot change anything.
+	Reads bool `json:"reads"`
+}
+
+// Statements splits text into its statements, as the editor runs them one
+// at a time. Semicolons in quotes, comments and dollar-quoted bodies do not
+// split.
+func (s *QueryService) Statements(text string) []StatementPart {
+	out := []StatementPart{}
+	for _, st := range policy.Classify(text) {
+		cmd, _, _ := strings.Cut(st.Words, " ")
+		out = append(out, StatementPart{SQL: st.Text, Command: cmd, Reads: !st.Changes()})
+	}
+	return out
 }
 
 // Gate checks a statement against the connection's policy before it

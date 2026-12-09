@@ -66,6 +66,12 @@ type Driver interface {
 	Dialect() Dialect
 }
 
+// ErrorPositioner is a Driver that can tell where in a statement an error
+// is: the 1-based character offset, or 0 when the error has none.
+type ErrorPositioner interface {
+	ErrorPosition(err error) int
+}
+
 // Dialect covers the SQL differences the core needs to generate statements.
 // It grows as features need it.
 type Dialect interface {

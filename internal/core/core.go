@@ -44,6 +44,9 @@ type Progress struct {
 	// Code is the engine's code for the error, such as PostgreSQL's
 	// SQLSTATE "42501" for a missing privilege; empty when it has none.
 	Code string `json:"code"`
+	// Position is where in the statement the error is, as a 1-based
+	// character offset; 0 when the engine did not say.
+	Position int `json:"position"`
 	// Lost is set when the failure left the session without a connection,
 	// so the next statement, or Reconnect, opens a new one.
 	Lost      bool    `json:"lost"`
@@ -246,6 +249,7 @@ type query struct {
 	blockedBy string
 	code      string
 	lost      bool
+	position  int
 	elapsed   time.Duration
 	closed    bool
 }
@@ -837,6 +841,7 @@ func (q *query) progress() Progress {
 		Tag:       q.tag,
 		Error:     q.err,
 		Code:      q.code,
+		Position:  q.position,
 		Lost:      q.lost,
 		ElapsedMs: float64(time.Since(q.started).Microseconds()) / 1000,
 	}
@@ -894,6 +899,9 @@ func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) 
 				q.blockedBy = pe.Policy
 			}
 			q.code = errorCode(err)
+			if ep, ok := s.drv.(driver.ErrorPositioner); ok {
+				q.position = ep.ErrorPosition(err)
+			}
 			q.lost = s.conn == nil || s.conn.IsClosed()
 		}
 		closeSpool := q.closed && q.spool != nil

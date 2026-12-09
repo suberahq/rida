@@ -85,6 +85,16 @@ Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>. A
 `:name` in a query becomes an input above the results and is sent as a bound
 value, never pasted into the SQL.
 
+<img src="docs/screenshots/statements.png" alt="Four statements run together, with a tab for each result: 1 · SELECT · 37 rows, 2 · SELECT · 5 rows, 3 · Error and 4 · Skipped, and under the rows Statement 3 failed, so statement 4 did not run, with Pin this result and Export" width="900">
+
+Several statements run one at a time, each with its own result tab, and
+the run stops at the first that fails, is cancelled or is held by the
+connection's policy; the tabs say which ran and which did not. **Pin this
+result** keeps a result as its own tab after the next run. **Export** saves
+the whole result, not only the rows on screen, as CSV or JSON. JSON gives
+numbers, booleans and JSON columns their own types, and NULL as null. Browsed
+tables export the same way.
+
 ### Write, explain and fix SQL with Ask Rida
 
 <img src="docs/screenshots/inline-ask.png" alt="The query editor's Ask Rida bar asking for the top 10 customers by paid revenue in the last 30 days, and the suggested query under it, marked read-only and using orders and customers, with Reject and Accept" width="900">
@@ -101,9 +111,10 @@ The model reads tables' columns, and your team's semantic notes, never
 their rows; the card says what was sent, and where. Production connections
 use only a model on this computer unless Settings allow otherwise.
 
-<img src="docs/screenshots/did-you-mean.png" alt="A query that failed because column emial does not exist, with a card under the error asking Did you mean email? customers has a column named email, and Fix and run and Fix only buttons" width="900">
+<img src="docs/screenshots/did-you-mean.png" alt="A query that failed: column emial does not exist, at line 1, position 12, SQLSTATE 42703, with a card under it asking Did you mean email? customers has a column named email, Fix and run and Fix only buttons, and the line Nothing was changed. The statement was read-only." width="900">
 
-When a statement fails on a misspelled column or table, Rida finds the
+An error says where in the statement it is, by line and position, with its
+SQLSTATE. When a statement fails on a misspelled column or table, Rida finds the
 closest name in the schema and offers **Fix and run** or **Fix only**. No
 model is asked. For any other error, **Fix with Ask Rida** sends the
 statement and the error, and the fix comes back as a suggestion to accept
@@ -832,7 +843,6 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **SSH tunnels,** for databases only reachable through a bastion host.
-- **Export** of results to CSV and JSON files.
 - **More engines,** starting with SQLite.
 
 ## Contributing

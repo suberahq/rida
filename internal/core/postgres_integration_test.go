@@ -261,8 +261,12 @@ func TestLostConnectionFromPostgres(t *testing.T) {
 
 	// A plain failure keeps the connection, and says which error it is.
 	p := run(a.ID, "SELECT * FROM rida_no_such_table")
-	if p.State != core.StateFailed || p.Code != "42P01" || p.Lost {
+	if p.State != core.StateFailed || p.Code != "42P01" || p.Lost || p.Position != 15 {
 		t.Errorf("missing table: %+v", p)
+	}
+	// It says where in the statement the error is.
+	if p := run(a.ID, "SELECT oid,\n  emial FROM pg_class"); p.Code != "42703" || p.Position != 15 {
+		t.Errorf("missing column: %+v", p)
 	}
 
 	b, err := m.Connect(ctx, "postgres", cfg)

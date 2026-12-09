@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -568,6 +569,16 @@ func (c *pgConn) direct(ctx context.Context, sql string, args []any) (driver.Row
 
 // trimStatement removes trailing whitespace and semicolons, which DECLARE
 // does not accept after the query.
+// ErrorPosition is where in the statement PostgreSQL found the error, as a
+// 1-based character offset, or 0 when it said none.
+func (pgDriver) ErrorPosition(err error) int {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		return int(pe.Position)
+	}
+	return 0
+}
+
 func trimStatement(sql string) string {
 	return strings.TrimRight(sql, " \t\r\n;")
 }

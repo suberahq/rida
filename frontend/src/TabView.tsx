@@ -62,6 +62,14 @@ import {
 import { RoutineView } from "./RoutineView";
 import { PolicyGateCard, PolicyHold, type PolicyHoldState } from "./PolicyGate";
 import { FixPanel, InlineAsk, type InlineAskHandle } from "./InlineAsk";
+import {
+  errorText,
+  errorWhere,
+  ExportButton,
+  StatementStrip,
+  stopLine,
+  type StatementRun,
+} from "./Statements";
 import { paramNames, paramTypes } from "./saved";
 import { ParamFields } from "./SavedView";
 import { Grid } from "./grid/Grid";
@@ -228,6 +236,14 @@ export const TabView = forwardRef<TabHandle, Props>(
     const queryParams = tab.kind === "query" ? paramNames(sql) : [];
     const [current, setCurrent] = useState<Current | null>(null);
     const [progress, setProgress] = useState<Progress | null>(null);
+    // A query tab's last run, a result per statement, after the results
+    // kept with Pin; and the one shown.
+    const [runs, setRuns] = useState<StatementRun[]>([]);
+    const runsRef = useRef<StatementRun[]>([]);
+    const [shownRun, setShownRun] = useState("");
+    // The results the runs hold, by query: kept open while they show.
+    const kept = useRef(new Map<string, Current>());
+    const runSeq = useRef(0);
     const [timings, setTimings] = useState<Timings>({});
     const [error, setError] = useState("");
     // A statement the connection's policy held back, and whether a dry
@@ -313,11 +329,11 @@ export const TabView = forwardRef<TabHandle, Props>(
     // A closed tab lets go of its results, cancelling a query still running.
     useEffect(
       () => () => {
+        runSeq.current++;
         const cur = currentRef.current;
-        if (!cur) return;
-        cur.cache.close();
-        forgetProgress(cur.id);
-        api.close(cur.id).catch(() => {});
+        if (cur && !kept.current.has(cur.id)) release(cur);
+        kept.current.forEach(release);
+        kept.current.clear();
       },
       [],
     );
@@ -336,7 +352,7 @@ export const TabView = forwardRef<TabHandle, Props>(
     // A query opened to run again from the history runs at once.
     useEffect(() => {
       if (tab.kind === "query" && tab.runOnOpen)
-        run().catch((e) => {
+        runEditor().catch((e) => {
           if (!(e instanceof PolicyHold))
             setError(e instanceof Error ? e.message : String(e));
         });
@@ -369,6 +385,7 @@ export const TabView = forwardRef<TabHandle, Props>(
      */
     function run(
       text?: string,
+      inRun = false,
     ): Promise<{ queryId: string; firstRows: Promise<number> }> {
       openSeq.current++;
       pickFirstRef.current = false;
@@ -388,9 +405,10 @@ export const TabView = forwardRef<TabHandle, Props>(
           ? api.runParams(session.id, statement, values, types ?? {})
           : api.run(session.id, statement);
       if (tab.kind !== "query") return start(begin);
+      if (!inRun) clearRuns();
       return checkPolicy(statement, values, types).then((ok) => {
         if (!ok) throw new PolicyHold("held by the connection's policy");
-        return start(begin);
+        return start(begin, inRun);
       });
     }
 
@@ -535,16 +553,17 @@ export const TabView = forwardRef<TabHandle, Props>(
 
     async function start(
       begin: () => Promise<string>,
+      inRun = false,
     ): Promise<{ queryId: string; firstRows: Promise<number> }> {
       const prev = currentRef.current;
       if (prev) {
         if (!ended(progressRef.current)) throw new Error("a query is running");
-        prev.cache.close();
-        forgetProgress(prev.id);
-        api.close(prev.id).catch(() => {});
+        if (!kept.current.has(prev.id)) release(prev);
         currentRef.current = null;
         setCurrent(null);
       }
+      // A statement run on its own ends the last run's results.
+      if (!inRun) clearRuns();
       setError("");
       setTimings({});
       setPicked(null);
@@ -584,6 +603,203 @@ export const TabView = forwardRef<TabHandle, Props>(
       await api.cancel(cur.id);
       await end;
       return performance.now() - began;
+    }
+
+    /** Lets go of a result: its rows, here and on the server. */
+    function release(cur: Current) {
+      cur.cache.close();
+      forgetProgress(cur.id);
+      api.close(cur.id).catch(() => {});
+    }
+
+    function putRuns(next: StatementRun[]) {
+      runsRef.current = next;
+      setRuns(next);
+    }
+
+    /** Ends the last run, keeping the results pinned before it. */
+    function clearRuns() {
+      runSeq.current++;
+      const left = runsRef.current.filter((r) => r.pinned);
+      for (const r of runsRef.current) {
+        if (r.pinned || !r.queryId) continue;
+        // A pinned copy keeps the result.
+        if (left.some((x) => x.queryId === r.queryId)) continue;
+        const cur = kept.current.get(r.queryId);
+        kept.current.delete(r.queryId);
+        // The shown result is let go when the next one starts.
+        if (cur && cur !== currentRef.current) release(cur);
+      }
+      if (left.length !== runsRef.current.length) putRuns(left);
+    }
+
+    /**
+     * Runs the editor's statements one at a time, a result each, and
+     * stops at the first that fails, is cancelled or is held by the policy.
+     * Resolves once the first has started, as run does.
+     */
+    async function runEditor(): Promise<{
+      queryId: string;
+      firstRows: Promise<number>;
+    }> {
+      const parts = await api.statements(sql).catch(() => []);
+      if (parts.length === 0) return run();
+      clearRuns();
+      const seq = runSeq.current;
+      const pins = runsRef.current.filter((r) => r.pinned);
+      const batch: StatementRun[] = parts.map((p, i) => ({
+        key: `${seq}-${i}`,
+        sql: p.sql,
+        command: p.command,
+        reads: p.reads,
+        state: "waiting",
+        queryId: null,
+        progress: null,
+      }));
+      const update = (i: number, patch: Partial<StatementRun>) => {
+        if (seq !== runSeq.current) return;
+        batch[i] = { ...batch[i], ...patch };
+        putRuns([...pins, ...batch]);
+      };
+      putRuns([...pins, ...batch]);
+      setShownRun(batch[0].key);
+
+      let resolveFirst!: (r: {
+        queryId: string;
+        firstRows: Promise<number>;
+      }) => void;
+      let rejectFirst!: (err: unknown) => void;
+      const first = new Promise<{
+        queryId: string;
+        firstRows: Promise<number>;
+      }>((res, rej) => {
+        resolveFirst = res;
+        rejectFirst = rej;
+      });
+      void (async () => {
+        let stopped = -1;
+        for (let i = 0; i < batch.length; i++) {
+          if (seq !== runSeq.current) return;
+          update(i, { state: "running" });
+          setShownRun(batch[i].key);
+          let started;
+          try {
+            // One statement alone runs as typed, :names and all.
+            started = await run(batch.length === 1 ? sql : batch[i].sql, true);
+          } catch (err) {
+            update(i, { state: err instanceof PolicyHold ? "held" : "failed" });
+            if (i === 0) rejectFirst(err);
+            stopped = i;
+            break;
+          }
+          if (i === 0) resolveFirst(started);
+          const cur = currentRef.current;
+          if (cur && cur.id === started.queryId) kept.current.set(cur.id, cur);
+          update(i, { queryId: started.queryId });
+          const end = await waitEnd();
+          if (seq !== runSeq.current) return;
+          const state =
+            end.state === "done"
+              ? "done"
+              : end.state === "cancelled"
+                ? "cancelled"
+                : "failed";
+          update(i, { state, progress: end });
+          if (state !== "done") {
+            stopped = i;
+            break;
+          }
+        }
+        if (stopped >= 0)
+          for (let j = stopped + 1; j < batch.length; j++)
+            update(j, { state: "skipped" });
+        // Show what failed, or else the last result with rows.
+        let pick = stopped;
+        if (pick < 0) {
+          pick = batch.length - 1;
+          while (pick > 0 && !batch[pick].progress?.columns?.length) pick--;
+          if (!batch[pick].progress?.columns?.length) pick = batch.length - 1;
+        }
+        if (stopped < 0 || batch[pick].queryId) showRun(batch[pick].key);
+        else setShownRun(batch[pick].key);
+      })();
+      return first;
+    }
+
+    /** Shows one result of the run, or a pinned one. */
+    function showRun(key: string) {
+      const r = runsRef.current.find((x) => x.key === key);
+      setShownRun(key);
+      if (!r) return;
+      const cur = r.queryId ? kept.current.get(r.queryId) : undefined;
+      if (!cur || cur === currentRef.current) return;
+      if (!ended(progressRef.current)) return;
+      const prev = currentRef.current;
+      if (prev && !kept.current.has(prev.id)) release(prev);
+      currentRef.current = cur;
+      setCurrent(cur);
+      progressRef.current = r.progress;
+      setProgress(r.progress);
+      setPicked(null);
+      setSelection(new Set());
+      setLead(null);
+      setError("");
+      setHold(null);
+    }
+
+    /** Keeps the shown result after the next run, as its own tab. */
+    function pinShown() {
+      const cur = currentRef.current;
+      const p = progressRef.current;
+      if (!cur || !p || !ended(p)) return;
+      if (runsRef.current.some((r) => r.pinned && r.queryId === cur.id)) return;
+      kept.current.set(cur.id, cur);
+      const from = runsRef.current.find((r) => r.queryId === cur.id);
+      const pin: StatementRun = {
+        key: `pin-${cur.id}`,
+        sql: from?.sql ?? ranSql.current,
+        command: from?.command ?? "",
+        reads: from?.reads ?? true,
+        state: "done",
+        queryId: cur.id,
+        progress: p,
+        pinned: true,
+      };
+      const pins = runsRef.current.filter((r) => r.pinned);
+      const rest = runsRef.current.filter((r) => !r.pinned);
+      putRuns([...pins, pin, ...rest]);
+      // The same result shows; its run tab stays where it was.
+      if (!from) setShownRun(pin.key);
+    }
+
+    function unpin(key: string) {
+      const r = runsRef.current.find((x) => x.key === key);
+      if (!r) return;
+      const next = runsRef.current.filter((x) => x.key !== key);
+      putRuns(next);
+      const cur = r.queryId ? kept.current.get(r.queryId) : undefined;
+      if (!cur) return;
+      // The run still shows the result it was pinned from.
+      if (next.some((x) => x.queryId === cur.id)) {
+        if (shownRun === key)
+          setShownRun(next.find((x) => x.queryId === cur.id)!.key);
+        return;
+      }
+      kept.current.delete(cur.id);
+      if (cur === currentRef.current) {
+        // Show another result, then let this one go.
+        const other = next.find(
+          (x) => x.queryId && kept.current.has(x.queryId),
+        );
+        if (other) showRun(other.key);
+        else {
+          currentRef.current = null;
+          setCurrent(null);
+          progressRef.current = null;
+          setProgress(null);
+        }
+      }
+      if (cur !== currentRef.current) release(cur);
     }
 
     function waitEnd(): Promise<Progress> {
@@ -674,7 +890,8 @@ export const TabView = forwardRef<TabHandle, Props>(
     useImperativeHandle(handle, () => ({
       sql: () => sql,
       explain,
-      run,
+      run: (text) =>
+        text === undefined && tab.kind === "query" ? runEditor() : run(text),
       waitEnd,
       cancel,
       scroller: () => scrollerRef.current,
@@ -1059,8 +1276,15 @@ export const TabView = forwardRef<TabHandle, Props>(
     const tabMainRef = useRef<HTMLDivElement>(null);
     const lineNumbersRef = useRef<HTMLDivElement>(null);
 
+    const shownItem = runs.find((r) => r.key === shownRun);
     let body: React.ReactNode;
-    if (hold) {
+    if (shownItem && shownItem.state === "skipped") {
+      body = (
+        <div className="empty">
+          {stopLine(runs)} This statement did not run.
+        </div>
+      );
+    } else if (hold) {
       body = (
         <PolicyGateCard
           hold={hold}
@@ -1241,19 +1465,37 @@ export const TabView = forwardRef<TabHandle, Props>(
       );
     } else if (progress?.state === "failed" && tab.kind === "query") {
       const failed = progress;
+      const item = runs.find((r) => r.queryId === failed.queryId);
+      const statement = item?.sql ?? ranSql.current;
+      const where =
+        paramNames(statement).length === 0
+          ? errorWhere(statement, failed.position)
+          : "";
       body = (
-        <div className="message failed with-fix">
-          <div>{failed.error}</div>
+        <div className="failed-panel">
+          <div className="error-card" role="alert">
+            <b>{errorText(failed.error)}</b>
+            {(where || failed.code) && (
+              <span className="m">
+                {[where, failed.code && `SQLSTATE ${failed.code}`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
+          </div>
           <FixPanel
             sessionId={session.id}
-            sql={ranSql.current}
+            sql={statement}
             error={failed.error}
             code={failed.code}
             onApply={acceptSuggestion}
-            onAskFix={() =>
-              inlineRef.current?.fix(ranSql.current, failed.error)
-            }
+            onAskFix={() => inlineRef.current?.fix(statement, failed.error)}
           />
+          {item?.reads && (
+            <span className="muted">
+              Nothing was changed. The statement was read-only.
+            </span>
+          )}
         </div>
       );
     } else if (progress?.state === "failed") {
@@ -1438,6 +1680,15 @@ export const TabView = forwardRef<TabHandle, Props>(
                     <div className="spacer" />
                     {meta}
                   </div>
+                  {runs.length > 1 && (
+                    <StatementStrip
+                      runs={runs}
+                      shown={shownRun}
+                      locked={edits.length > 0 || running}
+                      onShow={showRun}
+                      onUnpin={unpin}
+                    />
+                  )}
                 </>
               )}
               {table && (
@@ -1479,6 +1730,15 @@ export const TabView = forwardRef<TabHandle, Props>(
                           Add row
                         </button>
                       )}
+                      {current &&
+                        ended(progress) &&
+                        (progress?.columns?.length ?? 0) > 0 && (
+                          <ExportButton
+                            queryId={current.id}
+                            name={table.name}
+                            onToast={props.onToast}
+                          />
+                        )}
                     </>
                   }
                 />
@@ -1521,6 +1781,41 @@ export const TabView = forwardRef<TabHandle, Props>(
                   {body}
                 </div>
               )}
+              {tab.kind === "query" &&
+                view === "results" &&
+                current &&
+                ended(progress) &&
+                !hold &&
+                (runs.filter((r) => !r.pinned).length > 1 ||
+                  (progress?.columns?.length ?? 0) > 0) && (
+                  <div className="results-foot">
+                    <span className="muted">
+                      {runs.filter((r) => !r.pinned).length > 1 &&
+                        stopLine(runs)}
+                    </span>
+                    <div className="spacer" />
+                    {progress?.state === "done" &&
+                      (progress.columns?.length ?? 0) > 0 &&
+                      !runs.some(
+                        (r) => r.pinned && r.queryId === current.id,
+                      ) && (
+                        <button
+                          className="btn small"
+                          onClick={pinShown}
+                          title="Keep this result after the next run, as its own tab"
+                        >
+                          Pin this result
+                        </button>
+                      )}
+                    {(progress?.columns?.length ?? 0) > 0 && (
+                      <ExportButton
+                        queryId={current.id}
+                        name={tabTitle(tab)}
+                        onToast={props.onToast}
+                      />
+                    )}
+                  </div>
+                )}
               {selection.size > 1 && (
                 <div
                   className="selection-bar"

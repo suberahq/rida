@@ -9254,21 +9254,14 @@ button.link.danger-link {
   max-height: 200px;
   padding: 8px 64px 10px 12px;
 }
-.message.with-fix {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-}
 .fix-card {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 560px;
-  padding: 12px;
-  border: 1px solid var(--border);
+  padding: 12px 14px;
+  border: 1px solid var(--accent-line);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--accent-tint);
   color: var(--text);
   font-family: var(--sans);
   font-size: 13px;
@@ -9280,6 +9273,9 @@ button.link.danger-link {
   font-family: var(--sans);
   font-size: 13px;
 }
+.fix-card b {
+  color: var(--accent-dark);
+}
 .fix-card .fix-actions {
   margin-top: 4px;
 }
@@ -9290,4 +9286,140 @@ button.link.danger-link {
 :root[data-theme="dark"] .btn.small.accept {
   background: #2b7a43;
   border-color: #2b7a43;
+}
+
+/* A statement that failed: the error, where it is, and a fix. */
+.failed-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  max-width: 720px;
+  overflow-y: auto;
+}
+.error-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.error-card b {
+  color: var(--danger);
+}
+.error-card .m {
+  color: var(--danger-text);
+}
+:root[data-theme="dark"] .fix-card b {
+  color: #8cc4ea;
+}
+
+/* Several statements, one tab each, after the results kept with Pin. */
+.statement-strip {
+  display: flex;
+  gap: 2px;
+  padding: 4px 10px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex: 0 0 auto;
+}
+.statement-tab {
+  display: flex;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.statement-tab button {
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.statement-tab button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.statement-tab.on {
+  border-bottom-color: var(--accent);
+}
+.statement-tab.on button {
+  color: var(--text);
+  font-weight: 600;
+}
+.statement-tab.failed button,
+.statement-tab.failed.on button {
+  color: var(--danger);
+}
+.statement-tab.held button {
+  color: var(--warn-text);
+}
+.statement-tab.pinned {
+  background: var(--neutral-soft);
+  border-radius: 6px 6px 0 0;
+}
+.statement-tab .statement-unpin {
+  padding: 2px 8px 2px 0;
+  font-weight: 400;
+}
+.statement-tab .statement-unpin:hover {
+  color: var(--text);
+}
+.results-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+.export-menu {
+  position: relative;
+}
+.export-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  padding: 4px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+.filter-bar .export-pop {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.export-pop button {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.export-pop button:hover,
+.export-pop button:focus-visible {
+  background: var(--hover);
+}
+.export-pop .muted {
+  font-weight: 400;
 }
