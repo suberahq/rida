@@ -27,6 +27,7 @@ import * as ImportSvc from "../bindings/github.com/suberahq/rida/cmd/app/imports
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monitorservice";
 import * as HealthSvc from "../bindings/github.com/suberahq/rida/cmd/app/healthservice";
+import * as ChangeSvc from "../bindings/github.com/suberahq/rida/cmd/app/changeservice";
 import * as NotesSvc from "../bindings/github.com/suberahq/rida/cmd/app/notesservice";
 import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
@@ -48,6 +49,21 @@ import type {
 import { AskStepState, ChatItemKind, UndoState } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { RowEvent, UndoColumn, UndoReview, UndoRow } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { HealthReport } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  ChangeOutcome,
+  ChangeReviewView,
+  StagingRun,
+  StagingTarget,
+} from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  ChangeCheck,
+  ChangeEdit,
+  ChangeNote,
+  ChangeProgress,
+  ChangeReview,
+  QueryEffect,
+} from "../bindings/github.com/suberahq/rida/internal/driver/models";
+export { ChangeKind, EffectMethod, Level } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import type { NotesView, TermOption, TermTry } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type {
   ColumnNote,
@@ -515,6 +531,38 @@ export const api = {
       const r = await NotesSvc.Try(sessionId, previous, t, question);
       return { ...r, options: r.options ?? [] };
     },
+  },
+  change: {
+    /** Reads what a schema change would do on the session's database, without making it. */
+    review: async (sessionId: string, req: ChangeRequest): Promise<ChangeReviewData> => {
+      const r = await ChangeSvc.Review(sessionId, {
+        sql: req.sql,
+        asWritten: req.asWritten ?? false,
+        trial: req.trial ?? false,
+        context: req.context ?? "",
+      });
+      return {
+        ...r,
+        edits: r.edits ?? [],
+        checks: r.checks ?? [],
+        notes: r.notes ?? [],
+        effects: r.effects ?? [],
+        staging: r.staging ?? [],
+      };
+    },
+    /** Makes a reviewed change on a connection of its own; cancel() stops it. A failure is in its error. */
+    run: (sessionId: string, statement: string) => ChangeSvc.Run(sessionId, statement),
+    /** Names the invalid index a stopped or failed concurrent build left behind, or "". */
+    leftover: (sessionId: string, statement: string) => ChangeSvc.Leftover(sessionId, statement),
+    /** Makes the change as written on a saved connection marked staging. */
+    runOnStaging: async (connectionId: string, statement: string): Promise<StagingRunData> => {
+      const r = await ChangeSvc.RunOnStaging(connectionId, statement);
+      return { ...r, checks: r.checks ?? [] };
+    },
+    /** How far an index build on the table is. */
+    progress: (sessionId: string, schema: string, table: string) => ChangeSvc.Progress(sessionId, schema, table),
+    /** Asks where to save the change as a migration file; "" when cancelled. */
+    saveFile: (sessionId: string, review: ChangeReviewData) => ChangeSvc.SaveFile(sessionId, review),
   },
   health: {
     /** Runs every health check on the monitor's own connection. */
@@ -1047,3 +1095,24 @@ export type { UndoColumn };
 function undoRow(r: UndoRow): UndoRowData {
   return { ...r, key: (r.key ?? {}) as Record<string, string>, columns: r.columns ?? [] };
 }
+
+/** A schema change to review, and where it came from. */
+export interface ChangeRequest {
+  sql: string;
+  /** Keeps the statement as written, without Rida's safer form. */
+  asWritten?: boolean;
+  /** Measures the effect in a transaction that is rolled back. */
+  trial?: boolean;
+  /** The query that suggested the change, compared first. */
+  context?: string;
+}
+
+export type ChangeReviewData = Omit<ChangeReviewView, "edits" | "checks" | "notes" | "effects" | "staging"> & {
+  edits: ChangeEdit[];
+  checks: ChangeCheck[];
+  notes: ChangeNote[];
+  effects: QueryEffect[];
+  staging: StagingTarget[];
+};
+export type StagingRunData = Omit<StagingRun, "checks"> & { checks: ChangeCheck[] };
+export type { ChangeOutcome, ChangeProgress, ChangeReview, StagingTarget };

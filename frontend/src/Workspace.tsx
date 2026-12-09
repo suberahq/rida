@@ -20,6 +20,7 @@ import { LogsView } from "./LogsView";
 import { ActivityView } from "./ActivityView";
 import { HealthView } from "./HealthView";
 import { NotesView } from "./NotesView";
+import { ChangeView, type ChangeOpen } from "./ChangeView";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
@@ -91,6 +92,12 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const [section, setSection] = useState<Section>("query");
   /** A backup to open on the Restore screen. */
   const [restoreRequest, setRestoreRequest] = useState<{ path: string; n: number } | null>(null);
+  /** A schema change to review, and the section to go back to after. */
+  const [changeRequest, setChangeRequest] = useState<ChangeOpen | null>(null);
+  const changeReturn = useRef<Section>("query");
+  /** The query tabs whose editor holds one schema change. */
+  const [changeTabs, setChangeTabs] = useState<Set<string>>(new Set());
+  const changeCallbacks = useRef(new Map<string, (yes: boolean) => void>());
   const [schema, setSchema] = useState("public");
   const [schemaFocus, setSchemaFocus] = useState<{
     name: string;
@@ -128,6 +135,29 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   // Pending changes in each tab, summed for the app so closing can ask first.
   const pendingByTab = useRef(new Map<string, number>());
   const pendingCallbacks = useRef(new Map<string, (n: number) => void>());
+  /** Reviews a schema change before it runs. */
+  function reviewChange(sql: string, source: string, context?: string) {
+    if (section !== "change") changeReturn.current = section;
+    setChangeRequest((r) => ({ sql, source, context, at: Date.now(), n: (r?.n ?? 0) + 1 }));
+    setSection("change");
+  }
+
+  function schemaChangeFor(tabId: string) {
+    let f = changeCallbacks.current.get(tabId);
+    if (!f) {
+      f = (yes: boolean) =>
+        setChangeTabs((s) => {
+          if (s.has(tabId) === yes) return s;
+          const next = new Set(s);
+          if (yes) next.add(tabId);
+          else next.delete(tabId);
+          return next;
+        });
+      changeCallbacks.current.set(tabId, f);
+    }
+    return f;
+  }
+
   function pendingFor(tabId: string) {
     let f = pendingCallbacks.current.get(tabId);
     if (!f) {
@@ -350,6 +380,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       cache: () => h().cache(),
       progress: () => h().progress(),
       explain: () => h().explain(),
+      sql: () => h().sql(),
     };
   });
 
@@ -463,6 +494,15 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
         {busy && (
           <button className="btn danger" onClick={() => runningHandle()?.cancel()} title="Cancel (Esc)">
             Cancel <span className="kbd">Esc</span>
+          </button>
+        )}
+        {onTabs && active?.kind === "query" && changeTabs.has(active.id) && (
+          <button
+            className="btn"
+            onClick={() => reviewChange(activeHandle()?.sql() ?? "", "a query tab")}
+            title="What it locks, costs and needs, and how it changes your queries, before it runs"
+          >
+            Review change
           </button>
         )}
         {onTabs && active?.kind === "query" && (
@@ -634,6 +674,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                         onOpenStructure={showStructure}
                         onOpenSql={(q) => newQuery(q)}
                         onPendingCount={pendingFor(t.id)}
+                        onReviewChange={(q, context) => reviewChange(q, "a query plan", context)}
+                        onSchemaChange={schemaChangeFor(t.id)}
                         onOpenReferencing={openReferencing}
                         onOpenRef={openRef}
                         onSave={(sql) => saveTab(t.id, sql)}
@@ -788,6 +830,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 onOpenSQL={(sql) => newQuery(sql, false, "Notes")}
                 onToast={setToast}
               />
+              <ChangeView
+                id="change"
+                active={section === "change"}
+                session={session}
+                environment={environment}
+                connection={label.includes(" · ") ? label.slice(0, label.lastIndexOf(" · ")) : label}
+                request={changeRequest}
+                onOpenSql={(sql) => newQuery(sql, false, "Schema change")}
+                onChanged={() => setObjectsKey((k) => k + 1)}
+                onDone={() => setSection(changeReturn.current)}
+                onToast={setToast}
+              />
               <HealthView
                 id="health"
                 active={section === "health"}
@@ -795,6 +849,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 connection={label}
                 onOpenActivity={() => show("activity")}
                 onOpenSQL={(sql) => newQuery(sql, false, "Health")}
+                onReview={(sql) => reviewChange(sql, "the Health dashboard")}
                 onOpenTable={(schema, name) =>
                   openData(
                     findTable(schema, name) ?? {

@@ -167,6 +167,9 @@ func main() {
 			}),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
 			application.NewService(&HealthService{mgr: mgr, history: recorder, sizes: store.NewDatabaseSizes(dir), log: log}),
+			application.NewService(&ChangeService{
+				mgr: mgr, history: recorder, saved: saved, conns: conns, secrets: store.Keychain{}, migrationsDir: migrationsDir, log: log,
+			}),
 			application.NewService(backups),
 			application.NewService(&RestoreService{
 				backups: backups, mgr: mgr, history: recorder, log: log,

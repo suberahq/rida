@@ -1,3 +1,4 @@
+import { isSchemaChange } from "./change";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, HealthAction, HealthStatus, type HealthCheckData, type HealthData, type SessionInfo } from "./api";
 
@@ -10,6 +11,8 @@ interface Props {
   onOpenActivity: () => void;
   /** Opens SQL in a new query tab, to read and run there. */
   onOpenSQL: (sql: string) => void;
+  /** Reviews a fix that is one schema change before it runs. */
+  onReview: (sql: string) => void;
   onOpenTable: (schema: string, name: string) => void;
   /** Opens Ask Rida with a message to send. */
   onAsk: (text: string) => void;
@@ -33,7 +36,17 @@ const TABLE_ITEMS = new Set(["missing-indexes", "bloat", "vacuum", "unused-index
  * what to do, and the largest tables beside them. The checks run on the
  * monitor's own connection, so they answer while a query here runs.
  */
-export function HealthView({ id, active, session, connection, onOpenActivity, onOpenSQL, onOpenTable, onAsk }: Props) {
+export function HealthView({
+  id,
+  active,
+  session,
+  connection,
+  onOpenActivity,
+  onOpenSQL,
+  onReview,
+  onOpenTable,
+  onAsk,
+}: Props) {
   const supported = session.capabilities.Health;
   const [report, setReport] = useState<HealthData | null>(null);
   const [error, setError] = useState("");
@@ -129,7 +142,8 @@ export function HealthView({ id, active, session, connection, onOpenActivity, on
         onOpenActivity();
         break;
       case HealthAction.HealthActionSQL:
-        onOpenSQL(c.sql);
+        if (isSchemaChange(c.sql)) onReview(c.sql);
+        else onOpenSQL(c.sql);
         break;
       case HealthAction.HealthActionTables:
         if (c.items.length === 1) onOpenTable(c.items[0].schema, c.items[0].name);
@@ -257,9 +271,16 @@ export function HealthView({ id, active, session, connection, onOpenActivity, on
                   {c.sql && (
                     <div className="health-sql">
                       <pre className="m">{c.sql}</pre>
-                      <button className="btn" onClick={() => onOpenSQL(c.sql)}>
-                        Open in a query tab
-                      </button>
+                      <div className="health-sql-actions">
+                        {isSchemaChange(c.sql) && (
+                          <button className="btn primary" onClick={() => onReview(c.sql)}>
+                            Review and run
+                          </button>
+                        )}
+                        <button className="btn" onClick={() => onOpenSQL(c.sql)}>
+                          Open in a query tab
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

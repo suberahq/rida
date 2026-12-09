@@ -1,3 +1,4 @@
+import { isSchemaChange } from "./change";
 import {
   forwardRef,
   useCallback,
@@ -141,6 +142,8 @@ export interface TabHandle {
   progress(): Progress | null;
   /** Shows how the database runs the editor's statement, in the Plan view. */
   explain(): void;
+  /** The editor's text. */
+  sql(): string;
 }
 
 interface Props {
@@ -180,6 +183,10 @@ interface Props {
   connectionName: string;
   /** Opens SQL in a new query tab, such as an index a plan suggests. */
   onOpenSql?: (sql: string) => void;
+  /** Reviews a schema change before it runs; context is the query that suggested it. */
+  onReviewChange?: (sql: string, context?: string) => void;
+  /** Hears whether the editor holds one schema change, which can be reviewed. */
+  onSchemaChange?: (yes: boolean) => void;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -563,7 +570,12 @@ export const TabView = forwardRef<TabHandle, Props>(
     }
     useEffect(() => () => explainCall.current?.cancel(), []);
 
+    const isChange = tab.kind === "query" && isSchemaChange(sql);
+    const onSchemaChange = props.onSchemaChange;
+    useEffect(() => onSchemaChange?.(isChange), [isChange, onSchemaChange]);
+
     useImperativeHandle(handle, () => ({
+      sql: () => sql,
       explain,
       run,
       waitEnd,
@@ -1332,6 +1344,7 @@ export const TabView = forwardRef<TabHandle, Props>(
                   onCancel={() => explainCall.current?.cancel()}
                   onRetry={explain}
                   onOpenSql={(q) => props.onOpenSql?.(q)}
+                  onReview={props.onReviewChange ? (q) => props.onReviewChange?.(q, sql) : undefined}
                 />
               ) : (
                 <div

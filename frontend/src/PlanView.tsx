@@ -22,11 +22,14 @@ export function PlanView({
   onCancel,
   onRetry,
   onOpenSql,
+  onReview,
 }: {
   plan: PlanState;
   onCancel: () => void;
   onRetry: () => void;
   onOpenSql: (sql: string) => void;
+  /** Reviews a suggested index before it is built. */
+  onReview?: (sql: string) => void;
 }) {
   const [raw, setRaw] = useState(false);
   if (plan.state === "running")
@@ -100,7 +103,7 @@ export function PlanView({
           </span>
         </div>
         {p.findings.map((f, i) => (
-          <Finding key={i} finding={f} onOpenSql={onOpenSql} />
+          <Finding key={i} finding={f} onOpenSql={onOpenSql} onReview={onReview} />
         ))}
         {p.analyzed && p.findings.length === 0 && (
           <div className="plan-finding ok-card">
@@ -157,7 +160,15 @@ function Step({ node, slowest, analyzed }: { node: QueryPlanNode; slowest: numbe
   );
 }
 
-function Finding({ finding, onOpenSql }: { finding: PlanFinding; onOpenSql: (sql: string) => void }) {
+function Finding({
+  finding,
+  onOpenSql,
+  onReview,
+}: {
+  finding: PlanFinding;
+  onOpenSql: (sql: string) => void;
+  onReview?: (sql: string) => void;
+}) {
   return (
     <div className={`plan-finding ${finding.severity === "warn" ? "warn-card" : "info-card"}`}>
       <span className="strong">{finding.title}</span>
@@ -165,9 +176,16 @@ function Finding({ finding, onOpenSql }: { finding: PlanFinding; onOpenSql: (sql
       {finding.sql && (
         <>
           <pre className="m">{finding.sql}</pre>
-          <button className="btn" onClick={() => onOpenSql(finding.sql)}>
-            Open in a query tab
-          </button>
+          <div className="plan-finding-actions">
+            {onReview && (
+              <button className="btn primary" onClick={() => onReview(finding.sql)}>
+                Review and build
+              </button>
+            )}
+            <button className="btn" onClick={() => onOpenSql(finding.sql)}>
+              Open in a query tab
+            </button>
+          </div>
         </>
       )}
     </div>

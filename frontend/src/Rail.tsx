@@ -12,6 +12,7 @@ export type Section =
   | "activity"
   | "health"
   | "notes"
+  | "change"
   | "settings"
   | "backup"
   | "restore";
@@ -60,6 +61,13 @@ const ICONS: Record<Section, React.ReactNode> = {
       <path d="M9 12h6M9 16h4" />
     </>
   ),
+  change: (
+    <>
+      <rect x="3" y="3" width="7" height="6" rx="1" />
+      <path d="M14 6h7M17.5 2.5v7M6.5 9v5a2 2 0 0 0 2 2H14" />
+      <rect x="14" y="13" width="7" height="6" rx="1" />
+    </>
+  ),
   backup: (
     <>
       <rect x="3" y="4" width="18" height="5" rx="1.5" />
@@ -104,6 +112,12 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
     title: "Your team's terms and column notes, which Ask Rida reads",
     rail: false,
   },
+  {
+    section: "change",
+    label: "Schema change review",
+    title: "What a schema change would lock, cost and need, before it runs",
+    rail: false,
+  },
   { section: "health", label: "Health", title: "Checks on the database's statistics, and its largest tables" },
   {
     section: "activity",
@@ -128,7 +142,7 @@ export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Se
         const on =
           s.section === current ||
           (s.section === "health" && current === "activity") ||
-          (s.section === "schema" && current === "notes");
+          (s.section === "schema" && (current === "notes" || current === "change"));
         return (
           <button
             key={s.section}

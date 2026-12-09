@@ -436,6 +436,40 @@ review in git. Each term shows how many saved queries and Ask Rida questions
 used it in the last 30 days; only term names and times are counted, never
 the questions.
 
+### Review a schema change before it runs
+
+<img src="docs/screenshots/schema-change.png" alt="Review this schema change: CREATE INDEX CONCURRENTLY on orders, two queries 1.8 and 2.5 times cheaper with the index, and the safety checks: no blocking lock, under a second, 1.5 MB, DROP INDEX ready to undo it" width="900">
+
+A schema change can come from a query tab (**Review change** shows when the
+editor holds one CREATE, ALTER, DROP or REINDEX), an index a plan suggests
+(**Review and build**), or a Health check whose fix is one statement. Before
+anything runs, the review reads the catalog and statistics and says:
+
+- **What Rida changed** to make it safer, such as adding `CONCURRENTLY` to an
+  index on production or a large table, or naming an unnamed index so it can
+  be dropped by name. **Run it as I wrote it** takes it back.
+- **Safety checks:** the lock it takes and what that blocks, a rough time
+  from the table's size, the disk an index needs, whether it can run in a
+  transaction, and the statement that undoes it. ALTER TABLE says which
+  actions read or rewrite the whole table, and suggests the safer way, such
+  as `NOT VALID` then `VALIDATE CONSTRAINT`.
+- **Warnings:** an index that repeats or covers another, transactions a
+  concurrent build waits for, sessions using the table, a NOT NULL column
+  added without a default, CASCADE.
+- **Effect on queries:** the saved and recent queries that read the table,
+  planned before and after. With the `hypopg` extension the index is
+  hypothetical and nothing is built; off production, without it, **Try it in
+  a rolled-back transaction** builds it, plans again and rolls back.
+
+**Run on staging first** makes it on a saved connection marked staging, then
+**Approve and run on production** (a second click on production) makes it
+here, on a connection of its own, with a Stop button and the index build's
+progress. Locks are waited for at most 5 s, so queries never queue behind
+the change. A failed or stopped concurrent build is checked for the invalid
+index it leaves, with **Review dropping it**. What ran is kept in History,
+and **Save as migration file** writes it, with its rollback, to the
+connection's `~/rida/migrations/<connection>`.
+
 ### Settings
 
 <img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">

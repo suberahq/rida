@@ -7597,3 +7597,256 @@ html.resizing-row * {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Schema change review: the statement and its effect on the left, the
+   safety checks on the right, the decision in the footer. */
+.change-page {
+  display: flex;
+  flex-direction: column;
+}
+.change-head .change-env {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.change-env.production {
+  padding: 6px 10px;
+  border: 1px solid var(--danger-line);
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.change-env.production .strong {
+  color: var(--danger);
+  font-weight: 600;
+}
+.change-env-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.change-empty {
+  padding: 24px 18px;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.change-empty p {
+  margin: 0;
+}
+.change-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  overflow: auto;
+}
+.change-main {
+  flex: 999 1 600px;
+  min-width: 0;
+  padding: 18px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.change-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+.change-title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.change-main .sql-code pre {
+  line-height: 22px;
+  padding: 12px 14px;
+}
+.change-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.change-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  line-height: 22px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  resize: vertical;
+  background: var(--surface);
+}
+.change-actions,
+.change-trial {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.change-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.45;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+.change-card.tone-info {
+  background: var(--accent-tint);
+  border-color: var(--accent-line);
+}
+.change-card.tone-info > .strong {
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+.change-card.tone-warn {
+  background: var(--warn-tint);
+  border-color: var(--warn-line);
+}
+.change-card.tone-warn > .strong {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+.change-card.tone-bad {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+}
+.change-card.tone-bad > .strong {
+  color: var(--danger);
+  font-weight: 600;
+}
+.change-card.tone-good {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+}
+.change-card.tone-good > .strong {
+  color: var(--ok);
+  font-weight: 600;
+}
+.change-card .link-btn {
+  align-self: flex-start;
+}
+.change-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--neutral-soft);
+  overflow: hidden;
+}
+.change-bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s;
+}
+.change-effects {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.change-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.change-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+}
+.change-table th,
+.change-table td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-cell);
+}
+.change-table th {
+  background: var(--chrome);
+  font-weight: 600;
+  border-bottom-color: var(--border);
+}
+.change-table tr:last-child td {
+  border-bottom: 0;
+}
+.change-table .num {
+  text-align: right;
+  white-space: nowrap;
+  width: 120px;
+}
+.change-query {
+  text-align: left;
+}
+.change-aside {
+  flex: 1 1 340px;
+  min-width: 0;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.change-aside-title {
+  font-weight: 600;
+  font-size: 14px;
+  padding-bottom: 4px;
+}
+.change-aside-sub {
+  font-weight: 600;
+  padding: 6px 0 4px;
+}
+.change-kv {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-cell);
+}
+.change-kv > :first-child {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+.change-kv > :last-child {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+}
+.change-aside .change-card {
+  margin-top: 8px;
+}
+.change-rollback {
+  margin-top: 10px;
+}
+.change-rollback .sql-code pre {
+  max-width: 100%;
+  padding-right: 64px;
+  white-space: pre;
+  overflow-x: auto;
+}
+.change-aside-foot {
+  line-height: 1.45;
+  padding-top: 12px;
+}
+.change-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--chrome);
+}
+.plan-finding-actions,
+.health-sql-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
