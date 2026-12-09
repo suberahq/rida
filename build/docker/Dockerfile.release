@@ -4,14 +4,15 @@
 # Build it with: make setup-release
 FROM golang:1.26-trixie AS go
 
-FROM node:26-trixie
+FROM node:26-trixie-slim
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/root/go/bin:/usr/local/go/bin:$PATH \
     GOTOOLCHAIN=local \
     APPIMAGE_EXTRACT_AND_RUN=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config gcc libc6-dev libgtk-4-dev libwebkitgtk-6.0-dev \
-        nsis file desktop-file-utils rsync \
+        nsis file desktop-file-utils rsync ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 ARG WAILS_VERSION
-RUN test -n "$WAILS_VERSION" && go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+RUN test -n "$WAILS_VERSION" && go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION} \
+    && go clean -cache -modcache
