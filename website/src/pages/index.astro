@@ -2,10 +2,9 @@
 import { Image } from "astro:assets";
 import Layout from "../layouts/Layout.astro";
 import Feature from "../components/Feature.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 
-import logo from "../../../assets/brand/rida-logo.svg";
-import logoOnDark from "../../../assets/brand/rida-logo-on-dark.svg";
-import mark from "../../../assets/brand/rida-mark.svg";
 // The Ask panel, cropped from docs/screenshots/ask-*.png (see README.md).
 import askResults from "../assets/ask-results-panel.png";
 import askSaved from "../assets/ask-saved-query-panel.png";
@@ -17,51 +16,18 @@ import importShot from "../../../docs/screenshots/import.png";
 import masking from "../../../docs/screenshots/column-masking.png";
 
 import { allReleases, checksums, downloads, releasePage, repo, version } from "../release";
-const year = new Date().getFullYear();
 ---
 
 <Layout
   title="Rida: the AI-native database client, fast, keyboard-first, and safe to hand to an agent"
-  description="Rida is a fast, keyboard-first PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite and Weaviate client for macOS, Windows and Linux. Ask your data questions in plain words, see every change before it runs, and keep your queries as files you own. Free and open source."
+  description="Rida is a fast, keyboard-first PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB and Weaviate client for macOS, Windows and Linux. Ask your data questions in plain words, see every change before it runs, and keep your queries as files you own. Free and open source."
 >
-  <header class="top">
-    <div class="wrap top-inner">
-      <a href="#" class="brand" aria-label="Rida, back to the top">
-        <img src={logo.src} alt="Rida" width="104" height="32" class="logo-light" />
-        <img src={logoOnDark.src} alt="" width="104" height="32" class="logo-dark" />
-      </a>
-      <nav class="sections" aria-label="Sections">
-        <a href="#ask">Ask Rida</a>
-        <a href="#features">Features</a>
-        <a href="#safety">Safety</a>
-        <a href="#download">Download</a>
-      </nav>
-      <a class="btn small" href={repo}>GitHub</a>
-      <details class="menu">
-        <summary aria-label="Menu">
-          <svg class="menu-open" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-          </svg>
-          <svg class="menu-close" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-          </svg>
-        </summary>
-        <nav class="menu-panel" aria-label="Sections">
-          <a href="#ask">Ask Rida</a>
-          <a href="#features">Features</a>
-          <a href="#safety">Safety</a>
-          <a href="#download">Download</a>
-          <a href="#start">Build from source</a>
-          <a href={repo}>GitHub</a>
-        </nav>
-      </details>
-    </div>
-  </header>
+  <SiteHeader home />
 
   <main>
     <section class="hero">
       <div class="wrap hero-text">
-        <p class="pill">Open source · PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite and Weaviate · macOS, Windows and Linux</p>
+        <p class="pill">Open source · PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB and Weaviate · macOS, Windows and Linux</p>
         <h1>
           The AI-native database client:
           <span class="h1-sub">fast, keyboard-first, and safe to hand to an agent.</span>
@@ -388,9 +354,9 @@ const year = new Date().getFullYear();
           <p class="eyebrow">Download</p>
           <h2 id="download-title">Get Rida {version}</h2>
           <p class="lede">
-            Install it, connect to PostgreSQL, MySQL, ClickHouse, SQL Server or Weaviate with a URL or the connection
-            form, or open an SQLite file, and see your first table. Rida is early: PostgreSQL, MySQL, ClickHouse, SQL
-            Server, SQLite and Weaviate are the databases it works with today.
+            Install it, connect to PostgreSQL, MySQL, ClickHouse, SQL Server, MongoDB or Weaviate with a URL or the
+            connection form, or open an SQLite file, and see your first table. Rida is early: PostgreSQL, MySQL,
+            ClickHouse, SQL Server, SQLite, MongoDB and Weaviate are the databases it works with today.
           </p>
         </div>
         <div class="downloads">
@@ -469,24 +435,7 @@ const year = new Date().getFullYear();
     </section>
   </main>
 
-  <footer class="foot">
-    <div class="wrap foot-inner">
-      <div class="foot-brand">
-        <img src={mark.src} alt="" width="36" height="36" />
-        <p>
-          <b>Rida</b> is Estonian for "row". The wolf is Estonia's national animal.<br />
-          Made by <a href="https://suberahq.com">Subera OÜ</a>.
-        </p>
-      </div>
-      <nav class="foot-links" aria-label="Project">
-        <a href={repo}>GitHub</a>
-        <a href={`${repo}/blob/main/LICENSE`}>Apache 2.0 license</a>
-        <a href={`${repo}/blob/main/SECURITY.md`}>Report a security problem</a>
-        <a href="https://suberahq.com">suberahq.com</a>
-      </nav>
-      <p class="copy">© {year} Subera OÜ</p>
-    </div>
-  </footer>
+  <SiteFooter />
 </Layout>
 
 <script>
@@ -497,23 +446,6 @@ const year = new Date().getFullYear();
     demo.removeAttribute("autoplay");
     demo.pause();
     demo.controls = true;
-  }
-
-  // The menu on small screens is a <details>, so it works without this;
-  // the script closes it after a pick, on Escape, and on a tap outside.
-  const menu = document.querySelector<HTMLDetailsElement>("details.menu");
-  if (menu) {
-    menu.querySelectorAll(".menu-panel a").forEach((a) => a.addEventListener("click", () => (menu.open = false)));
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && menu.open) {
-        menu.open = false;
-        menu.querySelector("summary")?.focus();
-      }
-    });
-    document.addEventListener("click", (e) => {
-      if (menu.open && !menu.contains(e.target as Node)) menu.open = false;
-    });
-    matchMedia("(min-width: 861px)").addEventListener("change", (e) => e.matches && (menu.open = false));
   }
 
   // Marks this computer's download. Without the script all three buttons

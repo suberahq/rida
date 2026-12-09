@@ -1,0 +1,85 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import { checked, competitors, rida } from "../../compare";
+import { downloads } from "../../release";
+
+const rows: { label: string; key: "license" | "openSource" | "databases" | "ai" | "mcp" }[] = [
+  { label: "Licence", key: "license" },
+  { label: "Open source", key: "openSource" },
+  { label: "Databases", key: "databases" },
+  { label: "AI", key: "ai" },
+  { label: "Coding agents (MCP)", key: "mcp" },
+];
+---
+
+<Layout
+  title="Rida compared with TablePlus, DBeaver, DataGrip and Beekeeper Studio"
+  description="How Rida, the free and open source AI-native database client, compares with TablePlus, DBeaver, DataGrip and Beekeeper Studio: licence, databases, AI and coding agents."
+>
+  <SiteHeader />
+  <main>
+    <section class="compare-hero">
+      <div class="wrap">
+        <p class="eyebrow">Compare</p>
+        <h1>Rida beside the clients you know</h1>
+        <p class="lede">
+          Every one of these is a good database client. Here is what each does well, where Rida is different, and when
+          you should pick the other one.
+        </p>
+      </div>
+    </section>
+
+    <section class="wrap compare-cards" aria-label="Comparisons">
+      {
+        competitors.map((c) => (
+          <a class="card compare-card" href={`/compare/${c.slug}/`}>
+            <h2>Rida vs {c.name}</h2>
+            <p>{c.summary}</p>
+            <span class="more-link">Read the comparison →</span>
+          </a>
+        ))
+      }
+    </section>
+
+    <section class="wrap compare-table-wrap" aria-labelledby="glance-title">
+      <h2 id="glance-title" class="section-title">At a glance</h2>
+      <div class="table-scroll">
+        <table class="compare-table wide">
+          <thead>
+            <tr>
+              <th scope="col"></th>
+              <th scope="col" class="rida-col">Rida</th>
+              {competitors.map((c) => <th scope="col">{c.name}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {
+              rows.map((r) => (
+                <tr>
+                  <th scope="row">{r.label}</th>
+                  <td class="rida-col">{rida[r.key]}</td>
+                  {competitors.map((c) => <td>{c[r.key]}</td>)}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="fine checked">
+        Checked against each client's own site in {checked}. Products change: if something here is out of date,{" "}
+        <a href="https://github.com/suberahq/rida/issues">tell us</a> and we will fix it.
+      </p>
+    </section>
+
+    <section class="wrap compare-cta">
+      <h2>Try it on your own database</h2>
+      <p class="lede">Free, with no account. Connect with a URL and see your first table in a minute.</p>
+      <div class="cta">
+        {downloads.map((d) => <a class="btn" href={d.primary.href}>Download for {d.name}</a>)}
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</Layout>

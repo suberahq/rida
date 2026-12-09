@@ -1,0 +1,25 @@
+---
+import mark from "../../../assets/brand/rida-mark.svg";
+import { repo } from "../release";
+const year = new Date().getFullYear();
+---
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <div class="foot-brand">
+      <img src={mark.src} alt="" width="36" height="36" />
+      <p>
+        <b>Rida</b> is Estonian for "row". The wolf is Estonia's national animal.<br />
+        Made by <a href="https://suberahq.com">Subera OÜ</a>.
+      </p>
+    </div>
+    <nav class="foot-links" aria-label="Project">
+      <a href={repo}>GitHub</a>
+      <a href="/compare/">Compare</a>
+      <a href={`${repo}/blob/main/LICENSE`}>Apache 2.0 license</a>
+      <a href={`${repo}/blob/main/SECURITY.md`}>Report a security problem</a>
+      <a href="https://suberahq.com">suberahq.com</a>
+    </nav>
+    <p class="copy">© {year} Subera OÜ</p>
+  </div>
+</footer>

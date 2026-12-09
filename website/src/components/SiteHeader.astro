@@ -1,0 +1,66 @@
+---
+import logo from "../../../assets/brand/rida-logo.svg";
+import logoOnDark from "../../../assets/brand/rida-logo-on-dark.svg";
+import { repo } from "../release";
+
+interface Props {
+  /** True on the home page, whose sections the links scroll to. */
+  home?: boolean;
+}
+const { home = false } = Astro.props;
+const at = home ? "" : "/";
+const sections = [
+  { href: `${at}#ask`, label: "Ask Rida" },
+  { href: `${at}#features`, label: "Features" },
+  { href: `${at}#safety`, label: "Safety" },
+  { href: "/compare/", label: "Compare" },
+  { href: `${at}#download`, label: "Download" },
+];
+---
+
+<header class="top">
+  <div class="wrap top-inner">
+    <a href={home ? "#" : "/"} class="brand" aria-label={home ? "Rida, back to the top" : "Rida, home"}>
+      <img src={logo.src} alt="Rida" width="104" height="32" class="logo-light" />
+      <img src={logoOnDark.src} alt="" width="104" height="32" class="logo-dark" />
+    </a>
+    <nav class="sections" aria-label="Sections">
+      {sections.map((s) => <a href={s.href}>{s.label}</a>)}
+    </nav>
+    <a class="btn small" href={repo}>GitHub</a>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="menu-open" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+        </svg>
+        <svg class="menu-close" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+        </svg>
+      </summary>
+      <nav class="menu-panel" aria-label="Sections">
+        {sections.map((s) => <a href={s.href}>{s.label}</a>)}
+        <a href={`${at}#start`}>Build from source</a>
+        <a href={repo}>GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<script>
+  // The menu on small screens is a <details>, so it works without this;
+  // the script closes it after a pick, on Escape, and on a tap outside.
+  const menu = document.querySelector<HTMLDetailsElement>("details.menu");
+  if (menu) {
+    menu.querySelectorAll(".menu-panel a").forEach((a) => a.addEventListener("click", () => (menu.open = false)));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && menu.open) {
+        menu.open = false;
+        menu.querySelector("summary")?.focus();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (menu.open && !menu.contains(e.target as Node)) menu.open = false;
+    });
+    matchMedia("(min-width: 861px)").addEventListener("change", (e) => e.matches && (menu.open = false));
+  }
+</script>

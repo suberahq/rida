@@ -1,0 +1,117 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import { checked, competitors, type Competitor } from "../../compare";
+import { downloads, repo } from "../../release";
+
+export function getStaticPaths() {
+  return competitors.map((c) => ({ params: { slug: c.slug }, props: { c } }));
+}
+
+const { c } = Astro.props as { c: Competitor };
+const others = competitors.filter((o) => o.slug !== c.slug);
+---
+
+<Layout
+  title={`Rida vs ${c.name}: an open source, AI-native alternative`}
+  description={`How Rida compares with ${c.name}: price and licence, databases, AI, and coding agents over MCP. What ${c.name} does better, where Rida is different, and when to choose each.`}
+>
+  <SiteHeader />
+  <main>
+    <section class="compare-hero">
+      <div class="wrap">
+        <p class="eyebrow"><a href="/compare/">Compare</a></p>
+        <h1>Rida vs {c.name}</h1>
+        <p class="lede">
+          {c.name} is {c.summary.charAt(0).toLowerCase() + c.summary.slice(1)} Rida is a free, open source client built
+          around AI that reads your data and changes that wait for you.
+        </p>
+      </div>
+    </section>
+
+    <section class="wrap compare-table-wrap" aria-labelledby="side-title">
+      <h2 id="side-title" class="section-title">Side by side</h2>
+      <div class="table-scroll">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th scope="col"></th>
+              <th scope="col" class="rida-col">Rida</th>
+              <th scope="col">{c.name}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              c.rows.map((r) => (
+                <tr>
+                  <th scope="row">{r.topic}</th>
+                  <td class="rida-col">{r.rida}</td>
+                  <td>{r.them}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="wrap compare-split">
+      <div class="card">
+        <h2>Where {c.name} is ahead</h2>
+        <ul>{c.theyLead.map((t) => <li>{t}</li>)}</ul>
+      </div>
+      <div class="card rida-card">
+        <h2>Where Rida is ahead</h2>
+        <ul class="checks">{c.ridaLeads.map((t) => <li>{t}</li>)}</ul>
+      </div>
+    </section>
+
+    <section class="wrap compare-choose">
+      <div>
+        <h3>Choose {c.name} if</h3>
+        <p>{c.chooseThem}</p>
+      </div>
+      <div>
+        <h3>Choose Rida if</h3>
+        <p>{c.chooseRida}</p>
+      </div>
+    </section>
+
+    <section class="wrap compare-cta">
+      <h2>Try Rida beside {c.name}</h2>
+      <p class="lede">Rida is free with no account, so there is nothing to lose in trying both on the same database.</p>
+      <div class="cta">
+        {downloads.map((d) => <a class="btn" href={d.primary.href}>Download for {d.name}</a>)}
+        <a class="btn" href={repo}>Read the code</a>
+      </div>
+    </section>
+
+    <section class="wrap compare-foot">
+      <p class="fine">
+        What this page says of {c.name} was checked against its own pages in {checked}:{" "}
+        {
+          c.sources.map((s, i) => (
+            <>
+              {i > 0 && ", "}
+              <a href={s.href}>{s.label}</a>
+            </>
+          ))
+        }. Products change: if something here is out of date, <a href={`${repo}/issues`}>tell us</a> and we will fix
+        it. {c.name} is a trademark of its owner, who has not reviewed this page.
+      </p>
+      <p class="fine">
+        Also compare Rida with{" "}
+        {
+          others.map((o, i) => (
+            <>
+              {i > 0 && (i === others.length - 1 ? " and " : ", ")}
+              <a href={`/compare/${o.slug}/`}>{o.name}</a>
+            </>
+          ))
+        }.
+      </p>
+    </section>
+  </main>
+  <SiteFooter />
+</Layout>
