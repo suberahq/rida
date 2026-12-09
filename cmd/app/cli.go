@@ -59,8 +59,8 @@ Usage:
 
 <connection> is a saved connection's name, or a URL such as postgres://
 or mysql:// with --env local|staging|production (production when left
-out). Passwords come from the keychain, or for a URL from the engine's own
-variable: PGPASSWORD, MYSQL_PWD.
+out). Passwords come from the keychain, or from the engine's own variable,
+such as PGPASSWORD or MYSQL_PWD.
 
 Exit codes:
   0  done
@@ -272,8 +272,14 @@ func (a *cliApp) connect(ctx context.Context, target, env string) (string, store
 			password = a.getenv(info.PasswordEnv)
 		}
 		cfg = driver.ConnConfig{Host: u.Hostname(), Port: port, Database: strings.TrimPrefix(u.Path, "/"), User: u.User.Username(), Password: password}
+		if info.URLDatabaseParam != "" {
+			if cfg.Database != "" && info.URLInstanceSep != "" {
+				cfg.Host += info.URLInstanceSep + cfg.Database
+			}
+			cfg.Database = u.Query().Get(info.URLDatabaseParam)
+		}
 		for k, v := range u.Query() {
-			if k != "password" && len(v) > 0 {
+			if k != "password" && k != info.URLDatabaseParam && len(v) > 0 {
 				if cfg.Options == nil {
 					cfg.Options = map[string]string{}
 				}
@@ -310,7 +316,10 @@ func (a *cliApp) connect(ctx context.Context, target, env string) (string, store
 		}
 		password, err := a.secrets.Get(c.SecretKey())
 		if errors.Is(err, store.ErrSecretNotFound) {
-			password, err = a.getenv("PGPASSWORD"), nil
+			password, err = "", nil
+			if d, err := driver.Lookup(c.Driver); err == nil && d.Info().PasswordEnv != "" {
+				password = a.getenv(d.Info().PasswordEnv)
+			}
 		}
 		if err != nil {
 			return "", c, err

@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/PostgreSQL-supported-336791" alt="PostgreSQL">
   <img src="https://img.shields.io/badge/MySQL-supported-4479A1" alt="MySQL">
   <img src="https://img.shields.io/badge/ClickHouse-supported-FFCC01" alt="ClickHouse">
+  <img src="https://img.shields.io/badge/SQL%20Server-supported-CC2927" alt="SQL Server">
   <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
@@ -38,7 +39,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse** and **SQLite** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server** and **SQLite** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -184,6 +185,34 @@ and rolls them back; for other statements it says that nothing could be
 tried before you approve. Importing files, editing structure in place,
 Health, Activity, Backup and Restore are not built for MySQL yet, nor
 Explain on MariaDB.
+
+#### A SQL Server database
+
+Switch **Engine** to SQL Server, or paste a URL such as
+`sqlserver://user@host:1433?database=shop`, with a named instance in its
+path when there is one. Rida works with SQL Server 2016 and later and with
+Azure SQL, logging in with a SQL Server login. Connections are encrypted
+when the server can, and the connection test says why a login failed: a
+wrong password, a database the login cannot open, a disabled login, an
+expired password, or an Azure firewall that does not know this address.
+
+Each schema of the database is listed with its tables, views, functions and
+procedures. Values read as SQL Server shows them: decimals to their scale,
+times to their precision, bits as 1 and 0, GUIDs as text. A batch runs as
+one, so the variables it declares last to its end; its first result set
+fills the grid, and what its statements changed adds up in the count. **Structure** shows types,
+identities, defaults, computed columns, the values a check allows, indexes
+with their included columns and filters, triggers, and the views that read
+each column, and **Schema** writes the statements that make each table.
+Functions show what they use and what uses them, and can be tried.
+
+Writes are tried first in a transaction that is rolled back, schema changes
+included, since SQL Server can roll those back too. SQL Server has no
+read-only session, so Rida keeps one itself: Ask Rida, agents, lookups and
+read-only policies run only statements that read, inside a transaction that
+is always rolled back. Explain, editing rows and structure, Import, Health,
+Activity and Windows or Microsoft Entra logins are not built for SQL Server
+yet; without a plan to price, a policy's cost limit stops every write.
 
 #### A ClickHouse server
 
@@ -925,7 +954,11 @@ The password is `rida`.
 (`mysql://rida@localhost:3306/rida`, password `rida`), and `make test-mysql`
 runs the MySQL driver's tests against it. `make db-clickhouse-up` starts
 ClickHouse with a million events (`clickhouse://rida@localhost:8123/rida`,
-password `rida`), and `make test-clickhouse` runs its tests.
+password `rida`), and `make test-clickhouse` runs its tests. `make
+db-mssql-up` starts SQL Server 2022 with the same shop
+(`sqlserver://rida@localhost:1433?database=rida`, password `rida`), and
+`make test-mssql` runs its tests; on Apple silicon, Docker Desktop runs it
+with Rosetta.
 
 `make package` builds an installer for your OS: a `.dmg` on macOS, an
 AppImage, `.deb`, `.rpm` and Arch package on Linux, or an NSIS installer on
@@ -1004,6 +1037,7 @@ internal/driver/   the driver interface and its capabilities
 internal/driver/postgres/   the PostgreSQL driver (pgx)
 internal/driver/mysql/      the MySQL and MariaDB driver (go-sql-driver/mysql)
 internal/driver/clickhouse/ the ClickHouse driver (its HTTP interface, no library)
+internal/driver/mssql/      the SQL Server driver (microsoft/go-mssqldb)
 internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
 internal/store/    connections, history, saved queries and settings on disk
@@ -1020,9 +1054,10 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines:** Weaviate, Microsoft SQL Server, MongoDB and Redis.
-- **More of MySQL and ClickHouse:** importing files, editing structure,
-  editing ClickHouse rows, Health and Activity, and Explain on ClickHouse.
+- **More engines:** Weaviate, MongoDB and Redis.
+- **More of MySQL, ClickHouse and SQL Server:** importing files, editing
+  structure, editing ClickHouse and SQL Server rows, Health and Activity,
+  and Explain on ClickHouse and SQL Server.
 
 ## Contributing
 

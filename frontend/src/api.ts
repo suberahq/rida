@@ -1423,7 +1423,11 @@ export const engineForScheme = (scheme: string) =>
 export const exampleURLs = () =>
   engineList
     .filter((e) => (e.urlSchemes ?? []).length > 0)
-    .map((e) => `${e.urlSchemes![0]}://user@host:${e.defaultPort}/database`);
+    .map((e) =>
+      e.urlDatabaseParam
+        ? `${e.urlSchemes![0]}://user@host:${e.defaultPort}?${e.urlDatabaseParam}=database`
+        : `${e.urlSchemes![0]}://user@host:${e.defaultPort}/database`,
+    );
 
 /** The last part of a path: "shop.db" for "~/data/shop.db". */
 export const baseName = (path: string) =>

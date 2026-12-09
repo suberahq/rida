@@ -67,7 +67,34 @@ services:
       retries: 90
       start_period: 10s
 
+  # Microsoft SQL Server, for its driver. Opt in: make db-mssql-up. The
+  # image is built for x86-64 only; Docker Desktop on Apple silicon runs it
+  # with Rosetta. The first start runs scripts/seed-mssql.sql.
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    profiles: ["mssql"]
+    user: root
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Rida-dev-1
+    ports:
+      - "127.0.0.1:${RIDA_MSSQL_PORT:-1433}:1433"
+    entrypoint: ["/seed/mssql-start.sh"]
+    volumes:
+      - ./scripts/mssql-start.sh:/seed/mssql-start.sh:ro
+      - ./scripts/seed-mssql.sql:/seed/seed-mssql.sql:ro
+      - mssqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U rida -P rida -b -Q 'SELECT TOP 1 1 FROM rida.sales.orders'"]
+      interval: 3s
+      timeout: 10s
+      retries: 100
+      start_period: 20s
+
 volumes:
   pgdata:
   mysqldata:
   clickhousedata:
+  mssqldata:

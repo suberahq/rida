@@ -27,4 +27,11 @@ type Info struct {
 	// PasswordEnv is the environment variable the engine's own tools read
 	// a password from, which the command line reads too for a URL.
 	PasswordEnv string `json:"passwordEnv"`
+	// URLDatabaseParam is the query parameter a connection URL names the
+	// database with, when its path does not: "database" where the path
+	// names a server instance. Empty when the path is the database.
+	URLDatabaseParam string `json:"urlDatabaseParam"`
+	// URLInstanceSep joins a URL's path to its host when the path names a
+	// server instance, as host\instance; empty when it does not.
+	URLInstanceSep string `json:"urlInstanceSep"`
 }

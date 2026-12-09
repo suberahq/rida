@@ -451,6 +451,33 @@ func TestClickHouseConnection(t *testing.T) {
 	}
 }
 
+func TestSQLServerConnection(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MSSQL") != "1" {
+		t.Skip("set RIDA_TEST_MSSQL=1 to test against SQL Server")
+	}
+	s, _, _ := newTestService(t)
+	ctx := context.Background()
+	form := ConnectForm{Name: "shop", Driver: "sqlserver", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 1433,
+		Database: "rida", User: "rida", Password: "rida"}
+	r, err := s.Test(ctx, form, "t")
+	if err != nil || !r.OK || !strings.HasPrefix(r.ServerVersion, "2022") {
+		t.Fatalf("test: %+v %v", r, err)
+	}
+	bad := form
+	bad.Password = "wrong"
+	r, err = s.Test(ctx, bad, "t")
+	if err != nil || r.OK || r.Advice == nil || !strings.HasPrefix(r.Advice.Title, "Wrong password") {
+		t.Errorf("wrong password: %+v %v", r.Advice, err)
+	}
+	res, err := s.Connect(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session.Driver != "sqlserver" || !res.Session.Capabilities.Transactions || !res.Session.Capabilities.Schemas {
+		t.Errorf("session %+v", res.Session)
+	}
+}
+
 func TestPromptsNameTheEngine(t *testing.T) {
 	for _, p := range []string{systemPrompt("production", "ClickHouse"), inlineSystem("production", "ClickHouse", InlineExplain), tryPrompt("ClickHouse")} {
 		if !strings.Contains(p, "ClickHouse") || strings.Contains(p, "PostgreSQL") {

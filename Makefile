@@ -116,6 +116,14 @@ db-mysql-up: ## Start the local MySQL (seeds a small shop on first start)
 db-clickhouse-up: ## Start the local ClickHouse (seeds a million events on first start)
 	docker compose --profile clickhouse up -d --wait clickhouse
 
+.PHONY: db-mssql-up
+db-mssql-up: ## Start the local SQL Server (seeds a small shop on first start)
+	docker compose --profile mssql up -d --wait mssql
+
+.PHONY: db-mssql
+db-mssql: ## Open sqlcmd on the local SQL Server
+	docker compose exec mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U rida -P rida -d rida
+
 .PHONY: db-clickhouse
 db-clickhouse: ## Open clickhouse-client on the local ClickHouse
 	docker compose exec clickhouse clickhouse-client -u rida --password rida -d rida
@@ -145,6 +153,10 @@ test-mysql: db-mysql-up ## Run the MySQL driver's tests against the local MySQL
 .PHONY: test-clickhouse
 test-clickhouse: db-clickhouse-up ## Run the ClickHouse driver's tests against the local ClickHouse
 	RIDA_TEST_CLICKHOUSE=1 go test -race -count=1 ./internal/driver/clickhouse/...
+
+.PHONY: test-mssql
+test-mssql: db-mssql-up ## Run the SQL Server driver's tests against the local SQL Server
+	RIDA_TEST_MSSQL=1 go test -race -count=1 ./internal/driver/mssql/...
 
 .PHONY: fmt
 fmt: ## Format the Go code

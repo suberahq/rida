@@ -293,3 +293,27 @@ func TestCLIURLs(t *testing.T) {
 		t.Errorf("connection %+v", c)
 	}
 }
+
+// TestCLISQLServerURL reads a sqlserver:// URL, whose database is a
+// parameter.
+func TestCLISQLServerURL(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MSSQL") != "1" {
+		t.Skip("set RIDA_TEST_MSSQL=1 to open a sqlserver:// URL")
+	}
+	ctx := context.Background()
+	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+	a := &cliApp{mgr: mgr, getenv: func(k string) string {
+		if k == "SQLCMDPASSWORD" {
+			return "rida"
+		}
+		return ""
+	}}
+	sid, c, err := a.connect(ctx, "sqlserver://rida@127.0.0.1?database=rida", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Driver != "sqlserver" || c.Port != 1433 || c.Database != "rida" || sid == "" {
+		t.Errorf("connection %+v", c)
+	}
+}

@@ -95,9 +95,15 @@ export function parseURL(text: string): Prefill | null {
   } catch {
     return null;
   }
-  const host = decodeURIComponent(u.hostname);
+  let host = decodeURIComponent(u.hostname);
   if (!host) return null;
-  const database = decodeURIComponent(u.pathname.replace(/^\//, ""));
+  let database = decodeURIComponent(u.pathname.replace(/^\//, ""));
+  // Engines whose path names a server instance take the database from a
+  // parameter.
+  if (engine.urlDatabaseParam) {
+    if (database && engine.urlInstanceSep) host += engine.urlInstanceSep + database;
+    database = u.searchParams.get(engine.urlDatabaseParam) ?? "";
+  }
   const user = decodeURIComponent(u.username);
   return {
     driver: engine.driver,
