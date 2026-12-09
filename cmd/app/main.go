@@ -159,6 +159,7 @@ func main() {
 			application.NewService(aiSettings),
 			application.NewService(ask),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
+			application.NewService(&HealthService{mgr: mgr, history: recorder, sizes: store.NewDatabaseSizes(dir), log: log}),
 			application.NewService(backups),
 			application.NewService(&RestoreService{
 				backups: backups, mgr: mgr, history: recorder, log: log,

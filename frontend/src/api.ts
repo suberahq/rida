@@ -26,6 +26,7 @@ import * as HistorySvc from "../bindings/github.com/suberahq/rida/cmd/app/histor
 import * as ImportSvc from "../bindings/github.com/suberahq/rida/cmd/app/importservice";
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monitorservice";
+import * as HealthSvc from "../bindings/github.com/suberahq/rida/cmd/app/healthservice";
 import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
@@ -45,6 +46,13 @@ import type {
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import { AskStepState, ChatItemKind, UndoState } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { RowEvent, UndoColumn, UndoReview, UndoRow } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type { HealthReport } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  HealthCheck as HealthCheckModel,
+  HealthItem,
+  LargeTable,
+} from "../bindings/github.com/suberahq/rida/internal/driver/models";
+export { HealthAction, HealthStatus } from "../bindings/github.com/suberahq/rida/internal/driver/models";
 import type {
   ActivityEntry,
   ConnectForm,
@@ -478,6 +486,18 @@ export const api = {
   },
   /** Row edits from the table browser. */
   /** Importing rows from a file into a table. Files are read in Go, on this computer. */
+  health: {
+    /** Runs every health check on the monitor's own connection. */
+    check: async (sessionId: string): Promise<HealthData> => {
+      const r = await HealthSvc.Check(sessionId);
+      return {
+        ...r,
+        checks: (r.checks ?? []).map((c) => ({ ...c, items: c.items ?? [] })),
+        largest: r.largest ?? [],
+        sizeSince: r.sizeSince ?? null,
+      };
+    },
+  },
   monitor: {
     /** Every session on the server, as the monitor's own connection sees them. */
     activity: async (sessionId: string): Promise<ServerActivity> => {
@@ -708,6 +728,16 @@ export const api = {
     clear: () => HistorySvc.Clear(scopeSession),
   },
 };
+
+/** A health check with its items present. */
+export type HealthCheckData = Omit<HealthCheckModel, "items"> & { items: HealthItem[] };
+/** A run of the health checks with its lists present. */
+export type HealthData = Omit<HealthReport, "checks" | "largest" | "sizeSince"> & {
+  checks: HealthCheckData[];
+  largest: LargeTable[];
+  sizeSince: string | null;
+};
+export type { HealthItem, LargeTable };
 
 /** A table's structure with its lists present. */
 export type StructColumnData = Omit<StructColumn, "keys" | "views" | "choices" | "checks"> & {

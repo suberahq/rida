@@ -7042,3 +7042,212 @@ html.resizing-row * {
 .unassigned-note .btn {
   flex: none;
 }
+
+/* Health: figures, fixed checks against the statistics, largest tables. */
+.health-page {
+  display: flex;
+  flex-direction: column;
+}
+.health-empty {
+  padding: 24px 16px;
+}
+.health-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  overflow: auto;
+}
+.health-main {
+  flex: 999 1 600px;
+  min-width: 0;
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.health-main .g {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.health-main .stat-value {
+  font-size: 24px;
+}
+.health-checks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.health-checks-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.health-table {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.health-row {
+  display: grid;
+  grid-template-columns: 210px 90px minmax(220px, 1fr) 150px;
+  align-items: center;
+  min-width: 680px;
+  border-bottom: 1px solid var(--border-cell);
+  cursor: pointer;
+}
+.health-row > span {
+  padding: 9px 12px;
+  min-width: 0;
+}
+.health-row:hover:not(.health-head) {
+  background: var(--hover);
+}
+.health-row.open {
+  background: var(--accent-tint);
+}
+.health-head {
+  background: var(--chrome);
+  border-bottom-color: var(--border);
+  font-weight: 600;
+  cursor: default;
+}
+.health-name {
+  font-weight: 500;
+  display: flex;
+  gap: 6px;
+}
+.health-caret {
+  color: var(--faint);
+  width: 10px;
+}
+.health-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: var(--neutral-soft);
+  color: var(--muted);
+}
+.health-badge.pass {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.health-badge.warning {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.health-badge.fail {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.health-none {
+  padding: 14px 12px;
+}
+.health-more {
+  min-width: 680px;
+  box-sizing: border-box;
+  padding: 10px 12px 14px 34px;
+  border-bottom: 1px solid var(--border-cell);
+  background: var(--chrome-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.health-more > p {
+  margin: 0;
+  line-height: 1.45;
+}
+.health-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  gap: 4px 16px;
+}
+.health-items li {
+  display: contents;
+}
+.health-sql {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.health-sql pre {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.health-side {
+  flex: 1 1 340px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.health-bars {
+  display: grid;
+  grid-template-columns: minmax(0, 110px) minmax(0, 1fr) 64px;
+  gap: 10px;
+  align-items: center;
+}
+.health-bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.health-bar {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--border-cell);
+  display: flex;
+}
+.health-bar > span {
+  border-radius: 5px;
+  background: var(--accent);
+}
+.health-bar-size {
+  text-align: right;
+}
+.health-side .card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  line-height: 1.45;
+}
+.health-warn {
+  background: var(--warn-tint);
+  border-color: var(--warn-line) !important;
+}
+.health-warn b {
+  color: var(--warn-text);
+}
+.health-warn .btn {
+  align-self: stretch;
+  text-align: center;
+}
+.health-how {
+  background: var(--chrome-2);
+}

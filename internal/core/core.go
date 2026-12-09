@@ -1052,6 +1052,27 @@ func (m *Manager) withMonitor(ctx context.Context, sessionID string, f func(driv
 	return f(s.monitor)
 }
 
+// ErrNoHealth is returned when the engine has no health checks.
+var ErrNoHealth = errors.New("this database has no health checks")
+
+// Health runs the engine's health checks on the session's monitor
+// connection, so they answer while the session runs a statement.
+func (m *Manager) Health(ctx context.Context, sessionID string) (driver.Health, error) {
+	var h driver.Health
+	err := m.withMonitor(ctx, sessionID, func(c driver.ActivityConn) (err error) {
+		hc, ok := c.(driver.HealthConn)
+		if !ok {
+			return ErrNoHealth
+		}
+		h, err = hc.Health(ctx)
+		return err
+	})
+	if errors.Is(err, ErrNoActivity) {
+		err = ErrNoHealth
+	}
+	return h, err
+}
+
 // ErrNoCatalog is returned when the engine cannot describe its other
 // objects and roles.
 var ErrNoCatalog = errors.New("this database cannot list its other objects and roles")

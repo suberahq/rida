@@ -53,6 +53,8 @@ type Capabilities struct {
 	Activity bool
 	// Catalog is true when connections are CatalogConns.
 	Catalog bool
+	// Health is true when connections are HealthConns.
+	Health bool
 }
 
 // Driver is one database engine.

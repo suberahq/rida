@@ -18,6 +18,7 @@ import { envLabel } from "./ConnectForm";
 import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
 import { ActivityView } from "./ActivityView";
+import { HealthView } from "./HealthView";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
@@ -775,6 +776,31 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 onOpenSql={(sql) => newQuery(sql)}
               />
               <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
+              <HealthView
+                id="health"
+                active={section === "health"}
+                session={session}
+                connection={label}
+                onOpenActivity={() => show("activity")}
+                onOpenSQL={(sql) => newQuery(sql, false, "Health")}
+                onOpenTable={(schema, name) =>
+                  openData(
+                    findTable(schema, name) ?? {
+                      schema,
+                      name,
+                      kind: ObjectKind.KindTable,
+                      rowEstimate: -1,
+                      signature: "",
+                      language: "",
+                      ref: "",
+                    },
+                  )
+                }
+                onAsk={(text) => {
+                  setAskDraft((d) => ({ text, n: (d?.n ?? 0) + 1 }));
+                  setAsking(true);
+                }}
+              />
               <BackupView
                 id="backup"
                 active={section === "backup"}

@@ -264,11 +264,31 @@ in the table, which you can skip, update or stop on. The rows go in one
 transaction, and afterwards you can save an undo script and the skipped rows
 with the reason for each. Files are read on your computer.
 
+### Check the database's health
+
+<img src="docs/screenshots/health.png" alt="Health: database size, connections, cache hit rate and oldest transaction, then eleven checks with a long query, bloat, a sequence near its limit and an invalid index found" width="900">
+
+**Health** runs eleven fixed checks against the database's statistics: long
+queries, transactions left idle, unused and missing indexes, dead rows,
+tables due a vacuum, transaction ID wraparound, sequences near their limit,
+invalid indexes, replication lag and stale slots, and connections in use.
+Each says pass, warning or fail and why, in plain words. Expand one to see
+what it found and what it measures; where there is something to do, it
+offers the SQL to review in a query tab, the tables to open, or the activity
+monitor. Nothing runs by itself. A check that cannot tell yet, such as
+unused indexes when the statistics are under a week old, says so and is
+skipped. Above the checks: the database's size and how it changed this week,
+connections in use, the cache hit rate and the oldest open transaction;
+beside them, the largest tables with their indexes. **Ask Rida to
+summarize** hands the results to Ask Rida, never any rows; Rida's checks
+decide what passes, the AI only explains. The checks run on the monitor's
+own connection, with short lock and statement timeouts.
+
 ### See what the server is doing
 
 <img src="docs/screenshots/activity.png" alt="The activity monitor: a session left idle in a transaction holds a row that two others wait for" width="900">
 
-**Activity** lists the server's sessions every two seconds, the ones causing
+**Activity**, opened from Health, lists the server's sessions every two seconds, the ones causing
 trouble first: a session blocking others, sessions waiting for a lock, and
 transactions left open. Pick one to see its statement, the locks it holds
 and who it blocks, then cancel its statement or end the session. Ending a
@@ -589,7 +609,6 @@ The design covers more than is built. Planned next:
 - **Agents with guarded access,** and approvals for writes on production.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.
-- **Health:** slow queries and table bloat, beside the activity monitor.
 - **More engines,** starting with SQLite.
 
 ## Contributing

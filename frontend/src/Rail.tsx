@@ -10,6 +10,7 @@ export type Section =
   | "history"
   | "logs"
   | "activity"
+  | "health"
   | "settings"
   | "backup"
   | "restore";
@@ -45,7 +46,13 @@ const ICONS: Record<Section, React.ReactNode> = {
     </>
   ),
   logs: <path d="M5 7h14M5 12h14M5 17h9" />,
-  activity: <path d="M3 12h4l2-6 4 12 2-6h6" />,
+  activity: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M8 12h2l1-3 2 6 1-3h2" />
+    </>
+  ),
+  health: <path d="M3 12h4l2-6 4 12 2-6h6" />,
   backup: (
     <>
       <rect x="3" y="4" width="18" height="5" rx="1.5" />
@@ -84,10 +91,12 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
     title: "Statements you have run on this connection",
   },
   { section: "logs", label: "Logs", title: "The server's log and Rida's own" },
+  { section: "health", label: "Health", title: "Checks on the database's statistics, and its largest tables" },
   {
     section: "activity",
     label: "Activity",
     title: "The server's sessions, what they hold and wait for",
+    rail: false,
   },
   { section: "settings", label: "Settings", title: "Settings (⌘ ,)" },
   { section: "backup", label: "Backup", title: "Back up this database with pg_dump", rail: false },
@@ -101,30 +110,34 @@ export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Se
       <span className="rail-mark">
         <WolfMark size={34} />
       </span>
-      {SECTIONS.filter((s) => s.rail !== false).map((s) => (
-        <button
-          key={s.section}
-          className={`rail-button${s.section === current ? " on" : ""}`}
-          aria-current={s.section === current ? "page" : undefined}
-          title={s.title}
-          onClick={() => onSelect(s.section)}
-        >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      {SECTIONS.filter((s) => s.rail !== false).map((s) => {
+        // The activity monitor is under Health, as in the design.
+        const on = s.section === current || (s.section === "health" && current === "activity");
+        return (
+          <button
+            key={s.section}
+            className={`rail-button${on ? " on" : ""}`}
+            aria-current={on ? "page" : undefined}
+            title={s.title}
+            onClick={() => onSelect(s.section)}
           >
-            {ICONS[s.section]}
-          </svg>
-          <span>{s.label}</span>
-        </button>
-      ))}
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {ICONS[s.section]}
+            </svg>
+            <span>{s.label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

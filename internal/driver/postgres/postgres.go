@@ -49,6 +49,7 @@ func (pgDriver) Capabilities() driver.Capabilities {
 		EditRows:         true,
 		Activity:         true,
 		Catalog:          true,
+		Health:           true,
 	}
 }
 
