@@ -39,6 +39,11 @@ func TestClassify(t *testing.T) {
 		{"USE shop", []Kind{KindSession}, "", false},
 		{"SELECT * FROM t INTO OUTFILE '/tmp/x'", []Kind{KindSchema}, "", false},
 		{"SELECT max(id) INTO @top FROM t", []Kind{KindRead}, "", false},
+		// ClickHouse's.
+		{"EXISTS TABLE events", []Kind{KindRead}, "", false},
+		{"ALTER TABLE events DELETE WHERE id = 1", []Kind{KindSchema}, "", false},
+		{"SYSTEM DROP DNS CACHE", []Kind{KindMaintenance}, "", false},
+		{"DETACH TABLE events", []Kind{KindSchema}, "", false},
 	}
 	for _, c := range cases {
 		got := Classify(c.sql)

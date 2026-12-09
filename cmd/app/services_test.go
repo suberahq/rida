@@ -421,3 +421,43 @@ func TestMySQLConnection(t *testing.T) {
 		t.Errorf("engines %+v", e)
 	}
 }
+
+// TestClickHouseConnection tests and opens a ClickHouse connection through
+// the service, as the connect form does, when RIDA_TEST_CLICKHOUSE=1.
+func TestClickHouseConnection(t *testing.T) {
+	if os.Getenv("RIDA_TEST_CLICKHOUSE") != "1" {
+		t.Skip("set RIDA_TEST_CLICKHOUSE=1 to test against ClickHouse")
+	}
+	s, _, _ := newTestService(t)
+	ctx := context.Background()
+	form := ConnectForm{Name: "events", Driver: "clickhouse", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 8123,
+		Database: "rida", User: "rida", Password: "rida"}
+	r, err := s.Test(ctx, form, "t")
+	if err != nil || !r.OK || r.ServerVersion == "" {
+		t.Fatalf("test: %+v %v", r, err)
+	}
+	bad := form
+	bad.Password = "wrong"
+	r, err = s.Test(ctx, bad, "t")
+	if err != nil || r.OK || r.Advice == nil || !strings.HasPrefix(r.Advice.Title, "Wrong password") {
+		t.Errorf("wrong password: %+v %v", r.Advice, err)
+	}
+	res, err := s.Connect(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session.Driver != "clickhouse" || res.Session.Capabilities.Transactions || !res.Session.Capabilities.Schemas {
+		t.Errorf("session %+v", res.Session)
+	}
+}
+
+func TestPromptsNameTheEngine(t *testing.T) {
+	for _, p := range []string{systemPrompt("production", "ClickHouse"), inlineSystem("production", "ClickHouse", InlineExplain), tryPrompt("ClickHouse")} {
+		if !strings.Contains(p, "ClickHouse") || strings.Contains(p, "PostgreSQL") {
+			t.Errorf("prompt does not name the engine: %.120s", p)
+		}
+	}
+	if engineLabel("mysql") != "MySQL" || engineLabel("nope") != "an SQL database" {
+		t.Error("engineLabel")
+	}
+}

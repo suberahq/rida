@@ -75,6 +75,9 @@ var kinds = map[string]Kind{
 	"use": KindSession, "xa": KindSession,
 	"optimize": KindMaintenance, "repair": KindMaintenance, "check": KindMaintenance,
 	"checksum": KindMaintenance, "flush": KindMaintenance,
+	// ClickHouse's own.
+	"exists": KindRead, "attach": KindSchema, "detach": KindSchema, "exchange": KindSchema,
+	"undrop": KindSchema, "system": KindMaintenance, "kill": KindMaintenance,
 	"vacuum": KindMaintenance, "analyze": KindMaintenance, "analyse": KindMaintenance,
 	"cluster": KindMaintenance, "refresh": KindMaintenance, "lock": KindMaintenance,
 	"checkpoint": KindMaintenance, "load": KindMaintenance,

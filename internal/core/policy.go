@@ -294,11 +294,9 @@ func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[st
 		timeout = dryRunTimeout
 	}
 	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) error {
-		gc, ok := c.(driver.GuardConn)
-		if !ok {
-			return errors.New("this database cannot dry-run a write, so its policy cannot approve one")
-		}
-		if stmts[0].Kind == policy.KindWrite && !gc.InTransaction() {
+		gc, guards := c.(driver.GuardConn)
+		inTx := guards && gc.InTransaction()
+		if stmts[0].Kind == policy.KindWrite && !inTx {
 			if cost, err := planCost(ctx, c, bound, args); err == nil {
 				g.Cost = cost
 			} else if pol.MaxCost > 0 {
@@ -309,12 +307,20 @@ func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[st
 			g.Blocked, g.Check = fmt.Sprintf("Its plan costs %s, over the budget of %s.", costWords(g.Cost), costWords(pol.MaxCost)), policy.CheckCost
 			return nil
 		}
+		caps := s.drv.Capabilities()
+		if !caps.Transactions {
+			g.NoDryRun = fmt.Sprintf("%s has no transactions, so a statement cannot be tried first and rolled back.", s.drv.Info().Label)
+			return nil
+		}
 		// An engine that commits a schema change as it runs, as MySQL
 		// does, would make the change in its dry run; a procedure may
 		// commit too. Only a plain write is tried there.
-		if stmts[0].Kind != policy.KindWrite && !s.drv.Capabilities().TransactionalDDL {
+		if stmts[0].Kind != policy.KindWrite && !caps.TransactionalDDL {
 			g.NoDryRun = fmt.Sprintf("%s commits this kind of statement as it runs, so it cannot be tried first and rolled back.", s.drv.Info().Label)
 			return nil
+		}
+		if !guards {
+			return errors.New("this database cannot dry-run a write, so its policy cannot approve one")
 		}
 		started := time.Now()
 		guard, err := gc.Guard(ctx, timeout)
@@ -402,15 +408,18 @@ func costWords(c float64) string {
 func (m *Manager) applyReadOnly(ctx context.Context, s *session) error {
 	pol, ok := m.policyFor(s.id)
 	want := ok && pol.You == policy.ReadOnly
-	gc, isGuard := s.conn.(driver.GuardConn)
-	if !isGuard || gc.InTransaction() {
+	ro, ok := s.conn.(driver.ReadOnlySetter)
+	if !ok {
+		return nil
+	}
+	if gc, isGuard := s.conn.(driver.GuardConn); isGuard && gc.InTransaction() {
 		return nil
 	}
 	has := s.readOnly != nil && s.readOnly == s.conn
 	if want == has {
 		return nil
 	}
-	if err := gc.SetReadOnly(ctx, want); err != nil {
+	if err := ro.SetReadOnly(ctx, want); err != nil {
 		return err
 	}
 	if want {
@@ -488,8 +497,7 @@ func changeAllowed(pol policy.Policy, statement string, staged bool) error {
 func (m *Manager) beginGuard(ctx context.Context, s *session, q *queryGuard, sql string, args []any) (driver.Guarded, error) {
 	gc, ok := s.conn.(driver.GuardConn)
 	if !ok {
-		return nil, &PolicyError{Policy: q.pol.Name, Check: policy.CheckType,
-			Reason: fmt.Sprintf("This database cannot check a write's rows as it runs, so the policy %s refuses writes here.", q.pol.Name)}
+		return nil, cannotGuard(s.drv, q.pol)
 	}
 	if q.pol.MaxCost > 0 && q.stmt.Kind == policy.KindWrite && !gc.InTransaction() {
 		cost, err := planCost(ctx, s.conn, sql, args)
@@ -502,6 +510,13 @@ func (m *Manager) beginGuard(ctx context.Context, s *session, q *queryGuard, sql
 		}
 	}
 	return gc.Guard(ctx, q.pol.TimeoutDuration())
+}
+
+// cannotGuard refuses a write that a policy's limits apply to, on an
+// engine that cannot undo one.
+func cannotGuard(d driver.Driver, pol policy.Policy) error {
+	return &PolicyError{Policy: pol.Name, Check: policy.CheckType,
+		Reason: fmt.Sprintf("%s cannot undo a write, so it cannot hold one to the row, time or cost limits of the policy %s, which refuses writes here.", d.Info().Label, pol.Name)}
 }
 
 // guardedOutcome ends a guarded write: it commits when the row count is

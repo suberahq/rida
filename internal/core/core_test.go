@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 )
 
 // fakeDriver interprets the SQL text as a script:
@@ -138,7 +139,7 @@ func (c *fakeConn) Query(ctx context.Context, sql string, args ...any) (driver.R
 		return nil, ctx.Err()
 	case "fail":
 		return nil, errors.New("syntax error")
-	case "exec":
+	case "exec", "UPDATE":
 		return &fakeStream{ctx: ctx, tag: "UPDATE 3"}, nil
 	}
 	return nil, fmt.Errorf("bad script %q", sql)
@@ -635,5 +636,47 @@ func TestApplyStructureRecords(t *testing.T) {
 	case e := <-ends:
 		t.Fatalf("unexpected record %+v", e)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// TestWritesWithoutTransactions holds a write to a policy on an engine
+// without transactions, as the fake driver is: nothing can be tried
+// first, and a limit that needs a rollback refuses the write.
+func TestWritesWithoutTransactions(t *testing.T) {
+	pol := policy.Policy{Name: "prod", You: policy.YouPreview, AI: policy.AIApprove, Schema: policy.SchemaApproval}
+	log := newProgressLog()
+	m := NewManager(Options{OnProgress: log.add, SpoolDir: t.TempDir(), Policy: func(string) (policy.Policy, bool) { return pol, true }})
+	t.Cleanup(func() { m.Shutdown(context.Background()) })
+	ctx := context.Background()
+	info, err := m.Connect(ctx, "fake", driver.ConnConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := "UPDATE t SET a = 1 WHERE id = 1"
+	if _, err := m.Run(info.ID, sql); !errors.Is(err, ErrNeedsApproval) {
+		t.Fatalf("ran without approval: %v", err)
+	}
+	g, err := m.Gate(ctx, info.ID, sql, nil, nil)
+	if err != nil || g.DryRun || !strings.Contains(g.NoDryRun, "Fake has no transactions") || g.Approval == "" {
+		t.Fatalf("gate %+v %v", g, err)
+	}
+	if _, err := m.RunApproved(info.ID, sql, nil, nil, g.Approval); err != nil {
+		t.Fatal(err)
+	}
+	if p := log.wait(t); p.State != StateDone || p.Tag != "UPDATE 3" {
+		t.Fatalf("approved write: %+v", p)
+	}
+
+	// A row limit needs a rollback the engine cannot make.
+	pol.MaxRows = 10
+	g, err = m.Gate(ctx, info.ID, sql, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RunApproved(info.ID, sql, nil, nil, g.Approval); err != nil {
+		t.Fatal(err)
+	}
+	if p := log.wait(t); p.State != StateFailed || !strings.Contains(p.Error, "Fake cannot undo a write") {
+		t.Fatalf("limited write: %+v", p)
 	}
 }

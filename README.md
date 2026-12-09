@@ -14,6 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E6BA8" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/PostgreSQL-supported-336791" alt="PostgreSQL">
   <img src="https://img.shields.io/badge/MySQL-supported-4479A1" alt="MySQL">
+  <img src="https://img.shields.io/badge/ClickHouse-supported-FFCC01" alt="ClickHouse">
   <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
@@ -37,7 +38,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL**, **MySQL** and **SQLite** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse** and **SQLite** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -167,6 +168,33 @@ tried before you approve. Explain, editing rows and structure in place,
 Health, Activity, Backup and Restore are not built for MySQL yet; without a
 plan to price, a policy's cost limit stops every write rather than let one
 through.
+
+#### A ClickHouse server
+
+Switch **Engine** to ClickHouse, or paste a `clickhouse://` URL. Rida speaks
+ClickHouse's HTTP interface, which every server and ClickHouse Cloud offer:
+port 8123, or 8443 with TLS. Given port 9000, the native protocol's, the test
+says which port to use instead. Wrong passwords and missing databases are
+named in plain words, and SSH tunnels and client certificates work as they
+do elsewhere.
+
+Each database is a schema in Rida, with its tables, views, materialized
+views and your SQL functions. Values read as ClickHouse writes them, arrays
+and maps included. **Structure** shows each column's type, default and
+MATERIALIZED or ALIAS expression, the sorting key, data-skipping indexes,
+constraints, the views that read the table, and, as its triggers, the
+materialized views that run on every insert. A user who may not read
+every system table still sees what they may. Statements of a connection
+share a server session, so SET lasts, and <kbd>Esc</kbd> kills the running
+statement by its ID without losing the session.
+
+ClickHouse has no transactions, so nothing can be tried first and rolled
+back. A write review says so before you approve; a policy whose row, time or
+cost limit needs a rollback refuses writes, and says why. Reads for Ask
+Rida, agents and lookups run with ClickHouse's own `readonly` setting, which
+no statement or SETTINGS clause can turn off; a connection whose policy
+keeps you read-only runs every statement that way. Explain, editing rows and
+structure, Health and Activity are not built for ClickHouse yet.
 
 ### Browse tables without waiting
 
@@ -879,7 +907,9 @@ The password is `rida`.
 
 `make db-mysql-up` starts MySQL 8.4 in Docker with a small shop in it
 (`mysql://rida@localhost:3306/rida`, password `rida`), and `make test-mysql`
-runs the MySQL driver's tests against it.
+runs the MySQL driver's tests against it. `make db-clickhouse-up` starts
+ClickHouse with a million events (`clickhouse://rida@localhost:8123/rida`,
+password `rida`), and `make test-clickhouse` runs its tests.
 
 `make package` builds an installer for your OS: a `.dmg` on macOS, an
 AppImage, `.deb`, `.rpm` and Arch package on Linux, or an NSIS installer on
@@ -957,6 +987,7 @@ internal/core/     sessions, running queries, row spooling, parameters
 internal/driver/   the driver interface and its capabilities
 internal/driver/postgres/   the PostgreSQL driver (pgx)
 internal/driver/mysql/      the MySQL and MariaDB driver (go-sql-driver/mysql)
+internal/driver/clickhouse/ the ClickHouse driver (its HTTP interface, no library)
 internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
 internal/store/    connections, history, saved queries and settings on disk
@@ -973,9 +1004,9 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines:** ClickHouse, Weaviate, Microsoft SQL Server, MongoDB and
-  Redis.
-- **More of MySQL:** Explain, editing rows and structure, Health and Activity.
+- **More engines:** Weaviate, Microsoft SQL Server, MongoDB and Redis.
+- **More of MySQL and ClickHouse:** Explain, editing rows and structure,
+  Health and Activity.
 
 ## Contributing
 

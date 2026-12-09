@@ -366,7 +366,19 @@ func (m *Manager) RunReviewed(ctx context.Context, sessionID, sql, token string,
 	err = m.withIdleConn(ctx, sessionID, func(c driver.Conn) error {
 		gc, ok := c.(driver.GuardConn)
 		if !ok {
-			return errors.New("this database cannot run a reviewed write")
+			// Without transactions there is nothing to hold the write
+			// in: it runs as reviewed, unless a policy's limits apply.
+			if q != nil {
+				return cannotGuard(s.drv, q.pol)
+			}
+			if s.drv.Capabilities().Transactions {
+				return errors.New("this database cannot run a reviewed write")
+			}
+			started := time.Now()
+			res, err := runAll(ctx, c, sql)
+			out.Tag, out.Rows = res.Tag, max(res.RowsAffected, 0)
+			out.ElapsedMs = float64(time.Since(started).Microseconds()) / 1000
+			return err
 		}
 		var pol policy.Policy
 		if q != nil {

@@ -204,6 +204,10 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 					Fix:    driver.FixTLSPrefer,
 				})
 			case err != nil:
+				var adv driver.Advised
+				if errors.As(err, &adv) {
+					return fail(stepTLS, adv.Advice().Title, adv.Advice())
+				}
 				return fail(stepTLS, tlsFailure(err), tlsAdvice(host, cfg, err))
 			default:
 				detail := "Done · " + tls.VersionName(state.Version)

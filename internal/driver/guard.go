@@ -22,6 +22,16 @@ type GuardConn interface {
 	Guard(ctx context.Context, timeout time.Duration) (Guarded, error)
 }
 
+// ReadOnlySetter is a Conn that can make its session refuse writes. A
+// GuardConn is one; so is a Conn of an engine without transactions that
+// has a setting for it.
+type ReadOnlySetter interface {
+	Conn
+	// SetReadOnly makes the session refuse writes from its next
+	// statement, or allows them again.
+	SetReadOnly(ctx context.Context, on bool) error
+}
+
 // Guarded is a write in progress, kept or undone at its end. Rollback
 // after it ended does nothing.
 type Guarded interface {

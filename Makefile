@@ -112,6 +112,14 @@ db-reset: ## Delete the local PostgreSQL data and start it again
 db-mysql-up: ## Start the local MySQL (seeds a small shop on first start)
 	docker compose --profile mysql up -d --wait mysql
 
+.PHONY: db-clickhouse-up
+db-clickhouse-up: ## Start the local ClickHouse (seeds a million events on first start)
+	docker compose --profile clickhouse up -d --wait clickhouse
+
+.PHONY: db-clickhouse
+db-clickhouse: ## Open clickhouse-client on the local ClickHouse
+	docker compose exec clickhouse clickhouse-client -u rida --password rida -d rida
+
 .PHONY: db-mysql
 db-mysql: ## Open the mysql client on the local MySQL
 	docker compose exec mysql mysql -urida -prida rida
@@ -133,6 +141,10 @@ test-pg: db-up ## Run all Go tests with the race detector, including PostgreSQL 
 .PHONY: test-mysql
 test-mysql: db-mysql-up ## Run the MySQL driver's tests against the local MySQL
 	RIDA_TEST_MYSQL=1 go test -race -count=1 ./internal/driver/mysql/...
+
+.PHONY: test-clickhouse
+test-clickhouse: db-clickhouse-up ## Run the ClickHouse driver's tests against the local ClickHouse
+	RIDA_TEST_CLICKHOUSE=1 go test -race -count=1 ./internal/driver/clickhouse/...
 
 .PHONY: fmt
 fmt: ## Format the Go code
