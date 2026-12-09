@@ -76,11 +76,27 @@ The version lives in `build/config.yml` (`info.version`). To cut a release:
    `build/windows/info.json`, `build/linux/nfpm/nfpm.yaml` and both files in
    `build/windows/msix/` (which take `<version>.0`). `make check-version`
    lists any file that still disagrees.
-2. Set up signing credentials once with `wails3 setup`.
-3. Run `make release SIGN=1` on each OS (on macOS, `make release NOTARIZE=1`
-   to notarize as well). It checks the version, runs `make check`, builds this
-   OS's packages, signs them and collects them with a `SHA256SUMS` file in
-   `bin/release/<version>/`. macOS releases are universal binaries.
+2. Commit the version and push it.
+3. On a Mac with Docker, build every package:
+
+   ```sh
+   make setup-release        # once: the x86-64 Linux image (~1.5 GB)
+   make release-all          # or: make release-all NOTARIZE=1
+   ```
+
+   It checks the version, runs `make check`, builds the universal `.dmg`
+   here, then the AppImage, `.deb`, `.rpm`, Arch package and Windows
+   installer in Docker, from a copy of the repo. Everything lands in
+   `bin/release/<version>/` with a `SHA256SUMS` file, under the names the
+   website links to.
+4. Publish it with `make publish`. It creates the GitHub release
+   `v<version>` at the pushed HEAD with those files (or replaces the files
+   of a release that exists), and the website's download buttons point at
+   them.
+
+To build one OS's packages on that OS instead, run `make release SIGN=1`
+(on macOS, `make release NOTARIZE=1`); set up signing credentials once with
+`wails3 setup`.
 
 Signing happens before the packages are collected, so sign through
 `make release` rather than afterwards. It signs the `.app` inside the macOS
