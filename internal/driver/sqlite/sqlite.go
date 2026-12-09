@@ -108,16 +108,18 @@ func (sqliteDriver) Open(ctx context.Context, cfg driver.ConnConfig) (driver.Con
 	c := &sqliteConn{db: db, conn: conn, path: path}
 	// The header is read lazily; read it now, so a file that is not a
 	// database fails here rather than on the first query.
-	if err := conn.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&c.version); err != nil {
-		_ = c.Close(ctx)
-		return nil, err
-	}
-	if _, err := conn.ExecContext(ctx, "SELECT count(*) FROM sqlite_schema"); err != nil {
+	fail := func(err error) (driver.Conn, error) {
 		_ = c.Close(ctx)
 		if strings.Contains(err.Error(), "not a database") {
 			return nil, fmt.Errorf("%s is not an SQLite database", filepath.Base(path))
 		}
 		return nil, err
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&c.version); err != nil {
+		return fail(err)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT count(*) FROM sqlite_schema"); err != nil {
+		return fail(err)
 	}
 	return c, nil
 }
