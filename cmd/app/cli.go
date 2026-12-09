@@ -57,9 +57,10 @@ Usage:
              [--format table|csv|json] [--limit entries]
   rida mcp --agent <id>                   serve tools to an agent (see Agents)
 
-<connection> is a saved connection's name, or a postgres:// URL with
---env local|staging|production (production when left out). Passwords come
-from the keychain, or PGPASSWORD for a URL.
+<connection> is a saved connection's name, or a URL such as postgres://
+or mysql:// with --env local|staging|production (production when left
+out). Passwords come from the keychain, or for a URL from the engine's own
+variable: PGPASSWORD, MYSQL_PWD.
 
 Exit codes:
   0  done
@@ -242,27 +243,33 @@ func parseArgs(args []string, known, bools []string) (cliArgs, error) {
 }
 
 // connect opens a session on target: a saved connection's name or ID, or
-// a postgres:// URL.
+// a URL of any engine that reads one.
 func (a *cliApp) connect(ctx context.Context, target, env string) (string, store.Connection, error) {
 	if target == "" {
-		return "", store.Connection{}, errors.New("name a connection: a saved connection's name, or a postgres:// URL")
+		return "", store.Connection{}, errors.New("name a connection: a saved connection's name, or a URL such as " + strings.Join(urlExamples(), " or "))
 	}
 	var c store.Connection
 	var cfg driver.ConnConfig
-	if strings.HasPrefix(target, "postgres://") || strings.HasPrefix(target, "postgresql://") {
+	scheme, _, isURL := strings.Cut(target, "://")
+	if isURL {
+		d, ok := driver.ForScheme(scheme)
+		if !ok {
+			return "", c, fmt.Errorf("Rida does not read %s:// URLs; it reads %s", scheme, strings.Join(urlExamples(), ", "))
+		}
+		info := d.Info()
 		u, err := url.Parse(target)
 		if err != nil {
 			return "", c, errors.New("the connection URL could not be read")
 		}
-		port := 5432
+		port := info.DefaultPort
 		if p := u.Port(); p != "" {
 			if port, err = strconv.Atoi(p); err != nil {
 				return "", c, errors.New("the URL's port is not a number")
 			}
 		}
 		password, _ := u.User.Password()
-		if password == "" {
-			password = a.getenv("PGPASSWORD")
+		if password == "" && info.PasswordEnv != "" {
+			password = a.getenv(info.PasswordEnv)
 		}
 		cfg = driver.ConnConfig{Host: u.Hostname(), Port: port, Database: strings.TrimPrefix(u.Path, "/"), User: u.User.Username(), Password: password}
 		for k, v := range u.Query() {
@@ -279,7 +286,7 @@ func (a *cliApp) connect(ctx context.Context, target, env string) (string, store
 		if !slices.Contains([]store.Environment{store.EnvLocal, store.EnvStaging, store.EnvProduction}, store.Environment(env)) {
 			return "", c, fmt.Errorf("--env is local, staging or production, not %q", env)
 		}
-		c = store.Connection{Driver: "postgres", Name: cfg.Database + "@" + cfg.Host, Host: cfg.Host, Port: port, Database: cfg.Database, User: cfg.User, Environment: store.Environment(env)}
+		c = store.Connection{Driver: d.Name(), Name: cfg.Database + "@" + cfg.Host, Host: cfg.Host, Port: port, Database: cfg.Database, User: cfg.User, Environment: store.Environment(env)}
 	} else {
 		all, err := a.conns.List()
 		if err != nil {
@@ -1090,4 +1097,14 @@ func lowerFirst(s string) string {
 		return s // an acronym such as MB keeps its case
 	}
 	return string(unicode.ToLower(r)) + s[n:]
+}
+
+// urlExamples are the URL schemes the registered engines read, as
+// "postgres://".
+func urlExamples() []string {
+	var out []string
+	for _, s := range driver.Schemes() {
+		out = append(out, s+"://")
+	}
+	return out
 }

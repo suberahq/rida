@@ -66,7 +66,7 @@ func TestConnectionsWithoutNamesGetOne(t *testing.T) {
 	legacy := `[
   {"id": "1", "driver": "postgres", "host": "localhost", "port": 5432, "database": "app", "user": "alice"},
   {"id": "2", "driver": "postgres", "host": "localhost", "port": 5432, "database": "app", "user": "bob"},
-  {"id": "3", "driver": "postgres", "host": "db.example", "port": 5432, "database": "", "user": "carol"},
+  {"id": "3", "host": "db.example", "port": 5432, "database": "", "user": "carol"},
   {"id": "4", "name": "Staging", "driver": "postgres", "host": "staging", "port": 5432, "database": "app", "user": "dan"}
 ]`
 	if err := os.WriteFile(filepath.Join(dir, "connections.json"), []byte(legacy), 0o600); err != nil {
@@ -85,6 +85,10 @@ func TestConnectionsWithoutNamesGetOne(t *testing.T) {
 		if all[i].Name != w {
 			t.Errorf("connection %s: name %q, want %q", all[i].ID, all[i].Name, w)
 		}
+	}
+	// One saved before Rida had other engines names none, and is PostgreSQL's.
+	if all[2].Driver != "postgres" {
+		t.Errorf("legacy driver %q", all[2].Driver)
 	}
 	// A derived name is a real name: saving the connection again keeps it.
 	if err := c.Save(all[1]); err != nil {

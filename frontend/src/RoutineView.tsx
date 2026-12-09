@@ -81,7 +81,11 @@ export function RoutineView({ routine, session, busyElsewhere, objectsKey, onOpe
   let body: React.ReactNode;
   if (error) body = <div className="message failed">{error}</div>;
   else if (source === null)
-    body = <div className="empty">{busyElsewhere ? "Waiting for the running query to finish…" : "Loading the definition…"}</div>;
+    body = (
+      <div className="empty">
+        {busyElsewhere ? "Waiting for the running query to finish…" : "Loading the definition…"}
+      </div>
+    );
   else if (pane === "source")
     body = (
       <div className="routine-source">
@@ -95,7 +99,7 @@ export function RoutineView({ routine, session, busyElsewhere, objectsKey, onOpe
       <RefList
         refs={info.dependsOn}
         empty={`${name} uses no tables, views or routines that Rida can find.`}
-        note="PostgreSQL records what a routine uses only for SQL bodies written with BEGIN ATOMIC. Other names come from reading the source, which can mistake a variable or column for a table of the same name."
+        note={info.dependsNote}
         onOpen={onOpenRef}
       />
     );
@@ -104,7 +108,7 @@ export function RoutineView({ routine, session, busyElsewhere, objectsKey, onOpe
       <RefList
         refs={info.usedBy}
         empty={`Nothing Rida can find uses ${name}.`}
-        note="Views, triggers, defaults, constraints and indexes are recorded by PostgreSQL. Routines that call it are found by its name in their source; dynamic SQL is missed."
+        note={info.usedByNote}
         onOpen={onOpenRef}
       />
     );
@@ -133,7 +137,8 @@ export function RoutineView({ routine, session, busyElsewhere, objectsKey, onOpe
         </table>
         {info.grants.length === 0 && <div className="empty">No role may run {name}, apart from superusers.</div>}
         <p className="muted routine-note">
-          Security {info.security}: it runs with the privileges of {info.security === "definer" ? `its owner, ${info.owner}` : "the role that calls it"}.
+          Security {info.security}: it runs with the privileges of{" "}
+          {info.security === "definer" ? `its owner, ${info.owner}` : "the role that calls it"}.
         </p>
       </div>
     );
@@ -177,13 +182,24 @@ export function RoutineView({ routine, session, busyElsewhere, objectsKey, onOpe
 
 /** Why a routine cannot be tried, in words. */
 function notCallable(routine: DbObject, info: RoutineData): string {
-  if (routine.kind === "procedure") return "Procedures are not run from here: they can change data and manage transactions.";
+  if (routine.kind === "procedure")
+    return "Procedures are not run from here: they can change data and manage transactions.";
   if (info.returns === "trigger" || info.returns === "event_trigger")
     return "Trigger functions run when their trigger fires; they cannot be called on their own.";
   return "It takes polymorphic arguments, such as anyelement, so it cannot be called with typed values here.";
 }
 
-function TryIt({ routine, info, session, busyElsewhere }: { routine: DbObject; info: RoutineData; session: SessionInfo; busyElsewhere: boolean }) {
+function TryIt({
+  routine,
+  info,
+  session,
+  busyElsewhere,
+}: {
+  routine: DbObject;
+  info: RoutineData;
+  session: SessionInfo;
+  busyElsewhere: boolean;
+}) {
   const inputs = info.args.filter((a) => a.mode === "in" || a.mode === "inout" || a.mode === "variadic");
   const [values, setValues] = useState<string[]>(() => inputs.map(() => ""));
   const [nulls, setNulls] = useState<boolean[]>(() => inputs.map((a) => a.hasDefault));
@@ -308,7 +324,17 @@ function refName(r: RoutineRef): string {
   return `${r.schema && r.schema !== "public" ? r.schema + "." : ""}${r.name}${routine ? `(${r.detail})` : ""}`;
 }
 
-function RefList({ refs, empty, note, onOpen }: { refs: RoutineRef[]; empty: string; note: string; onOpen: (r: RoutineRef) => void }) {
+function RefList({
+  refs,
+  empty,
+  note,
+  onOpen,
+}: {
+  refs: RoutineRef[];
+  empty: string;
+  note: string;
+  onOpen: (r: RoutineRef) => void;
+}) {
   return (
     <div className="schema-list">
       {refs.length === 0 ? (
@@ -456,7 +482,11 @@ function RefSection({ title, refs, onOpen }: { title: string; refs: RoutineRef[]
 
 /** Call times are often fractions of a millisecond: 0.03 ms, 2.1 ms, 140 ms. */
 function fmtCallMs(ms: number): string {
-  if (ms < 1) return `${ms.toFixed(ms < 0.1 ? 3 : 2).replace(/0+$/, "").replace(/\.$/, "")} ms`;
+  if (ms < 1)
+    return `${ms
+      .toFixed(ms < 0.1 ? 3 : 2)
+      .replace(/0+$/, "")
+      .replace(/\.$/, "")} ms`;
   if (ms < 10) return `${ms.toFixed(1)} ms`;
   return fmtMs(ms);
 }

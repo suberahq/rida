@@ -14,6 +14,7 @@ func (stubDriver) Open(context.Context, ConnConfig) (Conn, error) {
 	return nil, errors.New("stub")
 }
 func (stubDriver) Capabilities() Capabilities { return Capabilities{} }
+func (stubDriver) Info() Info                 { return Info{} }
 func (stubDriver) Dialect() Dialect           { return nil }
 
 func TestRegisterAndLookup(t *testing.T) {

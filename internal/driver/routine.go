@@ -19,6 +19,10 @@ type RoutineInfo struct {
 	// DependsOn and UsedBy are what the routine uses and what uses it.
 	DependsOn []RoutineRef `json:"dependsOn"`
 	UsedBy    []RoutineRef `json:"usedBy"`
+	// DependsNote and UsedByNote say how the engine finds these, and what
+	// it can miss.
+	DependsNote string `json:"dependsNote"`
+	UsedByNote  string `json:"usedByNote"`
 	// Grants say who may run the routine.
 	Grants []Grant `json:"grants"`
 	// Stats are call counts, when the engine tracks them.

@@ -216,7 +216,10 @@ type Gate struct {
 	// and its dry run passed.
 	Approval string `json:"approval"`
 	// What the dry run did, in a transaction that was rolled back.
-	DryRun   bool    `json:"dryRun"`
+	DryRun bool `json:"dryRun"`
+	// NoDryRun says why there was none: the engine would commit the
+	// statement however it ran.
+	NoDryRun string  `json:"noDryRun"`
 	Rows     int64   `json:"rows"`
 	Tag      string  `json:"tag"`
 	DryRunMs float64 `json:"dryRunMs"`
@@ -304,6 +307,13 @@ func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[st
 		}
 		if pol.MaxCost > 0 && g.Cost > pol.MaxCost {
 			g.Blocked, g.Check = fmt.Sprintf("Its plan costs %s, over the budget of %s.", costWords(g.Cost), costWords(pol.MaxCost)), policy.CheckCost
+			return nil
+		}
+		// An engine that commits a schema change as it runs, as MySQL
+		// does, would make the change in its dry run; a procedure may
+		// commit too. Only a plain write is tried there.
+		if stmts[0].Kind != policy.KindWrite && !s.drv.Capabilities().TransactionalDDL {
+			g.NoDryRun = fmt.Sprintf("%s commits this kind of statement as it runs, so it cannot be tried first and rolled back.", s.drv.Info().Label)
 			return nil
 		}
 		started := time.Now()

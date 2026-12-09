@@ -275,8 +275,17 @@ func (c *Connections) load() ([]Connection, error) {
 		return nil, fmt.Errorf("read %s: %w", c.path, err)
 	}
 	nameMissingConnections(all)
+	for i := range all {
+		if all[i].Driver == "" {
+			all[i].Driver = legacyDriver
+		}
+	}
 	return all, nil
 }
+
+// legacyDriver is the engine of connections saved before Rida had more
+// than one, which name none.
+const legacyDriver = "postgres"
 
 // nameMissingConnections names connections saved before names existed,
 // adding " (2)", " (3)" … where a derived name is already in use.

@@ -28,6 +28,7 @@ func (fakeDriver) Open(context.Context, driver.ConnConfig) (driver.Conn, error) 
 	return &fakeConn{}, nil
 }
 func (fakeDriver) Capabilities() driver.Capabilities { return driver.Capabilities{ServerCancel: true} }
+func (fakeDriver) Info() driver.Info                 { return driver.Info{Label: "Fake"} }
 func (fakeDriver) Dialect() driver.Dialect           { return fakeDialect{} }
 
 // fakeDialect turns SelectRows into a script for fakeConn.

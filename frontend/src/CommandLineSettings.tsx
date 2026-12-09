@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, engines } from "./api";
 
 /** The commands, as in the design. */
 const COMMANDS: [string, string][] = [
@@ -53,6 +53,7 @@ const EXAMPLE: Line[] = [
 export function CommandLineSettings({ onToast }: { onToast?: (text: string) => void }) {
   const [info, setInfo] = useState<{ command: string; install: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const urlEngines = engines().filter((e) => (e.urlSchemes?.length ?? 0) > 0);
   useEffect(() => {
     api.settings.commandLine().then(setInfo, () => setInfo({ command: "rida", install: "" }));
   }, []);
@@ -109,8 +110,23 @@ export function CommandLineSettings({ onToast }: { onToast?: (text: string) => v
             Approvals. At a terminal you approve them there, typing the connection's name on production.
           </p>
           <p className="muted cli-note">
-            A connection is a saved connection's name, or a <span className="m">postgres://</span> URL with{" "}
-            <span className="m">--env</span>; passwords come from the keychain, or <span className="m">PGPASSWORD</span>
+            A connection is a saved connection's name, or a URL such as{" "}
+            {urlEngines.map((e, i) => (
+              <span key={e.driver}>
+                {i > 0 && (i === urlEngines.length - 1 ? " or " : ", ")}
+                <span className="m">{e.urlSchemes?.[0]}://</span>
+              </span>
+            ))}{" "}
+            with <span className="m">--env</span>; passwords come from the keychain, or for a URL from the engine's own
+            variable, such as{" "}
+            {urlEngines
+              .filter((e) => e.passwordEnv)
+              .map((e, i) => (
+                <span key={e.driver}>
+                  {i > 0 && " or "}
+                  <span className="m">{e.passwordEnv}</span>
+                </span>
+              ))}
             . <span className="m">rida help</span> lists every option.
           </p>
         </nav>

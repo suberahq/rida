@@ -5,6 +5,9 @@ import {
   engineLabel,
   Environment,
   isFileDriver,
+  engineInfo,
+  engines,
+  exampleURLs,
   onTestProgress,
   StepState,
   TLSMode,
@@ -16,7 +19,7 @@ import {
   type TestStep,
 } from "./api";
 import { Brand } from "./Brand";
-import { connectionLabel, parseURL, type Prefill } from "./Welcome";
+import { connectionLabel, notAURL, parseURL, type Prefill } from "./Welcome";
 
 /** What the screen opens on: a new connection, filled in or not, or a saved one. */
 export type Start = { kind: "new"; prefill?: Prefill; note?: string } | { kind: "saved"; id?: string };
@@ -56,7 +59,7 @@ const empty = {
   name: "",
   environment: "" as Environment | "",
   /** The engine; for a file one, database is the file's path. */
-  driver: "postgres",
+  driver: "",
   host: "localhost",
   port: "5432",
   database: "",
@@ -74,6 +77,12 @@ const empty = {
 };
 
 /** The settings a test depends on, to tell whether a result still applies. */
+/** A new connection's form, for the first engine listed, with its port. */
+function blank(): typeof empty {
+  const first = engines().find((e) => !e.capabilities.File) ?? engines()[0];
+  return first ? { ...empty, driver: first.driver, port: String(first.defaultPort || "") } : empty;
+}
+
 const testKey = (f: typeof empty, savedId: string) =>
   JSON.stringify([
     savedId,
@@ -130,7 +139,7 @@ function plannedSteps(f: typeof empty): TestStep[] {
       ? [`Open SSH tunnel through ${ssh.host.includes(":") ? `[${ssh.host}]` : ssh.host}:${ssh.port || 22}`]
       : []),
     "Look up host name",
-    `Open port ${Number(f.port) || 5432}`,
+    `Open port ${Number(f.port) || engineInfo(f.driver)?.defaultPort || ""}`,
     "TLS handshake",
     `Log in as ${f.user || "the default user"}`,
   ].map((name) => ({ name, state: StepState.StepWaiting, detail: "", ms: 0 }));
@@ -158,9 +167,8 @@ export function matches(c: Connection, query: string): boolean {
  */
 export function ConnectForm({ onConnected, start, onBack }: Props) {
   const [saved, setSaved] = useState<Connection[]>([]);
-  const [engines, setEngines] = useState<Awaited<ReturnType<typeof api.engines>>>([]);
   const [savedId, setSavedId] = useState("");
-  const [form, setForm] = useState(empty);
+  const [form, setForm] = useState(blank);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<Busy | null>(null);
   const [error, setError] = useState("");
@@ -183,15 +191,11 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
 
   useEffect(() => {
     api
-      .engines()
-      .then(setEngines)
-      .catch((e) => setError(String(e)));
-    api
       .saved()
       .then((list) => {
         setSaved(list);
         if (start?.kind === "new") {
-          setForm({ ...empty, ...start.prefill });
+          setForm({ ...blank(), ...start.prefill });
           if (start.note) setStatus(start.note);
         } else if (start?.kind === "saved" && start.id)
           pick(list.find((c) => c.id === start.id) ?? list[list.length - 1]);
@@ -208,14 +212,14 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     runId.current = "";
     if (!c) {
       setSavedId("");
-      setForm(empty);
+      setForm(blank());
       return;
     }
     setSavedId(c.id);
     setForm({
       name: c.name,
       environment: c.environment,
-      driver: c.driver || "postgres",
+      driver: c.driver,
       host: c.host,
       port: String(c.port || ""),
       database: c.database,
@@ -394,11 +398,12 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
   function paste(text: string): boolean {
     const p = parseURL(text);
     if (!p) {
-      setPasteError("That is not a connection URL. It looks like postgres://user@host:5432/database.");
+      setPasteError(notAURL());
       return false;
     }
     setForm((f) => ({
       ...f,
+      driver: p.driver ?? f.driver,
       name: f.name.trim() ? f.name : p.name,
       host: p.host,
       port: p.port,
@@ -605,7 +610,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
               autoFocus
               spellCheck={false}
               aria-label="Connection URL"
-              placeholder="postgres://user:password@host:5432/database?sslmode=require"
+              placeholder={exampleURLs().join(" or ")}
               onPaste={(e) => {
                 if (paste(e.clipboardData.getData("text"))) e.preventDefault();
               }}
@@ -657,19 +662,25 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                 </select>
                 <span className="hint">Shown beside the connection while you work</span>
               </label>
-              {engines.length > 1 && (
+              {engines().length > 1 && (
                 <div className="field engine-field">
                   <span id="engine-label">Engine</span>
                   <div className="segmented" role="group" aria-labelledby="engine-label">
-                    {engines.map((e) => (
+                    {engines().map((e) => (
                       <button
                         key={e.driver}
                         type="button"
                         aria-pressed={form.driver === e.driver}
                         onClick={() => {
                           if (form.driver === e.driver) return;
-                          // The database field means a file for one, a name for the other.
-                          setForm({ ...form, driver: e.driver, database: "" });
+                          // The database field means a file for one, a name for the
+                          // other; a port left at one engine's default moves to the next's.
+                          const was = engineInfo(form.driver);
+                          const port =
+                            !form.port || form.port === String(was?.defaultPort ?? "")
+                              ? String(e.defaultPort || "")
+                              : form.port;
+                          setForm({ ...form, driver: e.driver, database: "", port });
                           setStatus("");
                         }}
                       >

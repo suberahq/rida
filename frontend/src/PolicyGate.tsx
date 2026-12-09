@@ -76,6 +76,8 @@ export function PolicyGateCard({
               {g.dryRunMs < 1 ? "under a millisecond" : `${fmt(g.dryRunMs)} ms`}, then was rolled back. Nothing has
               changed yet.
             </>
+          ) : g.noDryRun ? (
+            `${g.noDryRun} Nothing has changed yet.`
           ) : (
             "The dry run finished and was rolled back. Nothing has changed yet."
           )}

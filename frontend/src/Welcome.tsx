@@ -5,6 +5,8 @@ import {
   baseName,
   Environment,
   isFileDriver,
+  engineForScheme,
+  exampleURLs,
   savedForm,
   TLSMode,
   type Connection,
@@ -15,6 +17,8 @@ import { MOD } from "./TabView";
 
 /** What the connection form starts with when the welcome screen opens it. */
 export interface Prefill {
+  /** The engine the URL's scheme names. */
+  driver?: string;
   host: string;
   port: string;
   database: string;
@@ -29,15 +33,31 @@ export interface Prefill {
   tlsKey?: string;
 }
 
-/** TLS modes by libpq's sslmode names. */
+/**
+ * TLS modes by the names URLs give them: libpq's sslmode, and MySQL's
+ * ssl-mode, read without case or the difference between - and _.
+ */
 const SSLMODES: Record<string, TLSMode> = {
   disable: TLSMode.TLSOff,
+  disabled: TLSMode.TLSOff,
   allow: TLSMode.TLSPrefer,
   prefer: TLSMode.TLSPrefer,
+  preferred: TLSMode.TLSPrefer,
   require: TLSMode.TLSRequire,
+  required: TLSMode.TLSRequire,
   "verify-ca": TLSMode.TLSVerify,
   "verify-full": TLSMode.TLSVerify,
+  "verify-identity": TLSMode.TLSVerify,
 };
+
+/** The TLS mode a URL asks for, or undefined when it does not say. */
+function urlTLS(params: URLSearchParams): TLSMode | undefined {
+  const mode = params.get("sslmode") ?? params.get("ssl-mode") ?? params.get("ssl_mode");
+  return mode ? SSLMODES[mode.toLowerCase().replace(/_/g, "-")] : undefined;
+}
+
+/** The message for text that is not a connection URL. */
+export const notAURL = () => `That is not a connection URL. It looks like ${exampleURLs().join(" or ")}.`;
 
 interface Props {
   onConnected: (r: ConnectResult, label: string, environment: Environment) => void;
@@ -60,12 +80,15 @@ export const connectionLabel = (c: { name: string; user: string; host: string; d
   isFileDriver(c.driver) ? `${c.name} · ${baseName(c.database ?? "")}` : `${c.name} · ${c.user}@${c.host}`;
 
 /**
- * parseURL reads "postgres://user:password@host:5432/database". It returns
- * null for anything else.
+ * parseURL reads a connection URL of any engine that reads them, such as
+ * "postgres://user:password@host:5432/database". It returns null for
+ * anything else.
  */
 export function parseURL(text: string): Prefill | null {
   const t = text.trim();
-  if (!/^postgres(ql)?:\/\//i.test(t)) return null;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(t)?.[1];
+  const engine = scheme ? engineForScheme(scheme) : undefined;
+  if (!engine) return null;
   let u: URL;
   try {
     u = new URL(t);
@@ -77,13 +100,14 @@ export function parseURL(text: string): Prefill | null {
   const database = decodeURIComponent(u.pathname.replace(/^\//, ""));
   const user = decodeURIComponent(u.username);
   return {
+    driver: engine.driver,
     host,
-    port: u.port || "5432",
+    port: u.port || String(engine.defaultPort),
     database,
     user,
     password: decodeURIComponent(u.password),
     name: database ? `${database} on ${host}` : host,
-    tls: SSLMODES[u.searchParams.get("sslmode") ?? ""] ?? TLSMode.TLSPrefer,
+    tls: urlTLS(u.searchParams) ?? TLSMode.TLSPrefer,
     tlsCa: u.searchParams.get("sslrootcert") ?? "",
     tlsCert: u.searchParams.get("sslcert") ?? "",
     tlsKey: u.searchParams.get("sslkey") ?? "",
@@ -113,7 +137,6 @@ function freeName(name: string, saved: Connection[]): string {
  */
 export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
   const [saved, setSaved] = useState<Connection[] | null>(null);
-  const [drivers, setDrivers] = useState<string[]>([]);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ text: string; id?: string } | null>(null);
@@ -121,11 +144,8 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
 
   useEffect(() => {
     api.saved().then(setSaved, (e) => setError({ text: String(e) }));
-    api.drivers().then(setDrivers, () => {});
   }, []);
 
-  // A pasted URL is PostgreSQL's.
-  const driver = drivers.includes("postgres") ? "postgres" : (drivers[0] ?? "postgres");
   const lastUsed = (c: Connection) => (c.lastUsed ? Date.parse(c.lastUsed) : 0);
   const recent = [...(saved ?? [])]
     .sort((a, b) => lastUsed(b) - lastUsed(a) || a.name.localeCompare(b.name))
@@ -139,7 +159,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
     setBusy(c.id);
     setError(null);
     try {
-      const r = await api.connect({ ...savedForm(c), driver: c.driver || driver, password });
+      const r = await api.connect({ ...savedForm(c), password });
       onConnected(r, connectionLabel(c), c.environment);
     } catch (err) {
       setError({
@@ -155,9 +175,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
     e.preventDefault();
     const p = parseURL(url);
     if (!p) {
-      setError({
-        text: "That is not a connection URL. It looks like postgres://user@host:5432/database.",
-      });
+      setError({ text: notAURL() });
       return;
     }
     const known = saved?.find((c) => sameTarget(c, p));
@@ -178,14 +196,14 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
       const r = await api.connect({
         connectionId: "",
         name,
-        driver,
+        driver: p.driver ?? "",
         environment: Environment.EnvLocal,
         tls: p.tls ?? TLSMode.TLSPrefer,
         tlsCa: p.tlsCa ?? "",
         tlsCert: p.tlsCert ?? "",
         tlsKey: p.tlsKey ?? "",
         host: p.host,
-        port: Number(p.port) || 5432,
+        port: Number(p.port) || 0,
         database: p.database,
         user: p.user,
         password: p.password,
@@ -240,7 +258,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
           <input
             className="m"
             type="text"
-            placeholder="postgres://user@host:5432/database"
+            placeholder={exampleURLs().join(" or ")}
             aria-label="Connection URL"
             value={url}
             onChange={(e) => {

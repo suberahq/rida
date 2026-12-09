@@ -1,6 +1,7 @@
 // Thin wrappers over the generated Wails bindings, plus the progress event
 // stream. Everything that crosses into Go goes through this file.
 import { Events } from "@wailsio/runtime";
+import type { Engine } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type {
   BackupProgress as BackupProgressModel,
   RestoreCheck as RestoreCheckModel,
@@ -389,7 +390,7 @@ export function savedForm(c: Connection): ConnectForm {
   return {
     connectionId: c.id,
     name: c.name,
-    driver: c.driver || "postgres",
+    driver: c.driver,
     environment: c.environment,
     tls: (c.tls ?? "") as TLSMode,
     tlsCa: c.tlsCa ?? "",
@@ -407,8 +408,8 @@ export function savedForm(c: Connection): ConnectForm {
 
 export const api = {
   drivers: async () => (await Connections.Drivers()) ?? [],
-  /** The engines the connect form offers, PostgreSQL first. */
-  engines: async () => (await Connections.Engines()) ?? [],
+  /** The engines, in the order they ask to be listed. */
+  engines: loadEngines,
   saved: async () => (await Connections.Saved()) ?? [],
   connect: (f: ConnectForm) => Connections.Connect(f),
   /** Saves the connection without connecting; an empty password keeps the saved one. */
@@ -1381,12 +1382,48 @@ export { Actor, Check };
 export type StagingRunData = Omit<StagingRun, "checks"> & { checks: ChangeCheck[] };
 export type { ChangeOutcome, ChangeProgress, ChangeReview, StagingTarget };
 
+export type { Engine };
+
+/**
+ * The engines as their drivers describe themselves. What is particular to
+ * an engine, its name, port, URLs and types, comes from here; nothing else
+ * in the UI names one. Loaded before the app first draws.
+ */
+let engineList: Engine[] = [];
+
+/** Reads the engines from the drivers, and keeps them for engineInfo. */
+export async function loadEngines(): Promise<Engine[]> {
+  engineList = ((await Connections.Engines()) ?? []).map((e) => ({
+    ...e,
+    urlSchemes: e.urlSchemes ?? [],
+    columnTypes: e.columnTypes ?? [],
+    defaultExamples: e.defaultExamples ?? [],
+  }));
+  return engineList;
+}
+
+/** The engines, as loaded. */
+export const engines = () => engineList;
+
+/** What an engine says of itself. */
+export const engineInfo = (driver: string | undefined): Engine | undefined =>
+  engineList.find((e) => e.driver === driver);
+
 /** Engines whose database is a file on this computer, with no host or login. */
-export const isFileDriver = (driver: string | undefined) => driver === "sqlite";
+export const isFileDriver = (driver: string | undefined) => !!engineInfo(driver)?.capabilities.File;
 
 /** An engine's name for people. */
-export const engineLabel = (driver: string | undefined) =>
-  driver === "sqlite" ? "SQLite" : !driver || driver === "postgres" ? "PostgreSQL" : driver;
+export const engineLabel = (driver: string | undefined) => engineInfo(driver)?.label ?? driver ?? "";
+
+/** The engine whose connection URLs start with scheme://. */
+export const engineForScheme = (scheme: string) =>
+  engineList.find((e) => (e.urlSchemes ?? []).includes(scheme.toLowerCase()));
+
+/** An example connection URL for each engine that reads them: "postgres://user@host:5432/database". */
+export const exampleURLs = () =>
+  engineList
+    .filter((e) => (e.urlSchemes ?? []).length > 0)
+    .map((e) => `${e.urlSchemes![0]}://user@host:${e.defaultPort}/database`);
 
 /** The last part of a path: "shop.db" for "~/data/shop.db". */
 export const baseName = (path: string) =>

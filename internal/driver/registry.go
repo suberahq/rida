@@ -3,6 +3,7 @@ package driver
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -51,6 +52,31 @@ func Names() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// ForScheme returns the driver that reads URLs with this scheme, such as
+// postgres or mysql.
+func ForScheme(scheme string) (Driver, bool) {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	for _, d := range registry {
+		if slices.Contains(d.Info().URLSchemes, strings.ToLower(scheme)) {
+			return d, true
+		}
+	}
+	return nil, false
+}
+
+// Schemes lists every URL scheme a registered driver reads, sorted.
+func Schemes() []string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	var out []string
+	for _, d := range registry {
+		out = append(out, d.Info().URLSchemes...)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // unregister removes a driver. Tests only.

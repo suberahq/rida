@@ -116,14 +116,14 @@ const ICONS: Record<Section, React.ReactNode> = {
 
 /**
  * Sections a session's engine has no use for: Health and Activity read the
- * server's statistics and connections, and Backup and Restore run pg_dump
- * and pg_restore.
+ * server's statistics and connections, and Backup and Restore run the
+ * engine's own tools, which only some engines have.
  */
-export function unusedSections(session: { driver: string; capabilities: { Health: boolean; Activity: boolean } }) {
+export function unusedSections(session: { capabilities: { Health: boolean; Activity: boolean; Backup: boolean } }) {
   const out = new Set<Section>();
   if (!session.capabilities.Health && !session.capabilities.Activity) out.add("health");
   if (!session.capabilities.Activity) out.add("activity");
-  if (session.driver !== "postgres") {
+  if (!session.capabilities.Backup) {
     out.add("backup");
     out.add("restore");
   }

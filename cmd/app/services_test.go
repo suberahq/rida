@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -376,7 +377,47 @@ func TestSQLiteConnection(t *testing.T) {
 	if !res.Session.Capabilities.File || res.Session.Driver != "sqlite" {
 		t.Errorf("session %+v", res.Session)
 	}
-	if e := s.Engines(); len(e) < 2 || e[0].Driver != "postgres" || e[0].Label != "PostgreSQL" || e[0].File {
+	if e := s.Engines(); len(e) < 2 || e[0].Driver != "postgres" || e[0].Label != "PostgreSQL" || e[0].Capabilities.File || e[0].DefaultPort != 5432 {
+		t.Errorf("engines %+v", e)
+	}
+}
+
+// TestMySQLConnection tests and opens a MySQL connection through the
+// service, as the connect form does, when RIDA_TEST_MYSQL=1.
+func TestMySQLConnection(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MYSQL") != "1" {
+		t.Skip("set RIDA_TEST_MYSQL=1 to test against MySQL")
+	}
+	s, _, _ := newTestService(t)
+	ctx := context.Background()
+	form := ConnectForm{Name: "shop", Driver: "mysql", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 3306,
+		Database: "rida", User: "rida", Password: "rida"}
+	r, err := s.Test(ctx, form, "t")
+	if err != nil || !r.OK || r.ServerVersion == "" {
+		t.Fatalf("test: %+v %v", r, err)
+	}
+	var names []string
+	for _, st := range r.Steps {
+		names = append(names, st.Name)
+	}
+	if !slices.Contains(names, "TLS handshake") {
+		t.Errorf("steps %v", names)
+	}
+	bad := form
+	bad.Password = "wrong"
+	r, err = s.Test(ctx, bad, "t")
+	if err != nil || r.OK || r.Advice == nil || !strings.HasPrefix(r.Advice.Title, "Wrong password") {
+		t.Errorf("wrong password: %+v %v", r.Advice, err)
+	}
+
+	res, err := s.Connect(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session.Driver != "mysql" || res.Session.Capabilities.TransactionalDDL || !res.Session.Capabilities.Schemas {
+		t.Errorf("session %+v", res.Session)
+	}
+	if e := s.Engines(); !slices.ContainsFunc(e, func(e Engine) bool { return e.Driver == "mysql" && e.Label == "MySQL" && e.DefaultPort == 3306 }) {
 		t.Errorf("engines %+v", e)
 	}
 }

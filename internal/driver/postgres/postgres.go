@@ -51,6 +51,23 @@ func (pgDriver) Capabilities() driver.Capabilities {
 		Activity:         true,
 		Catalog:          true,
 		Health:           true,
+		Backup:           true,
+	}
+}
+
+func (pgDriver) Info() driver.Info {
+	return driver.Info{
+		Label:       "PostgreSQL",
+		Order:       10,
+		DefaultPort: 5432,
+		DefaultUser: "postgres",
+		URLSchemes:  []string{"postgres", "postgresql"},
+		ColumnTypes: []string{"bigint", "integer", "smallint", "numeric", "numeric(12,2)", "real", "double precision",
+			"boolean", "text", "varchar(255)", "uuid", "date", "timestamptz", "timestamp", "interval", "jsonb", "bytea",
+			"text[]", "inet"},
+		DefaultExamples: []string{"'pending'", "0", "now()"},
+		StructureNote:   "PostgreSQL keeps columns in the order they were added, so new ones go last.",
+		PasswordEnv:     "PGPASSWORD",
 	}
 }
 

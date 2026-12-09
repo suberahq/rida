@@ -206,6 +206,10 @@ func (c *pgConn) Routine(ctx context.Context, o driver.Object) (driver.RoutineIn
 		DependsOn:  []driver.RoutineRef{},
 		UsedBy:     []driver.RoutineRef{},
 		Grants:     []driver.Grant{},
+		DependsNote: "PostgreSQL records what a routine uses only for SQL bodies written with BEGIN ATOMIC. " +
+			"Other names come from reading the source, which can mistake a variable or column for a table of the same name.",
+		UsedByNote: "Views, triggers, defaults, constraints and indexes are recorded by PostgreSQL. " +
+			"Routines that call it are found by its name in their source; dynamic SQL is missed.",
 	}
 	if h.definer {
 		info.Security = "definer"

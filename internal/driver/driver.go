@@ -84,12 +84,17 @@ type Capabilities struct {
 	// File is true when the database is a file on this computer, whose
 	// path is ConnConfig.Database: there is no host, user or password.
 	File bool
+	// Backup is true when Rida can back the database up and restore it
+	// with the engine's own tools.
+	Backup bool
 }
 
 // Driver is one database engine.
 type Driver interface {
 	// Name is the registry key, for example "postgres".
 	Name() string
+	// Info describes the engine to people.
+	Info() Info
 	Open(ctx context.Context, cfg ConnConfig) (Conn, error)
 	Capabilities() Capabilities
 	Dialect() Dialect

@@ -245,21 +245,16 @@ func (s *ConnectionService) copySecrets(from, to store.Connection) string {
 // Drivers lists the registered database drivers.
 func (s *ConnectionService) Drivers() []string { return driver.Names() }
 
-// Engine is a driver as the connect form offers it.
+// Engine is a driver as the connect form and the rest of the UI know it:
+// what it says of itself, and what it can do.
 type Engine struct {
 	// Driver is its name, such as "postgres".
 	Driver string `json:"driver"`
-	// Label names it for people, such as "PostgreSQL".
-	Label string `json:"label"`
-	// File is true when the database is a file on this computer, with no
-	// host, user, password, TLS or tunnel.
-	File bool `json:"file"`
+	driver.Info
+	Capabilities driver.Capabilities `json:"capabilities"`
 }
 
-// engineLabels name the drivers for people.
-var engineLabels = map[string]string{"postgres": "PostgreSQL", "sqlite": "SQLite"}
-
-// Engines lists the drivers the connect form offers, PostgreSQL first.
+// Engines lists the registered drivers in the order they ask for.
 func (s *ConnectionService) Engines() []Engine {
 	var out []Engine
 	for _, name := range driver.Names() {
@@ -267,21 +262,13 @@ func (s *ConnectionService) Engines() []Engine {
 		if err != nil {
 			continue
 		}
-		label := engineLabels[name]
-		if label == "" {
-			label = name
+		info := d.Info()
+		if info.Label == "" {
+			info.Label = name
 		}
-		out = append(out, Engine{Driver: name, Label: label, File: d.Capabilities().File})
+		out = append(out, Engine{Driver: name, Info: info, Capabilities: d.Capabilities()})
 	}
-	slices.SortStableFunc(out, func(a, b Engine) int {
-		if (a.Driver == "postgres") != (b.Driver == "postgres") {
-			if a.Driver == "postgres" {
-				return -1
-			}
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(out, func(a, b Engine) int { return a.Order - b.Order })
 	return out
 }
 

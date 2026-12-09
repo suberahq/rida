@@ -155,7 +155,7 @@ export function WriteReview({
         },
         {
           title: "Dry run in a transaction",
-          detail: `Ran and rolled back · ${Math.round(g.dryRunMs)} ms`,
+          detail: g.dryRun ? `Ran and rolled back · ${Math.round(g.dryRunMs)} ms` : g.noDryRun || "Not run",
           state: "done",
         },
         {

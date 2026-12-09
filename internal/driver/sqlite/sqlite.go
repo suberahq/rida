@@ -53,6 +53,16 @@ func (sqliteDriver) Capabilities() driver.Capabilities {
 	}
 }
 
+func (sqliteDriver) Info() driver.Info {
+	return driver.Info{
+		Label:           "SQLite",
+		Order:           30,
+		ColumnTypes:     []string{"INTEGER", "REAL", "TEXT", "BLOB", "ANY", "NUMERIC", "DATE", "DATETIME", "BOOLEAN", "VARCHAR(255)"},
+		DefaultExamples: []string{"'pending'", "0", "CURRENT_TIMESTAMP"},
+		StructureNote:   "SQLite changes a type, a default or NULL only by making the table again, which Rida does in one transaction; new columns go last.",
+	}
+}
+
 func (sqliteDriver) Dialect() driver.Dialect { return dialect{} }
 
 // Path is the file a connection's Database names, with ~ expanded.

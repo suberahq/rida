@@ -1,0 +1,30 @@
+package driver
+
+// Info describes an engine to people: what the connect form offers and
+// shows for it, and the hints the editors give. What is particular to an
+// engine is said here, by its driver, so the core and the UI never name
+// one.
+type Info struct {
+	// Label names the engine: "PostgreSQL".
+	Label string `json:"label"`
+	// Order places the engine in lists, lowest first.
+	Order int `json:"order"`
+	// DefaultPort and DefaultUser fill a new connection's form; zero and
+	// empty for a file.
+	DefaultPort int    `json:"defaultPort"`
+	DefaultUser string `json:"defaultUser"`
+	// URLSchemes are the schemes of the connection URLs it reads, such as
+	// "postgres" and "postgresql".
+	URLSchemes []string `json:"urlSchemes"`
+	// ColumnTypes are offered while typing a column's type.
+	ColumnTypes []string `json:"columnTypes"`
+	// DefaultExamples are column defaults shown as examples, as SQL:
+	// "'pending'", "0", "now()".
+	DefaultExamples []string `json:"defaultExamples"`
+	// StructureNote says, in a sentence, how the engine changes a table's
+	// columns, for the structure editor.
+	StructureNote string `json:"structureNote"`
+	// PasswordEnv is the environment variable the engine's own tools read
+	// a password from, which the command line reads too for a URL.
+	PasswordEnv string `json:"passwordEnv"`
+}

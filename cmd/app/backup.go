@@ -82,8 +82,8 @@ func (s *BackupService) target(sessionID string) (backup.Target, string, error) 
 	if err != nil {
 		return backup.Target{}, "", err
 	}
-	if name != "postgres" {
-		return backup.Target{}, "", errors.New("backups use pg_dump, which is for PostgreSQL")
+	if d, err := driver.Lookup(name); err != nil || !d.Capabilities().Backup {
+		return backup.Target{}, "", errors.New("Rida cannot back up this kind of database")
 	}
 	t := backup.Target{Host: cfg.Host, Port: cfg.Port, Database: cfg.Database, User: cfg.User, Options: maps.Clone(cfg.Options)}
 	// The certificate files go to pg_dump and pg_restore as they went to
