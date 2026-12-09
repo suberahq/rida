@@ -713,6 +713,7 @@ textarea {
 }
 
 .editor-card {
+  position: relative;
   margin: 12px 12px 0;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -9467,4 +9468,22 @@ button.link.danger-link {
     width: 100%;
     opacity: 0.5;
   }
+}
+
+/* Says what Run does while text is selected in the editor. */
+.editor-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 1;
+  padding: 2px 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 5px;
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+  font-size: 12px;
+  pointer-events: none;
+}
+:root[data-theme="dark"] .editor-hint {
+  color: #8cc4ea;
 }

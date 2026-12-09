@@ -82,6 +82,8 @@ back here. Copy a row as JSON, or a table's row as an `INSERT`.
 <img src="docs/screenshots/query.png" alt="A query grouping paid revenue by country, with its results" width="900">
 
 Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>.
+With text selected, only the selection runs. Explain plans the selection, or
+the statement the cursor is in when the editor holds several.
 While a statement runs, Rida says what the server is doing with it, such as
 waiting for a lock on a table and which process holds it. A
 `:name` in a query becomes an input above the results and is sent as a bound
@@ -805,7 +807,7 @@ are kept separately, on your computer.
 | <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> | Jump to a table, view, function, saved query or page |
 | <kbd>⌘ P</kbd> / <kbd>Ctrl P</kbd> | Search saved queries |
 | <kbd>⌘ ,</kbd> / <kbd>Ctrl ,</kbd> | Open settings |
-| <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query |
+| <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query, or only the selected text |
 | <kbd>⌘ I</kbd> / <kbd>Ctrl I</kbd> | Ask Rida to write a query in the editor |
 | <kbd>Tab</kbd> | Accept Ask Rida's suggested query |
 | <kbd>Esc</kbd> | Cancel the running query, on the server |

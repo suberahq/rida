@@ -643,8 +643,11 @@ export const TabView = forwardRef<TabHandle, Props>(
       queryId: string;
       firstRows: Promise<number>;
     }> {
-      const parts = await api.statements(sql).catch(() => []);
-      if (parts.length === 0) return run();
+      // Selected text runs instead of the whole editor.
+      const chosen = selectedSql();
+      const text = chosen.trim() ? chosen : sql;
+      const parts = await api.statements(text).catch(() => []);
+      if (parts.length === 0) return run(text === sql ? undefined : text);
       clearRuns();
       const seq = runSeq.current;
       const pins = runsRef.current.filter((r) => r.pinned);
@@ -686,7 +689,7 @@ export const TabView = forwardRef<TabHandle, Props>(
           let started;
           try {
             // One statement alone runs as typed, :names and all.
-            started = await run(batch.length === 1 ? sql : batch[i].sql, true);
+            started = await run(batch.length === 1 ? text : batch[i].sql, true);
           } catch (err) {
             update(i, { state: err instanceof PolicyHold ? "held" : "failed" });
             if (i === 0) rejectFirst(err);
@@ -814,12 +817,69 @@ export const TabView = forwardRef<TabHandle, Props>(
     const [view, setView] = useState<"results" | "plan">("results");
     const inlineRef = useRef<InlineAskHandle>(null);
     const editorRef = useRef<HTMLTextAreaElement>(null);
+    // Whether the editor has text selected while it has the focus, and the
+    // selection it had when it lost the focus, for a Run button's click.
+    const [selecting, setSelecting] = useState(false);
+    const blurSel = useRef({ start: 0, end: 0, at: 0 });
+
+    /**
+     * The text selected in the editor, or "" for none. A selection counts
+     * while the editor has the focus, or just after a click took it.
+     */
+    function selectedSql(): string {
+      const ta = editorRef.current;
+      if (!ta) return "";
+      if (document.activeElement === ta)
+        return ta.value.slice(ta.selectionStart, ta.selectionEnd);
+      const b = blurSel.current;
+      if (performance.now() - b.at < 1000)
+        return ta.value.slice(b.start, b.end);
+      return "";
+    }
+
+    /**
+     * What Explain plans: the selected text, else the statement the cursor
+     * is in when the editor holds several.
+     */
+    async function explainTarget(): Promise<string> {
+      const sel = selectedSql();
+      if (sel.trim()) return sel;
+      const parts = await api.statements(sql).catch(() => []);
+      if (parts.length <= 1) return sql;
+      const ta = editorRef.current;
+      const cursor =
+        ta &&
+        document.activeElement !== ta &&
+        performance.now() - blurSel.current.at < 1000
+          ? blurSel.current.start
+          : (ta?.selectionStart ?? 0);
+      let from = 0;
+      for (const p of parts) {
+        const at = sql.indexOf(p.sql, from);
+        if (at < 0) break;
+        from = at + p.sql.length;
+        // The statement runs to its semicolon.
+        const end = sql.indexOf(";", from);
+        if (cursor <= (end < 0 ? sql.length : end + 1)) return p.sql;
+      }
+      return parts[parts.length - 1].sql;
+    }
     /** The statement last run, which a fix corrects. */
     const ranSql = useRef("");
 
-    /** Puts a suggested statement in the editor, and runs it if asked. */
-    function acceptSuggestion(next: string, runIt: boolean) {
-      setSql(next);
+    /**
+     * Puts a suggested statement in the editor, and runs it if asked. A fix
+     * replaces only the statement it corrects, when the editor holds it
+     * once, and runs only it.
+     */
+    function acceptSuggestion(next: string, runIt: boolean, replaces?: string) {
+      const at = replaces ? sql.indexOf(replaces) : -1;
+      const alone = at >= 0 && replaces && sql.indexOf(replaces, at + 1) < 0;
+      setSql(
+        alone
+          ? sql.slice(0, at) + next + sql.slice(at + replaces.length)
+          : next,
+      );
       editorRef.current?.focus();
       if (runIt)
         run(next).catch((e) => {
@@ -847,8 +907,8 @@ export const TabView = forwardRef<TabHandle, Props>(
     }, [active, tab.kind]);
     const explainCall = useRef<{ cancel: () => void } | null>(null);
 
-    function explain() {
-      const statement = sql;
+    async function explain() {
+      const statement = await explainTarget();
       if (!statement.trim()) return;
       explainCall.current?.cancel();
       const names = paramNames(statement);
@@ -1489,7 +1549,9 @@ export const TabView = forwardRef<TabHandle, Props>(
             sql={statement}
             error={failed.error}
             code={failed.code}
-            onApply={acceptSuggestion}
+            onApply={(fixed, runIt) =>
+              acceptSuggestion(fixed, runIt, statement)
+            }
             onAskFix={() => inlineRef.current?.fix(statement, failed.error)}
           />
           {item?.reads && (
@@ -1589,6 +1651,11 @@ export const TabView = forwardRef<TabHandle, Props>(
                     onOpenSettings={props.onOpenAISettings}
                   />
                   <div className="editor-card" style={{ height: editorH }}>
+                    {selecting && (
+                      <span className="editor-hint" aria-live="polite">
+                        {MOD} Enter runs the selected text
+                      </span>
+                    )}
                     <div
                       className="line-numbers m"
                       aria-hidden="true"
@@ -1600,6 +1667,20 @@ export const TabView = forwardRef<TabHandle, Props>(
                     </div>
                     <textarea
                       ref={editorRef}
+                      onSelect={(e) =>
+                        setSelecting(
+                          e.currentTarget.selectionStart !==
+                            e.currentTarget.selectionEnd,
+                        )
+                      }
+                      onBlur={(e) => {
+                        blurSel.current = {
+                          start: e.currentTarget.selectionStart,
+                          end: e.currentTarget.selectionEnd,
+                          at: performance.now(),
+                        };
+                        setSelecting(false);
+                      }}
                       value={sql}
                       onChange={(e) => setSql(e.target.value)}
                       onScroll={(e) => {

@@ -15,8 +15,11 @@ interface Props {
   sessionId: string;
   /** The editor's text, which explain reads and write may change. */
   sql: string;
-  /** Puts a suggestion in the editor, and runs it when run is true. */
-  onAccept: (sql: string, run: boolean) => void;
+  /**
+   * Puts a suggestion in the editor, and runs it when run is true. A fix
+   * names the statement it corrects, which it replaces.
+   */
+  onAccept: (sql: string, run: boolean, replaces?: string) => void;
   /** Opens Settings › AI, when no model is set up. */
   onOpenSettings?: () => void;
 }
@@ -43,7 +46,7 @@ export const InlineAsk = forwardRef<InlineAskHandle, Props>(function InlineAsk(
 ) {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState<Asked | null>(null);
-  const [answer, setAnswer] = useState<(InlineAnswer & Asked) | null>(null);
+  const [answer, setAnswer] = useState<(InlineAnswer & Asked & { fixed: string }) | null>(null);
   const [error, setError] = useState("");
   const call = useRef<{ cancel: () => void } | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -63,7 +66,8 @@ export const InlineAsk = forwardRef<InlineAskHandle, Props>(function InlineAsk(
     p.then(
       (res) => {
         if (call.current !== p) return;
-        setAnswer({ ...res, ...a });
+        // fixed is the statement asked about, which a fix replaces.
+        setAnswer({ ...res, ...a, fixed: editorSql });
         // Tab accepts from the card, as from the bar.
         window.setTimeout(() => card.current?.focus(), 0);
       },
@@ -88,7 +92,7 @@ export const InlineAsk = forwardRef<InlineAskHandle, Props>(function InlineAsk(
 
   function accept(run: boolean) {
     if (!answer?.sql) return;
-    onAccept(answer.sql, run);
+    onAccept(answer.sql, run, answer.mode === "fix" ? answer.fixed : undefined);
     setAnswer(null);
     setPrompt("");
   }

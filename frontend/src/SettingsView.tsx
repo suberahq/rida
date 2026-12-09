@@ -27,7 +27,7 @@ const SHORTCUTS: [string, string][] = [
   [`${MOD} K`, "Jump to a table, view, function, saved query or page"],
   [`${MOD} P`, "Search saved queries"],
   [`${MOD} ,`, "Open settings"],
-  [`${MOD} Enter`, "Run the query"],
+  [`${MOD} Enter`, "Run the query, or only the selected text"],
   [`${MOD} I`, "Ask Rida to write a query in the editor"],
   ["Tab", "Accept Ask Rida's suggested query"],
   ["Esc", "Cancel the running query, on the server"],
