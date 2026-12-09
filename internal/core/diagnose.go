@@ -145,6 +145,18 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 		end(stepPort, StepSkipped, "A local socket")
 		end(stepTLS, StepSkipped, "Not used on a socket")
 	} else {
+		// The server a name such as an SRV record's stands for is the one
+		// the steps reach; logging in still goes through the name.
+		probeCfg, how := cfg, ""
+		if r, ok := drv.(driver.Resolver); ok && tunnel == nil {
+			rctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+			if h, p, note, ok := r.Resolve(rctx, cfg); ok {
+				host, port, how = h, p, " · "+note
+				probeCfg.Host, probeCfg.Port = h, p
+				t.Steps[stepPort].Name = fmt.Sprintf("Open port %d", port)
+			}
+			cancel()
+		}
 		// Look up the name, unless it is an address already.
 		begin(stepLookup)
 		addr := net.ParseIP(strings.Trim(host, "[]"))
@@ -160,7 +172,7 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 				return fail(stepLookup, lookupFailure(err), lookupAdvice(host, err))
 			}
 			addr = pickAddr(ips)
-			end(stepLookup, StepDone, "Done · "+addr.String())
+			end(stepLookup, StepDone, "Done · "+addr.String()+how)
 		}
 
 		begin(stepPort)
@@ -196,7 +208,7 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 			end(stepTLS, StepSkipped, "Tested with the login")
 		default:
 			tctx, cancel := context.WithTimeout(ctx, tlsTimeout)
-			state, err := prober.StartTLS(tctx, c, cfg)
+			state, err := prober.StartTLS(tctx, c, probeCfg)
 			cancel()
 			_ = c.Close()
 			switch {
@@ -213,7 +225,7 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 				if errors.As(err, &adv) {
 					return fail(stepTLS, adv.Advice().Title, adv.Advice())
 				}
-				return fail(stepTLS, tlsFailure(err), tlsAdvice(host, cfg, err))
+				return fail(stepTLS, tlsFailure(err), tlsAdvice(host, probeCfg, err))
 			default:
 				detail := "Done · " + tls.VersionName(state.Version)
 				if cfg.TLS != driver.TLSVerify {

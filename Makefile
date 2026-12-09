@@ -120,6 +120,10 @@ db-clickhouse-up: ## Start the local ClickHouse (seeds a million events on first
 db-mssql-up: ## Start the local SQL Server (seeds a small shop on first start)
 	docker compose --profile mssql up -d --wait mssql
 
+.PHONY: db-mongo-up
+db-mongo-up: ## Start the local MongoDB (seeds a shop on first start)
+	docker compose --profile mongo up -d --wait mongo
+
 .PHONY: db-weaviate-up
 db-weaviate-up: ## Start the local Weaviate (seeds authors and articles on first start)
 	docker compose --profile weaviate up -d --wait weaviate
@@ -162,6 +166,10 @@ test-clickhouse: db-clickhouse-up ## Run the ClickHouse driver's tests against t
 .PHONY: test-mssql
 test-mssql: db-mssql-up ## Run the SQL Server driver's tests against the local SQL Server
 	RIDA_TEST_MSSQL=1 go test -race -count=1 ./internal/driver/mssql/...
+
+.PHONY: test-mongo
+test-mongo: db-mongo-up ## Run the MongoDB driver's tests against the local MongoDB
+	RIDA_TEST_MONGO=1 go test -race -count=1 ./internal/driver/mongo/...
 
 .PHONY: test-weaviate
 test-weaviate: db-weaviate-up ## Run the Weaviate driver's tests against the local Weaviate

@@ -93,6 +93,28 @@ services:
       retries: 100
       start_period: 20s
 
+  # MongoDB, for its driver. Opt in: make db-mongo-up. The image runs
+  # scripts/seed-mongo.js on the first start; the login rida/rida may read
+  # and write the rida database.
+  mongo:
+    image: mongo:8.0
+    profiles: ["mongo"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: Rida-dev-1
+      MONGO_INITDB_DATABASE: rida
+    ports:
+      - "127.0.0.1:${RIDA_MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongodata:/data/db
+      - ./scripts/seed-mongo.js:/docker-entrypoint-initdb.d/seed-mongo.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "-u", "rida", "-p", "rida", "--authenticationDatabase", "rida", "rida", "--eval", "db.orders.estimatedDocumentCount() >= 10000 || quit(1)"]
+      interval: 2s
+      timeout: 10s
+      retries: 90
+      start_period: 5s
+
   # Weaviate, for its driver. Opt in: make db-weaviate-up, which seeds it
   # with scripts/seed-weaviate.sh the first time. Its API key is "rida".
   weaviate:
@@ -131,3 +153,4 @@ volumes:
   clickhousedata:
   mssqldata:
   weaviatedata:
+  mongodata:

@@ -541,6 +541,66 @@ func TestWeaviateConnection(t *testing.T) {
 	}
 }
 
+func TestMongoConnection(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MONGO") != "1" {
+		t.Skip("set RIDA_TEST_MONGO=1 to test against MongoDB")
+	}
+	s, _, _ := newTestService(t)
+	ctx := context.Background()
+	form := ConnectForm{Name: "shop", Driver: "mongodb", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 27017,
+		Database: "rida", User: "rida", Password: "rida"}
+	r, err := s.Test(ctx, form, "t")
+	if err != nil || !r.OK || !strings.HasPrefix(r.ServerVersion, "8.") {
+		t.Fatalf("test: %+v %v", r, err)
+	}
+	bad := form
+	bad.Password = "wrong"
+	r, err = s.Test(ctx, bad, "t")
+	if err != nil || r.OK || r.Advice == nil || !strings.HasPrefix(r.Advice.Title, "Wrong password") {
+		t.Errorf("wrong password: %+v %v", r.Advice, err)
+	}
+	res, err := s.Connect(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session.Driver != "mongodb" || res.Session.Capabilities.Transactions {
+		t.Errorf("session %+v", res.Session)
+	}
+	read := func(start func() (string, error)) (core.Progress, [][]*string) {
+		t.Helper()
+		id, err := start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 200; i++ {
+			p, err := s.mgr.Progress(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.State != core.StateRunning {
+				rows, _ := s.mgr.Rows(id, 0, 100)
+				return p, rows
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("still running")
+		return core.Progress{}, nil
+	}
+	p, rows := read(func() (string, error) {
+		return s.mgr.Run(res.Session.ID, `db.customers.find({country: "EE"}, {name: 1}).sort({_id: 1}).limit(3)`)
+	})
+	if p.State != core.StateDone || len(rows) != 3 || *rows[0][1] != "Customer 5" {
+		t.Errorf("run: %+v %d", p, len(rows))
+	}
+	p, rows = read(func() (string, error) {
+		return s.mgr.Browse(res.Session.ID, driver.Select{Schema: "rida", Name: "orders", Limit: 7,
+			Filters: []driver.Filter{{Column: "customer_id", Op: driver.OpEq, Value: "7"}}, OrderBy: []string{"_id"}})
+	})
+	if p.State != core.StateDone || len(rows) != 7 || p.Columns[0].Name != "_id" {
+		t.Errorf("browse: %+v %d", p, len(rows))
+	}
+}
+
 func TestPromptsNameTheEngine(t *testing.T) {
 	for _, p := range []string{systemPrompt("production", "ClickHouse"), inlineSystem("production", "ClickHouse", InlineExplain), tryPrompt("ClickHouse")} {
 		if !strings.Contains(p, "ClickHouse") || strings.Contains(p, "PostgreSQL") {

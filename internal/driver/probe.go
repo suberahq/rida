@@ -82,3 +82,11 @@ type Prober interface {
 	// ok is false when it cannot say more than the error does.
 	ExplainLogin(err error, cfg ConnConfig) (a Advice, ok bool)
 }
+
+// Resolver is a Prober whose host name may stand for servers named
+// elsewhere, as a DNS SRV record does. Resolve says which server and port
+// the connection test should reach, and in a few words how it found it;
+// ok is false when the host names the server itself.
+type Resolver interface {
+	Resolve(ctx context.Context, cfg ConnConfig) (host string, port int, how string, ok bool)
+}

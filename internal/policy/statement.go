@@ -99,8 +99,11 @@ var kinds = map[string]Kind{
 
 // Classify splits sql into its statements and says what each does. A
 // GraphQL document is one statement: a query reads, and a mutation may
-// change anything.
+// change anything. So is a MongoDB shell statement, read by its method.
 func Classify(sql string) []Statement {
+	if s, ok := mongoShell(sql); ok {
+		return []Statement{s}
+	}
 	if op, ok := graphQL(sql); ok {
 		s := Statement{Text: strings.TrimSpace(sql), clean: sql, Words: strings.ToUpper(op), Kind: KindRead}
 		if op == "mutation" {

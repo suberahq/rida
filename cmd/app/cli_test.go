@@ -341,3 +341,21 @@ func TestCLIWeaviateURL(t *testing.T) {
 		t.Errorf("connection %+v", c)
 	}
 }
+
+// TestCLIMongoURL reads a mongodb:// URL whose user is defined in admin.
+func TestCLIMongoURL(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MONGO") != "1" {
+		t.Skip("set RIDA_TEST_MONGO=1 to open a mongodb:// URL")
+	}
+	ctx := context.Background()
+	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+	a := &cliApp{mgr: mgr, getenv: func(string) string { return "" }}
+	sid, c, err := a.connect(ctx, "mongodb://root:Rida-dev-1@127.0.0.1/rida?authSource=admin", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Driver != "mongodb" || c.Port != 27017 || c.Database != "rida" || sid == "" {
+		t.Errorf("connection %+v", c)
+	}
+}

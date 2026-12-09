@@ -225,3 +225,29 @@ func TestClassifyGraphQL(t *testing.T) {
 		t.Errorf("SQL then a word: %+v", st)
 	}
 }
+
+func TestClassifyMongoShell(t *testing.T) {
+	for q, want := range map[string]Statement{
+		"// paid\ndb.orders.find({status: 'paid; DROP'})":      {Kind: KindRead},
+		`db.getCollection("orders").aggregate([{$match: {}}])`: {Kind: KindRead},
+		`db.orders.aggregate([{$match: {}}, {$out: "copy"}])`:  {Kind: KindWrite, Verb: "INSERT", Where: true},
+		`db["orders"].deleteMany({})`:                          {Kind: KindWrite, Verb: "DELETE"},
+		`db.orders.deleteMany( { status: "cancelled" } )`:      {Kind: KindWrite, Verb: "DELETE", Where: true},
+		`db.orders.updateMany({}, {$set: {seen: true}})`:       {Kind: KindWrite, Verb: "UPDATE"},
+		`db.orders.updateOne({}, {$set: {seen: true}})`:        {Kind: KindWrite, Verb: "UPDATE", Where: true},
+		`db.orders.insertOne({a: 1})`:                          {Kind: KindWrite, Verb: "INSERT", Where: true},
+		`db.orders.drop()`:                                     {Kind: KindSchema},
+		`db.orders.createIndex({a: 1})`:                        {Kind: KindSchema},
+		`db.runCommand({dbStats: 1})`:                          {Kind: KindRead},
+		`db.runCommand({dropDatabase: 1})`:                     {Kind: KindCall},
+		`db.orders.mystery()`:                                  {Kind: KindCall},
+	} {
+		st := Classify(q)
+		if len(st) != 1 || st[0].Kind != want.Kind || st[0].Verb != want.Verb || st[0].Where != want.Where {
+			t.Errorf("%q: %+v", q, st)
+		}
+	}
+	if st := Classify("SELECT db.x FROM db"); st[0].Kind != KindRead || st[0].Verb != "" {
+		t.Errorf("SQL naming db: %+v", st)
+	}
+}

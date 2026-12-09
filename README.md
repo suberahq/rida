@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/ClickHouse-supported-FFCC01" alt="ClickHouse">
   <img src="https://img.shields.io/badge/SQL%20Server-supported-CC2927" alt="SQL Server">
   <img src="https://img.shields.io/badge/Weaviate-supported-00C9A7" alt="Weaviate">
+  <img src="https://img.shields.io/badge/MongoDB-supported-47A248" alt="MongoDB">
   <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
@@ -40,7 +41,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server**, **SQLite** and **Weaviate** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server**, **SQLite**, **MongoDB** and **Weaviate** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -214,6 +215,46 @@ read-only policies run only statements that read, inside a transaction that
 is always rolled back. Explain, editing rows and structure, Import, Health,
 Activity and Windows or Microsoft Entra logins are not built for SQL Server
 yet; without a plan to price, a policy's cost limit stops every write.
+
+#### A MongoDB database
+
+Switch **Engine** to MongoDB, or paste a URL such as
+`mongodb://user@host:27017/shop`. For MongoDB Atlas, enter the cluster's
+host, such as `cluster0.abcde.mongodb.net`: Rida finds its servers through
+its DNS record, as `mongodb+srv://` URLs do, and the connection test checks
+one of them. A login is looked for in the database, then in `admin`, unless
+the URL names `authSource`. The connection test says when a password is
+wrong or a login may not read the database.
+
+Collections and views are listed as tables, with how many documents each
+holds. MongoDB has no fixed columns, so Rida reads a sample of documents:
+their top-level fields become columns, `_id` first, and nested documents
+and arrays show as JSON. The grid's filters and sorting become a find, and
+each value takes the type its field holds, so `42` compares as a number
+and an `_id` as an ObjectId. **Structure** shows the fields with their
+types, the indexes with their filters, the values a `$jsonSchema`
+validator allows and the views on the collection; **Schema** shows the
+statements that make each collection and its indexes, with sizes and how
+often each index is read.
+
+Statements are written as in mongosh, one at a time:
+
+```js
+db.orders.find({status: "paid", total: {$gt: 100}}).sort({at: -1}).limit(20)
+db.orders.aggregate([{$group: {_id: "$status", n: {$sum: 1}}}])
+db.orders.updateMany({status: "pending"}, {$set: {status: "cancelled"}})
+```
+
+Rida reads them rather than running JavaScript: literals, `ObjectId()`,
+`ISODate()`, `NumberDecimal()` and regular expressions work, variables and
+functions do not. Policies read what a statement does from its method, so
+finds and aggregations are reads, and an `updateMany` or `deleteMany` with
+an empty filter counts as a write without WHERE. MongoDB cannot try a
+write first and roll it back, so writes run as reviewed. Read-only
+sessions and Ask Rida refuse any statement that writes, and an agent's
+writes wait for your approval. Explain,
+editing documents in the grid, Import, Health and Activity are not built
+for MongoDB yet.
 
 #### A Weaviate server
 
@@ -990,7 +1031,9 @@ password `rida`), and `make test-clickhouse` runs its tests. `make
 db-mssql-up` starts SQL Server 2022 with the same shop
 (`sqlserver://rida@localhost:1433?database=rida`, password `rida`), and
 `make test-mssql` runs its tests; on Apple silicon, Docker Desktop runs it
-with Rosetta. `make db-weaviate-up` starts Weaviate with a small magazine
+with Rosetta. `make db-mongo-up` starts MongoDB 8 with the shop
+(`mongodb://rida@localhost:27017/rida`, password `rida`), and `make
+test-mongo` runs its tests. `make db-weaviate-up` starts Weaviate with a small magazine
 (`weaviate://localhost:8080`, API key `rida`), and `make test-weaviate` runs
 its tests.
 
@@ -1072,6 +1115,7 @@ internal/driver/postgres/   the PostgreSQL driver (pgx)
 internal/driver/mysql/      the MySQL and MariaDB driver (go-sql-driver/mysql)
 internal/driver/clickhouse/ the ClickHouse driver (its HTTP interface, no library)
 internal/driver/mssql/      the SQL Server driver (microsoft/go-mssqldb)
+internal/driver/mongo/      the MongoDB driver (mongo-driver), and the mongosh statements it reads
 internal/driver/weaviate/   the Weaviate driver (its REST and GraphQL API, no library)
 internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
@@ -1089,10 +1133,12 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines:** MongoDB and Redis.
+- **More engines:** Redis.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
   structure, editing ClickHouse and SQL Server rows, Health and Activity,
   and Explain on ClickHouse and SQL Server.
+- **More of MongoDB:** editing documents in the grid, Explain, and
+  Health and Activity.
 - **More of Weaviate:** adding and changing objects, collections with
   tenants, and searching by meaning from the grid.
 
