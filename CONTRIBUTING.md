@@ -77,18 +77,21 @@ The version lives in `build/config.yml` (`info.version`). To cut a release:
    `build/windows/msix/` (which take `<version>.0`). `make check-version`
    lists any file that still disagrees.
 2. Commit the version and push it.
-3. On a Mac with Docker, build every package:
+3. On a Mac, with the GitHub CLI (`gh`) signed in, build every package:
 
    ```sh
-   make setup-release        # once: the x86-64 Linux image (~1.5 GB)
    make release-all          # or: make release-all NOTARIZE=1
    ```
 
-   It checks the version, runs `make check`, builds the universal `.dmg`
-   here, then the AppImage, `.deb`, `.rpm`, Arch package and Windows
-   installer in Docker, from a copy of the repo. Everything lands in
-   `bin/release/<version>/` with a `SHA256SUMS` file, under the names the
-   website links to.
+   It checks the version and starts the **Release packages** workflow on
+   GitHub for the pushed HEAD, which builds the AppImage, `.deb`, `.rpm`,
+   Arch package and Windows installer on an x86-64 runner. Meanwhile it runs
+   `make check` and builds the universal `.dmg` here, then waits for the
+   workflow and adds its packages. A commit GitHub built already is not
+   built again. Everything lands in `bin/release/<version>/` with a
+   `SHA256SUMS` file, under the names the website links to. The Linux
+   packages are not built on the Mac: under emulation on Apple silicon, the
+   AppImage tooling does not run.
 4. Publish it with `make publish`. It creates the GitHub release
    `v<version>` at the pushed HEAD with those files (or replaces the files
    of a release that exists), and the website's download buttons point at

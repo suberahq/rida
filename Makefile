@@ -295,20 +295,16 @@ release: ## Check, test, package and collect into bin/release/<version>/ (SIGN=1
 	@echo "Release $(VERSION):"
 	@sh scripts/release.sh collect "$(VERSION)" $(HOST_OS) $(RELEASE_ARCH) $(BIN) "$(RELEASE_DIR)"
 
-RELEASE_IMAGE := rida-release
-
-.PHONY: setup-release
-setup-release: ## Build the x86-64 Linux image release-all builds Linux and Windows packages in (~1.5 GB)
-	docker build --platform linux/amd64 --build-arg WAILS_VERSION=$(WAILS_VERSION) \
-		-t $(RELEASE_IMAGE) -f build/docker/Dockerfile.release build/docker
-
 .PHONY: release-all
-release-all: ## macOS: build the .dmg here, and the Linux and Windows packages in Docker, into bin/release/<version>/
+# The Linux packages and the Windows installer are built on GitHub's x86-64
+# runners (.github/workflows/release.yml): under emulation on Apple silicon
+# the AppImage tooling does not run. HEAD must be pushed.
+release-all: ## macOS: build the .dmg here, and the Linux and Windows packages on GitHub, into bin/release/<version>/
 	@test "$(HOST_OS)" = darwin || { echo "release-all runs on a Mac, which alone can build the .dmg"; exit 1; }
-	@docker image inspect $(RELEASE_IMAGE) >/dev/null 2>&1 || { echo "run make setup-release first"; exit 1; }
+	@sh scripts/release.sh check-version "$(VERSION)"
+	@sh scripts/release.sh ci-start
 	$(MAKE) release
-	docker run --rm --platform linux/amd64 -v "$(CURDIR):/src" -v rida-release-go:/root/go/pkg/mod \
-		-v rida-release-npm:/root/.npm $(RELEASE_IMAGE) sh /src/scripts/release.sh in-container "$(VERSION)" "$(RELEASE_DIR)"
+	@sh scripts/release.sh ci-fetch "$(RELEASE_DIR)"
 	@sh scripts/release.sh check-release "$(VERSION)" "$(RELEASE_DIR)"
 
 .PHONY: publish

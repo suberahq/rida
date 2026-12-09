@@ -10,7 +10,14 @@
 #       Run in the image of build/docker/Dockerfile.release, with the repo
 #       at /src: builds the Linux packages and the Windows installer from a
 #       copy of the repo, so the host's node_modules and bin/ are left alone,
-#       and collects them into /src/<out-dir>.
+#       and collects them into /src/<out-dir>. The workflow
+#       .github/workflows/release.yml runs it on an x86-64 runner.
+#   scripts/release.sh ci-start
+#       Starts that workflow for the pushed HEAD, unless a run of it built
+#       HEAD already.
+#   scripts/release.sh ci-fetch <out-dir>
+#       Waits for the workflow's run for HEAD, adds the packages it built
+#       to <out-dir> and writes SHA256SUMS again.
 #   scripts/release.sh check-release <version> <out-dir>
 #       Fails unless <out-dir> holds every file the website links to.
 #   scripts/release.sh publish <version> <out-dir>
@@ -61,6 +68,12 @@ collect() {
 		esac
 	done
 	[ "$found" -eq 1 ] || die "no packages in $bin; run make package first"
+	sums "$out"
+}
+
+# sums writes the SHA256SUMS of every file in a directory.
+sums() {
+	out=$1
 	(
 		cd "$out"
 		rm -f SHA256SUMS
@@ -139,13 +152,80 @@ publish() {
 	gh release view "$tag" --json url --jq .url
 }
 
+# The workflow that builds the Linux and Windows packages, and its artifact.
+workflow=release.yml
+artifact=rida-packages
+
+# pushed fails unless HEAD is committed and pushed, as GitHub builds and
+# tags only commits it has.
+pushed() {
+	command -v gh >/dev/null 2>&1 || die "releasing needs the GitHub CLI (gh), signed in"
+	[ -z "$(git status --porcelain)" ] || die "commit your changes first: GitHub builds the packages from a pushed commit"
+	git fetch --quiet origin
+	git merge-base --is-ancestor HEAD "origin/$(git rev-parse --abbrev-ref HEAD)" 2>/dev/null ||
+		die "push HEAD first: GitHub builds the packages from a commit it has"
+}
+
+# runs lists the workflow's runs for a commit, newest first, as their ids;
+# with a conclusion, only those that ended so.
+runs() { # sha [conclusion]
+	gh run list --workflow "$workflow" --event workflow_dispatch --limit 100 \
+		--json databaseId,displayTitle,conclusion \
+		--jq ".[] | select(.displayTitle == \"Release packages $1\") | select(\"${2:-}\" == \"\" or .conclusion == \"${2:-}\") | .databaseId"
+}
+
+ci_start() {
+	pushed
+	head=$(git rev-parse HEAD)
+	if run=$(runs "$head" success | head -n 1) && [ -n "$run" ]; then
+		echo "GitHub built the Linux and Windows packages of $head already (run $run)"
+		return
+	fi
+	before=$(runs "$head" | head -n 1)
+	gh workflow run "$workflow" --ref "$(git rev-parse --abbrev-ref HEAD)" -f sha="$head" >/dev/null
+	# The run shows up a moment after it is asked for.
+	tries=0
+	while run=$(runs "$head" | head -n 1) && [ "$run" = "$before" ]; do
+		tries=$((tries + 1))
+		[ "$tries" -le 30 ] || die "the run did not start; see gh run list --workflow $workflow"
+		sleep 2
+	done
+	echo "GitHub is building the Linux and Windows packages of $head (run $run)"
+}
+
+ci_fetch() {
+	out=$1
+	head=$(git rev-parse HEAD)
+	run=$(runs "$head" success | head -n 1)
+	if [ -z "$run" ]; then
+		run=$(runs "$head" | head -n 1)
+		[ -n "$run" ] || die "GitHub has not built $head; run scripts/release.sh ci-start"
+		echo "waiting for GitHub to build the Linux and Windows packages (run $run)"
+		gh run watch "$run" --exit-status --compact --interval 20 >/dev/null ||
+			die "building the packages failed; see gh run view $run --log-failed"
+	fi
+	tmp=$(mktemp -d)
+	gh run download "$run" --name "$artifact" --dir "$tmp" || { rm -rf "$tmp"; die "could not download the packages of run $run"; }
+	mkdir -p "$out"
+	for f in "$tmp"/*; do
+		name=$(basename "$f")
+		[ "$name" = SHA256SUMS ] && continue
+		cp "$f" "$out/$name"
+		echo "  $out/$name"
+	done
+	rm -rf "$tmp"
+	sums "$out"
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case "$cmd" in
 check-version) [ $# -eq 1 ] || die "usage: $0 check-version <version>"; check_version "$@" ;;
 in-container) [ $# -eq 2 ] || die "usage: $0 in-container <version> <out-dir>"; in_container "$@" ;;
+ci-start) [ $# -eq 0 ] || die "usage: $0 ci-start"; ci_start ;;
+ci-fetch) [ $# -eq 1 ] || die "usage: $0 ci-fetch <out-dir>"; ci_fetch "$@" ;;
 check-release) [ $# -eq 2 ] || die "usage: $0 check-release <version> <out-dir>"; check_release "$@" ;;
 publish) [ $# -eq 2 ] || die "usage: $0 publish <version> <out-dir>"; publish "$@" ;;
 collect) [ $# -eq 5 ] || die "usage: $0 collect <version> <os> <arch> <bin-dir> <out-dir>"; collect "$@" ;;
-*) die "usage: $0 check-version|collect|in-container|check-release|publish ..." ;;
+*) die "usage: $0 check-version|collect|in-container|ci-start|ci-fetch|check-release|publish ..." ;;
 esac

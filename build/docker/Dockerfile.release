@@ -1,7 +1,7 @@
-# The image `make release-all` builds the Linux packages and the Windows
-# installer in, on any host: x86-64 Debian with Node, Go, the GTK 4 and
-# WebKitGTK headers Linux builds link against, and NSIS for the installer.
-# Build it with: make setup-release
+# The image the Linux packages and the Windows installer of a release are
+# built in, by .github/workflows/release.yml on an x86-64 runner: Debian
+# with Node, Go, the GTK 4 and WebKitGTK headers Linux builds link against,
+# and NSIS for the installer.
 FROM golang:1.26-trixie AS go
 
 FROM node:26-trixie-slim

@@ -1,0 +1,42 @@
+# Builds the Linux packages and the Windows installer for a release, on an
+# x86-64 runner. `make release-all` starts it for the pushed HEAD and
+# fetches what it builds; a Mac builds the .dmg. Under emulation on Apple
+# silicon, the AppImage tooling does not run.
+name: Release packages
+run-name: Release packages ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to build, as make release-all passes it
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: Linux and Windows packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Build the release image
+        run: |
+          wails=$(awk '$1 == "github.com/wailsapp/wails/v3" { print $2 }' go.mod)
+          docker build --build-arg WAILS_VERSION="$wails" -t rida-release -f build/docker/Dockerfile.release build/docker
+      - name: Build the packages
+        run: |
+          version=$(sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n 1)
+          docker run --rm -v "$PWD:/src" rida-release sh /src/scripts/release.sh in-container "$version" packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rida-packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 7
