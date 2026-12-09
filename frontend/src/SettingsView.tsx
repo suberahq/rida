@@ -2,15 +2,17 @@ import { Browser } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
 import { api, Density, OnLaunch, Theme, type About, type Settings } from "./api";
 import { AISettings, MaskingSettings } from "./AISettings";
+import { CommandLineSettings } from "./CommandLineSettings";
 import { ACCENTS, useSettings, useUpdateSettings } from "./settings";
 import { MOD } from "./TabView";
 
-type Page = "general" | "ai" | "masking" | "shortcuts" | "about";
+type Page = "general" | "ai" | "masking" | "cli" | "shortcuts" | "about";
 
 const PAGES: { page: Page; label: string }[] = [
   { page: "general", label: "General" },
   { page: "ai", label: "AI" },
   { page: "masking", label: "Column masking" },
+  { page: "cli", label: "Command line" },
   { page: "shortcuts", label: "Keyboard shortcuts" },
   { page: "about", label: "About" },
 ];
@@ -364,6 +366,8 @@ export function SettingsView({
           <AISettings active={active} onOpenMasking={() => setPage("masking")} />
         ) : page === "masking" && !q ? (
           <MaskingSettings active={active} sessionId={sessionId} />
+        ) : page === "cli" && !q ? (
+          <CommandLineSettings />
         ) : (
           <main className="settings-main">
             {error && (

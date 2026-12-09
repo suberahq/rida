@@ -231,14 +231,16 @@ type Gate struct {
 // to count the rows it changes; when that passes, Gate.Approval lets
 // RunApproved run it.
 func (m *Manager) Gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string) (Gate, error) {
-	return m.gate(ctx, sessionID, sql, values, types, nil)
+	return m.gate(ctx, sessionID, sql, values, types, nil, false)
 }
 
 // dryRunFunc runs a write inside the guard of a dry run, which is rolled
 // back after it (it may roll back sooner itself).
 type dryRunFunc func(ctx context.Context, c driver.Conn, d driver.Dialect, st policy.Statement, guard driver.Guarded) (driver.Result, error)
 
-func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string, run dryRunFunc) (Gate, error) {
+// gate checks sql against the policy; a write that needs approval is
+// dry-run, and with force any write the policy allows is.
+func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string, run dryRunFunc, force bool) (Gate, error) {
 	pol, ok := m.policyFor(sessionID)
 	g := Gate{Cost: -1}
 	if !ok {
@@ -252,7 +254,7 @@ func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[st
 		g.Blocked, g.Check, g.Review = v.Blocked, v.Check, v.Review
 		return g, nil
 	}
-	if !v.Approval {
+	if !v.Approval && !(force && len(stmts) == 1 && stmts[0].Kind == policy.KindWrite) {
 		return g, nil
 	}
 	m.mu.Lock()

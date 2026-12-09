@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   api,
+  onAgentOpen,
   onAgentRequest,
   onAgents,
   type WriteRequestData,
@@ -245,13 +246,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       const notify = notifyRef.current;
       if (notify === Notify.NotifyBadge) return;
       setNotice(r);
-      if (notify === Notify.NotifyBannerSound) chime();
+      if (notify === Notify.NotifyBannerSound && document.hasFocus()) chime();
     });
     return () => {
       offCount();
       offNew();
     };
   }, []);
+
+  // A system notification clicked shows its request.
+  const openReviewRef = useRef<(id: string) => void>(() => {});
+  openReviewRef.current = openReview;
+  useEffect(() => onAgentOpen((id) => openReviewRef.current(id)), []);
 
   function openReview(requestId: string) {
     setReviewId(requestId);

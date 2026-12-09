@@ -551,8 +551,41 @@ answer shows beside the request. Decided requests are kept in a file per
 connection, so today's list is still there after Rida restarts.
 
 **Notify me** says how a new request is told: a banner inside Rida with a
-short sound, a banner only, or only the count on Agents in the rail.
+short sound, a banner only, or only the count on Agents in the rail. While
+the window is in the background, the first two also send a system
+notification; clicking it opens the request.
 **Approval rules** opens the policies, which say what needs approval.
+
+### Command line
+
+<img src="docs/screenshots/cli.png" alt="Settings, Command line: the rida commands and exit codes, the command that puts rida on the PATH, and examples of rida query, check, apply and diff" width="900">
+
+`rida` runs from a terminal, with the same saved connections, keychain
+passwords, policies and history as the app; **Settings › Command line**
+lists the commands and copies the command that puts `rida` on your PATH.
+
+```sh
+rida query shop-staging --saved unpaid-orders --days 14 --format csv
+rida check shop-prod                     # exit 4 when a check fails
+rida diff  shop-staging -f fix_status.sql
+rida apply shop-prod -f migrations/004_orders_index.sql
+rida audit shop-prod --since 7d --by agents
+```
+
+- **query** only reads, in a read-only transaction, as a table, CSV or
+  JSON; a saved query's parameters are given as `--name value`.
+- **diff** dry-runs a write in a transaction that is rolled back and prints
+  each row's values before and after.
+- **apply** runs writes and schema changes under the connection's policy.
+  One that needs approval is approved at the terminal, typing the
+  connection's name on production; with no one at a terminal, as in CI, it
+  stops with exit code 3 and waits in Rida's **Approvals** as from the
+  command line. A schema change that needs review always waits there.
+- **audit** reads history across connections, by who ran it.
+
+Exit codes are 0 done, 1 could not run, 2 blocked by policy, 3 waiting for
+approval and 4 a health check failed. A connection is a saved one's name,
+or a `postgres://` URL with `--env`, its password from `PGPASSWORD`.
 
 ### Settings
 
@@ -750,7 +783,7 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **Inline SQL help** in the query editor: generate, explain and fix.
-- **A CLI,** and an **audit** log of who changed what.
+- An **audit** log of who changed what.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.
 - **More engines,** starting with SQLite.

@@ -563,25 +563,31 @@ func firingTriggers(st driver.TableStructure, verb string) []string {
 
 // proposeWrite dry-runs a write and keeps it for the user's approval.
 func (t *agentTools) proposeWrite(ctx context.Context, a store.Agent, sql, reason string, open func() (string, store.Connection, error)) (string, error) {
+	text, _, err := t.proposeWriteID(ctx, a, sql, reason, open)
+	return text, err
+}
+
+// proposeWriteID is proposeWrite, with the ID of the request it made.
+func (t *agentTools) proposeWriteID(ctx context.Context, a store.Agent, sql, reason string, open func() (string, store.Connection, error)) (string, string, error) {
 	sql = strings.TrimSpace(sql)
 	stmts := policy.Classify(sql)
 	switch {
 	case len(stmts) != 1:
-		return "", toolError("Propose one statement at a time.")
+		return "", "", toolError("Propose one statement at a time.")
 	case stmts[0].Kind == policy.KindRead:
-		return "", toolError("This statement only reads; use run_readonly.")
+		return "", "", toolError("This statement only reads; use run_readonly.")
 	case stmts[0].Kind == policy.KindSchema:
-		return "", toolError("This is a schema change; use propose_schema_change.")
+		return "", "", toolError("This is a schema change; use propose_schema_change.")
 	}
 	sid, c, err := open()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	runBy := a.Name + " (agent)"
 	started := time.Now()
 	g, diff, noDiff, err := t.svc.mgr.GateDiff(ctx, sid, sql)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if g.Blocked != "" {
 		t.svc.count(a.ID, func(c *store.AgentCounts) { c.Blocked++ })
@@ -590,10 +596,10 @@ func (t *agentTools) proposeWrite(ctx context.Context, a store.Agent, sql, reaso
 		if g.DryRun {
 			where = "Its dry run was rolled back; nothing changed."
 		}
-		return "", toolError(fmt.Sprintf("Blocked by the policy %s: %s %s", g.Policy, g.Blocked, where))
+		return "", "", toolError(fmt.Sprintf("Blocked by the policy %s: %s %s", g.Policy, g.Blocked, where))
 	}
 	if g.Approval == "" {
-		return "", toolError("Rida could not dry-run this write, so it cannot ask for approval.")
+		return "", "", toolError("Rida could not dry-run this write, so it cannot ask for approval.")
 	}
 	r := &agentRequest{diff: diff, view: WriteRequest{
 		Kind: RequestWrite, Agent: a.ID, AgentName: a.Name, Connection: c.Name, ConnID: c.ID, Environment: c.Environment,
@@ -610,30 +616,36 @@ func (t *agentTools) proposeWrite(ctx context.Context, a store.Agent, sql, reaso
 	t.svc.addRequest(r)
 	t.svc.count(a.ID, func(c *store.AgentCounts) { c.Proposed++ })
 	return fmt.Sprintf("Request %s is waiting for the user's approval in Rida. The dry run (%s, %s rows) was rolled back; nothing has changed. Requests expire after 30 minutes. Call request_status with request_id %q to learn the outcome.",
-		r.view.ID, g.Tag, policy.Count(g.Rows), r.view.ID), nil
+		r.view.ID, g.Tag, policy.Count(g.Rows), r.view.ID), r.view.ID, nil
 }
 
 // proposeSchema keeps a schema change for the user to review.
 func (t *agentTools) proposeSchema(ctx context.Context, a store.Agent, sql, reason string, open func() (string, store.Connection, error)) (string, error) {
+	text, _, err := t.proposeSchemaID(ctx, a, sql, reason, open)
+	return text, err
+}
+
+// proposeSchemaID is proposeSchema, with the ID of the request it made.
+func (t *agentTools) proposeSchemaID(ctx context.Context, a store.Agent, sql, reason string, open func() (string, store.Connection, error)) (string, string, error) {
 	sql = strings.TrimSpace(sql)
 	stmts := policy.Classify(sql)
 	if len(stmts) != 1 {
-		return "", toolError("Propose one statement at a time.")
+		return "", "", toolError("Propose one statement at a time.")
 	}
 	if k := stmts[0].Kind; k != policy.KindSchema && k != policy.KindMaintenance {
-		return "", toolError("This is not a schema change; use propose_write or run_readonly.")
+		return "", "", toolError("This is not a schema change; use propose_write or run_readonly.")
 	}
 	sid, c, err := open()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	g, err := t.svc.mgr.Gate(ctx, sid, sql, nil, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if g.Blocked != "" && !g.Review {
 		t.svc.count(a.ID, func(c *store.AgentCounts) { c.Blocked++ })
-		return "", toolError(fmt.Sprintf("Blocked by the policy %s: %s It never reached the database.", g.Policy, g.Blocked))
+		return "", "", toolError(fmt.Sprintf("Blocked by the policy %s: %s It never reached the database.", g.Policy, g.Blocked))
 	}
 	r := &agentRequest{view: WriteRequest{
 		Kind: RequestSchema, Agent: a.ID, AgentName: a.Name, Connection: c.Name, ConnID: c.ID, Environment: c.Environment,
@@ -641,7 +653,7 @@ func (t *agentTools) proposeSchema(ctx context.Context, a store.Agent, sql, reas
 	}}
 	t.svc.addRequest(r)
 	t.svc.count(a.ID, func(c *store.AgentCounts) { c.Proposed++ })
-	return fmt.Sprintf("Request %s is waiting for the user to review it in Rida; nothing has changed. Requests expire after 30 minutes. Call request_status with request_id %q to learn the outcome.", r.view.ID, r.view.ID), nil
+	return fmt.Sprintf("Request %s is waiting for the user to review it in Rida; nothing has changed. Requests expire after 30 minutes. Call request_status with request_id %q to learn the outcome.", r.view.ID, r.view.ID), r.view.ID, nil
 }
 
 // status says how a request stands, waiting up to wait seconds for the

@@ -267,6 +267,17 @@ func sameText(a, b *string) bool {
 // rows it changes, when it is a plain INSERT, UPDATE or DELETE of a table
 // with a primary key. The diff is nil otherwise, with why.
 func (m *Manager) GateDiff(ctx context.Context, sessionID, sql string) (Gate, *RowDiff, string, error) {
+	return m.gateDiff(ctx, sessionID, sql, false)
+}
+
+// DryRunDiff is GateDiff that dry-runs a write the policy allows even when
+// it would commit at once, to show what it would change. A write the
+// policy blocks is not run.
+func (m *Manager) DryRunDiff(ctx context.Context, sessionID, sql string) (Gate, *RowDiff, string, error) {
+	return m.gateDiff(ctx, sessionID, sql, true)
+}
+
+func (m *Manager) gateDiff(ctx context.Context, sessionID, sql string, force bool) (Gate, *RowDiff, string, error) {
 	var diff *RowDiff
 	why := ""
 	g, err := m.gate(ctx, sessionID, sql, nil, nil, func(ctx context.Context, c driver.Conn, d driver.Dialect, st policy.Statement, guard driver.Guarded) (driver.Result, error) {
@@ -306,7 +317,7 @@ func (m *Manager) GateDiff(ctx context.Context, sessionID, sql string) (Gate, *R
 		dd.Complete = !more
 		diff = &dd
 		return res, nil
-	})
+	}, force)
 	return g, diff, why, err
 }
 

@@ -200,6 +200,7 @@ import {
 import type { Settings } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import {
   AgentsChanged,
+  AgentsOpen,
   AgentsRequest,
   AppCloseBlocked,
   AskChat,
@@ -436,6 +437,8 @@ export const api = {
       return { ...c, fontSizes: c.fontSizes ?? [], browseRows: c.browseRows ?? [] };
     },
     about: () => SettingsSvc.About(),
+    /** Where Rida's executable is, and the command that puts `rida` on the PATH. */
+    commandLine: () => SettingsSvc.CommandLine(),
     /** How many changes wait to be committed across all tabs, so closing can ask first. */
     setPending: (n: number) => SettingsSvc.SetPending(n),
     /** Closes the app without asking. */
@@ -1282,6 +1285,11 @@ function requestData(r: WriteRequest): WriteRequestData {
 /** Hears how many agents' requests wait for approval, each time agents change. */
 export function onAgents(l: (waiting: number) => void): () => void {
   return Events.On(AgentsChanged, (ev) => l(ev.data as number));
+}
+
+/** Hears which request to show, when its system notification was clicked. */
+export function onAgentOpen(l: (requestId: string) => void): () => void {
+  return Events.On(AgentsOpen, (ev) => l(ev.data as string));
 }
 
 /** Hears each new request an agent makes. */

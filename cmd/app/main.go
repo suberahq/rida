@@ -31,6 +31,7 @@ func init() {
 	application.RegisterEvent[RestoreProgress](EventRestoreProgress)
 	application.RegisterEvent[int](EventAgents)
 	application.RegisterEvent[WriteRequest](EventAgentRequest)
+	application.RegisterEvent[string](EventAgentOpen)
 }
 
 // EventFullscreen tells the page the window went full screen (true) or
@@ -51,9 +52,13 @@ type ImportDropped struct {
 const importDropTarget = "import-drop"
 
 func main() {
-	// `rida mcp` bridges an agent to the running app, and opens no window.
+	// `rida mcp` bridges an agent to the running app, and the other
+	// commands run from a terminal; neither opens a window.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		os.Exit(runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && isCLICommand(os.Args[1]) {
+		os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	// Logs carry IDs, states and timings only: never SQL text, parameters,
 	// passwords or connection strings.
@@ -168,6 +173,33 @@ func main() {
 		log: log, emit: func(name string, data any) { app.Event.Emit(name, data) },
 		socket: MCPSocket(dir), command: command, masker: newMasker(),
 	}
+	// A request waiting while the window is in the background is told by
+	// the system too, as Settings › Notify me says.
+	notify := newNotifier(log)
+	var win *application.WebviewWindow
+	agents.notify = func(r WriteRequest) {
+		st, err := settingsFile.Load()
+		if err != nil || st.Notify == store.NotifyBadge || (win != nil && win.IsFocused()) {
+			return
+		}
+		what := "a write"
+		if r.Kind == RequestSchema {
+			what = "a schema change"
+		}
+		body := r.Reason
+		if body == "" {
+			body = "It wants to make " + what + "."
+		}
+		notify.send(r.ID, r.AgentName+" needs approval on "+r.Connection, body, st.Notify == store.NotifyBannerSound)
+	}
+	notify.open = func(id string) {
+		if win != nil {
+			win.Show()
+			win.UnMinimise()
+			win.Focus()
+		}
+		app.Event.Emit(EventAgentOpen, id)
+	}
 	if err := agents.listen(); err != nil {
 		log.Error("serve agents", "err", err)
 	}
@@ -204,6 +236,7 @@ func main() {
 			}),
 			application.NewService(policies),
 			application.NewService(agents),
+			application.NewService(notify),
 			application.NewService(backups),
 			application.NewService(&RestoreService{
 				backups: backups, mgr: mgr, history: recorder, log: log,
@@ -221,7 +254,7 @@ func main() {
 		ShouldQuit: func() bool { return !settings.holdClose() },
 	})
 
-	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	win = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Rida — the database client that is safe to hand to an agent",
 		// Files can be dropped only on elements marked as drop targets: the
 		// import page's.

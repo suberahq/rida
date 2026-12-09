@@ -218,7 +218,7 @@ export function WriteReview({
       </span>
       <div className="spacer" />
       <span className="muted">
-        Requested by {req.agentName} over MCP · {time}
+        {req.agent === "cli" ? "Handed over from the command line" : `Requested by ${req.agentName} over MCP`} · {time}
       </span>
     </header>
   );

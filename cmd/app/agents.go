@@ -31,6 +31,9 @@ const (
 	EventAgents = "agents:changed"
 	// EventAgentRequest carries a new request for approval.
 	EventAgentRequest = "agents:request"
+	// EventAgentOpen asks the window to show a request: its notification
+	// was clicked.
+	EventAgentOpen = "agents:open"
 )
 
 // requestTTL is how long a request waits for approval; then it expires
@@ -91,6 +94,9 @@ type AgentService struct {
 	log       *slog.Logger
 	// emit sends an event to the window; nil sends none.
 	emit func(name string, data any)
+	// notify tells the system about a new request, when the window may
+	// not show it; nil tells nothing.
+	notify func(WriteRequest)
 	// socket is where agents connect; command is how they start the
 	// bridge.
 	socket  string
@@ -295,6 +301,10 @@ func (s *AgentService) serve(c net.Conn) {
 		_ = mcp.WriteReply(c, mcp.HelloReply{Error: err.Error()})
 		return
 	}
+	if hello.CLI {
+		s.serveCLI(br, c)
+		return
+	}
 	a, err := s.agents.Authenticate(hello.Agent, hello.Token)
 	if err != nil {
 		msg := err.Error()
@@ -401,8 +411,12 @@ func (s *AgentService) openSession(ctx context.Context, a store.Agent, c store.C
 	if err != nil {
 		return "", fmt.Errorf("connect to %s: %w", c.Name, err)
 	}
-	s.mgr.SetAgent(info.ID)
-	s.policies.setAgent(info.ID, a.Policy)
+	// The command line's requests are the user's: the connection's own
+	// policy applies, as in the app.
+	if a.ID != cliAgent.ID {
+		s.mgr.SetAgent(info.ID)
+		s.policies.setAgent(info.ID, a.Policy)
+	}
 	s.history.track(info.ID, c)
 	return info.ID, nil
 }
@@ -438,7 +452,7 @@ func (s *AgentService) session(ctx context.Context, a store.Agent, c store.Conne
 
 // count adds to an agent's counts for today.
 func (s *AgentService) count(agent string, f func(*store.AgentCounts)) {
-	if s.activity == nil {
+	if s.activity == nil || agent == cliAgent.ID {
 		return
 	}
 	if err := s.activity.Add(agent, s.clock(), f); err != nil {
@@ -716,6 +730,9 @@ func (s *AgentService) addRequest(r *agentRequest) {
 	s.mu.Unlock()
 	s.send(EventAgentRequest, view)
 	s.changed()
+	if s.notify != nil {
+		s.notify(view)
+	}
 }
 
 // decide ends a waiting request.
@@ -953,7 +970,7 @@ func (s *AgentService) Approve(ctx context.Context, id string) (WriteRequest, er
 	view, reviewed := r.view, r.diff
 	s.mu.Unlock()
 
-	a, err := s.agents.Get(view.Agent)
+	a, err := s.requester(view.Agent)
 	if err != nil {
 		return view, fmt.Errorf("the agent is gone: %w", err)
 	}
@@ -979,6 +996,9 @@ func (s *AgentService) Approve(ctx context.Context, id string) (WriteRequest, er
 	started := time.Now()
 	res, err := s.mgr.RunReviewed(ctx, sid, view.SQL, g.Approval, reviewed)
 	runBy := a.Name + " (agent), approved by you"
+	if a.ID == cliAgent.ID {
+		runBy = "you (command line), approved in Rida"
+	}
 	if errors.Is(err, core.ErrReviewStale) {
 		s.mu.Lock()
 		r.diff = diff
@@ -1029,7 +1049,14 @@ func (s *AgentService) Approve(ctx context.Context, id string) (WriteRequest, er
 
 // keepUndo writes the script that puts the rows a write changed back.
 func (s *AgentService) keepUndo(ctx context.Context, sessionID string, c store.Connection, d *core.RowDiff) (string, error) {
-	if s.undoDir == "" {
+	return keepDiffUndo(ctx, s.mgr, s.undoDir, sessionID, c, d, s.clock())
+}
+
+// keepDiffUndo writes, in undoDir's folder for the connection, the script
+// that puts back the rows a reviewed write changed. It returns the file,
+// as shown; "" when there was nothing to put back.
+func keepDiffUndo(ctx context.Context, mgr *core.Manager, undoDir, sessionID string, c store.Connection, d *core.RowDiff, now time.Time) (string, error) {
+	if undoDir == "" {
 		return "", errors.New("no folder for undo scripts")
 	}
 	back := make([]driver.RowChange, 0, len(d.Changes))
@@ -1057,14 +1084,14 @@ func (s *AgentService) keepUndo(ctx context.Context, sessionID string, c store.C
 	var statements []string
 	for len(back) > 0 {
 		n := min(len(back), core.MaxRowChanges)
-		plan, err := s.mgr.CheckRows(ctx, sessionID, d.Table, back[:n])
+		plan, err := mgr.CheckRows(ctx, sessionID, d.Table, back[:n])
 		if err != nil {
 			return "", err
 		}
 		statements = append(statements, plan.Statements...)
 		back = back[n:]
 	}
-	f, err := keepUndo(filepath.Join(s.undoDir, store.ConnectionFolder(c.Name)), d.Table.Schema+"."+d.Table.Name, statements, s.clock())
+	f, err := keepUndo(filepath.Join(undoDir, store.ConnectionFolder(c.Name)), d.Table.Schema+"."+d.Table.Name, statements, now)
 	if err != nil {
 		return "", err
 	}

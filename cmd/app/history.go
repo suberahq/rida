@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -34,6 +35,8 @@ type historyRecorder struct {
 	log  *slog.Logger
 	// commits keeps row commits for undo and row history; nil keeps none.
 	commits *store.Commits
+	// runBy is who runs the statements it records: "you" when empty.
+	runBy string
 
 	mu       sync.Mutex
 	sessions map[string]store.Connection
@@ -80,7 +83,7 @@ func (r *historyRecorder) record(q core.QueryEnd) {
 		ConnectionID: c.ID,
 		Connection:   c.Name,
 		Environment:  c.Environment,
-		RunBy:        "you",
+		RunBy:        cmp.Or(r.runBy, "you"),
 		SQL:          maskPasswords(q.SQL),
 		State:        string(p.State),
 		Rows:         p.Rows,

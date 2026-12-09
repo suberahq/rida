@@ -251,8 +251,11 @@ func (s Server) handle(ctx context.Context, line []byte, h Handler, send func(me
 
 // Hello is the first line the bridge sends: which agent it is.
 type Hello struct {
-	Agent string `json:"agent"`
-	Token string `json:"token"`
+	Agent string `json:"agent,omitempty"`
+	Token string `json:"token,omitempty"`
+	// CLI is true for Rida's own command line, handing a request to the
+	// app; it is the user's, and needs no agent.
+	CLI bool `json:"cli,omitempty"`
 }
 
 // HelloReply answers Hello: Error is why the agent may not connect.

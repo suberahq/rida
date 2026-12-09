@@ -8936,3 +8936,104 @@ button.link.danger-link {
   background: var(--chrome-2);
   line-height: 1.45;
 }
+
+/* Settings › Command line. */
+.cli-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cli-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.cli-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.cli-install {
+  margin: 0;
+  line-height: 1.6;
+}
+.cli-install-command {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--chrome-2);
+  color: var(--text, inherit);
+  overflow-wrap: anywhere;
+}
+.cli-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: flex-start;
+}
+.cli-ref {
+  flex: 1 1 260px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cli-ref .g {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-top: 4px;
+}
+.cli-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 8px;
+}
+.cli-list > div {
+  display: contents;
+}
+.cli-list dt {
+  font-weight: 500;
+}
+.cli-list dd {
+  margin: 0;
+}
+.cli-note {
+  margin: 0;
+  line-height: 1.45;
+}
+.cli-terminal {
+  flex: 999 1 520px;
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: #14171a;
+  color: #e6e8eb;
+  padding: 18px 20px;
+  line-height: 22px;
+  white-space: pre;
+  overflow-x: auto;
+  font-size: 12.5px;
+}
+.cli-prompt,
+.cli-pass,
+.cli-after {
+  color: #7bd389;
+}
+.cli-dim {
+  color: #9aa3ad;
+}
+.cli-warn {
+  color: #f2c66d;
+}
+.cli-fail,
+.cli-before {
+  color: #ff9b91;
+}

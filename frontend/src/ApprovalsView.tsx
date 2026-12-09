@@ -65,8 +65,9 @@ const EMPTY: Record<Filter, string> = {
 
 const TOLD: Partial<Record<Notify, string>> = {
   [Notify.NotifyBannerSound]:
-    "A badge on Agents in the rail, and a banner inside Rida with a short sound, while you work on another page.",
-  [Notify.NotifyBanner]: "A badge on Agents in the rail, and a banner inside Rida while you work on another page.",
+    "A badge on Agents in the rail, a banner inside Rida with a short sound, and a system notification if the window is in the background.",
+  [Notify.NotifyBanner]:
+    "A badge on Agents in the rail, a banner inside Rida, and a silent system notification if the window is in the background.",
   [Notify.NotifyBadge]: "Only the count on Agents in the rail; nothing interrupts you.",
 };
 
@@ -235,9 +236,13 @@ export function ApprovalsView({ id, active, onReview, onRules, onToast }: Props)
               <div>
                 <div className="kv-row">
                   <span className="muted">From</span>
-                  <span>
-                    {picked.agentName} · <span className="m">agent:{picked.agent}</span>
-                  </span>
+                  {picked.agent === "cli" ? (
+                    <span>You, from the command line</span>
+                  ) : (
+                    <span>
+                      {picked.agentName} · <span className="m">agent:{picked.agent}</span>
+                    </span>
+                  )}
                 </div>
                 <div className="kv-row">
                   <span className="muted">Connection</span>
@@ -294,15 +299,17 @@ export function ApprovalsView({ id, active, onReview, onRules, onToast }: Props)
                     >
                       Reject
                     </button>
-                    <button
-                      className="btn"
-                      aria-expanded={form?.kind === "ask"}
-                      onClick={() =>
-                        setForm(form?.kind === "ask" ? null : { kind: "ask", text: "Why is this change needed?" })
-                      }
-                    >
-                      Ask the agent why
-                    </button>
+                    {picked.agent !== "cli" && (
+                      <button
+                        className="btn"
+                        aria-expanded={form?.kind === "ask"}
+                        onClick={() =>
+                          setForm(form?.kind === "ask" ? null : { kind: "ask", text: "Why is this change needed?" })
+                        }
+                      >
+                        Ask the agent why
+                      </button>
+                    )}
                   </div>
                   {form && (
                     <form className="approvals-form" onSubmit={submit}>
