@@ -61,6 +61,7 @@ import {
 } from "./FilterBar";
 import { RoutineView } from "./RoutineView";
 import { PolicyGateCard, PolicyHold, type PolicyHoldState } from "./PolicyGate";
+import { FixPanel, InlineAsk, type InlineAskHandle } from "./InlineAsk";
 import { paramNames, paramTypes } from "./saved";
 import { ParamFields } from "./SavedView";
 import { Grid } from "./grid/Grid";
@@ -188,6 +189,8 @@ interface Props {
   onReviewChange?: (sql: string, context?: string) => void;
   /** Hears whether the editor holds one schema change, which can be reviewed. */
   onSchemaChange?: (yes: boolean) => void;
+  /** Opens Settings › AI, for the editor's Ask Rida bar without a model. */
+  onOpenAISettings?: () => void;
 }
 
 export const ended = (p: Progress | null | undefined) =>
@@ -371,6 +374,7 @@ export const TabView = forwardRef<TabHandle, Props>(
       pickFirstRef.current = false;
       setView("results");
       const statement = text ?? sql;
+      ranSql.current = statement;
       const names = paramNames(statement);
       const values =
         names.length === 0
@@ -591,6 +595,39 @@ export const TabView = forwardRef<TabHandle, Props>(
     // The query tab's plan, and whether it shows instead of the results.
     const [plan, setPlan] = useState<PlanState | null>(null);
     const [view, setView] = useState<"results" | "plan">("results");
+    const inlineRef = useRef<InlineAskHandle>(null);
+    const editorRef = useRef<HTMLTextAreaElement>(null);
+    /** The statement last run, which a fix corrects. */
+    const ranSql = useRef("");
+
+    /** Puts a suggested statement in the editor, and runs it if asked. */
+    function acceptSuggestion(next: string, runIt: boolean) {
+      setSql(next);
+      editorRef.current?.focus();
+      if (runIt)
+        run(next).catch((e) => {
+          if (!(e instanceof PolicyHold))
+            setError(e instanceof Error ? e.message : String(e));
+        });
+    }
+
+    // ⌘ I asks Rida in the active query tab, as in the design.
+    useEffect(() => {
+      if (!active || tab.kind !== "query") return;
+      const onKey = (e: KeyboardEvent) => {
+        if (
+          (e.metaKey || e.ctrlKey) &&
+          !e.altKey &&
+          !e.shiftKey &&
+          e.key.toLowerCase() === "i"
+        ) {
+          e.preventDefault();
+          inlineRef.current?.focus();
+        }
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [active, tab.kind]);
     const explainCall = useRef<{ cancel: () => void } | null>(null);
 
     function explain() {
@@ -1202,6 +1239,23 @@ export const TabView = forwardRef<TabHandle, Props>(
           onToast={props.onToast}
         />
       );
+    } else if (progress?.state === "failed" && tab.kind === "query") {
+      const failed = progress;
+      body = (
+        <div className="message failed with-fix">
+          <div>{failed.error}</div>
+          <FixPanel
+            sessionId={session.id}
+            sql={ranSql.current}
+            error={failed.error}
+            code={failed.code}
+            onApply={acceptSuggestion}
+            onAskFix={() =>
+              inlineRef.current?.fix(ranSql.current, failed.error)
+            }
+          />
+        </div>
+      );
     } else if (progress?.state === "failed") {
       body = <div className="message failed">{progress.error}</div>;
     } else if (progress && ended(progress)) {
@@ -1274,6 +1328,13 @@ export const TabView = forwardRef<TabHandle, Props>(
             <div className="tab-main" ref={tabMainRef}>
               {tab.kind === "query" && (
                 <>
+                  <InlineAsk
+                    ref={inlineRef}
+                    sessionId={session.id}
+                    sql={sql}
+                    onAccept={acceptSuggestion}
+                    onOpenSettings={props.onOpenAISettings}
+                  />
                   <div className="editor-card" style={{ height: editorH }}>
                     <div
                       className="line-numbers m"
@@ -1285,6 +1346,7 @@ export const TabView = forwardRef<TabHandle, Props>(
                       ))}
                     </div>
                     <textarea
+                      ref={editorRef}
                       value={sql}
                       onChange={(e) => setSql(e.target.value)}
                       onScroll={(e) => {

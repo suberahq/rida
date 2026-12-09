@@ -28,6 +28,8 @@ const SHORTCUTS: [string, string][] = [
   [`${MOD} P`, "Search saved queries"],
   [`${MOD} ,`, "Open settings"],
   [`${MOD} Enter`, "Run the query"],
+  [`${MOD} I`, "Ask Rida to write a query in the editor"],
+  ["Tab", "Accept Ask Rida's suggested query"],
   ["Esc", "Cancel the running query, on the server"],
   ["↑ ↓", "Move between rows in the results"],
   ["← →", "Move between cells of the picked row"],

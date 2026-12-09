@@ -733,6 +733,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                         onOpenReferencing={openReferencing}
                         onOpenRef={openRef}
                         onSave={(sql) => saveTab(t.id, sql)}
+                        onOpenAISettings={() => {
+                          setSettingsPage((p) => ({ page: "ai", n: (p?.n ?? 0) + 1 }));
+                          setSection("settings");
+                        }}
                         environment={environment}
                         onToast={setToast}
                         onImport={

@@ -85,6 +85,30 @@ Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>. A
 `:name` in a query becomes an input above the results and is sent as a bound
 value, never pasted into the SQL.
 
+### Write, explain and fix SQL with Ask Rida
+
+<img src="docs/screenshots/inline-ask.png" alt="The query editor's Ask Rida bar asking for the top 10 customers by paid revenue in the last 30 days, and the suggested query under it, marked read-only and using orders and customers, with Reject and Accept" width="900">
+
+The **Ask Rida** bar sits above the query editor; <kbd>⌘ I</kbd> puts the
+cursor in it. Describe the query you want, and Rida suggests one. It says
+whether the suggestion only reads and which tables it uses.
+<kbd>Tab</kbd> accepts it into the editor, and **Reject** drops it. Nothing
+runs until you run it, and a suggestion that writes still goes through the
+connection's policy. **Explain it** says in words what the statement in the
+editor does.
+
+The model reads tables' columns, and your team's semantic notes, never
+their rows; the card says what was sent, and where. Production connections
+use only a model on this computer unless Settings allow otherwise.
+
+<img src="docs/screenshots/did-you-mean.png" alt="A query that failed because column emial does not exist, with a card under the error asking Did you mean email? customers has a column named email, and Fix and run and Fix only buttons" width="900">
+
+When a statement fails on a misspelled column or table, Rida finds the
+closest name in the schema and offers **Fix and run** or **Fix only**. No
+model is asked. For any other error, **Fix with Ask Rida** sends the
+statement and the error, and the fix comes back as a suggestion to accept
+or reject.
+
 ### See why a query is slow
 
 <img src="docs/screenshots/plan.png" alt="A query's plan: the scan of orders takes 72% of the time and discards 97.6% of the rows it reads, with an index suggested" width="900">
@@ -769,6 +793,8 @@ are kept separately, on your computer.
 | <kbd>⌘ P</kbd> / <kbd>Ctrl P</kbd> | Search saved queries |
 | <kbd>⌘ ,</kbd> / <kbd>Ctrl ,</kbd> | Open settings |
 | <kbd>⌘ Enter</kbd> / <kbd>Ctrl Enter</kbd> | Run the query |
+| <kbd>⌘ I</kbd> / <kbd>Ctrl I</kbd> | Ask Rida to write a query in the editor |
+| <kbd>Tab</kbd> | Accept Ask Rida's suggested query |
 | <kbd>Esc</kbd> | Cancel the running query, on the server |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
 | <kbd>←</kbd> <kbd>→</kbd> | Move between cells of the picked row |
@@ -805,7 +831,6 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **Inline SQL help** in the query editor: generate, explain and fix.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.
 - **More engines,** starting with SQLite.

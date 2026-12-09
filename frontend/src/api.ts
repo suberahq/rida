@@ -38,7 +38,10 @@ import type {
   AgentsOverview,
   AuditEntry,
   AuditFilter,
+  Correction,
   Inbox,
+  InlineAnswer,
+  InlineRequest,
   WriteRequest,
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { RowDiff } from "../bindings/github.com/suberahq/rida/internal/core/models";
@@ -402,6 +405,9 @@ export const api = {
    * planned otherwise. values bind :names; null when there are none. The
    * promise's cancel() stops it on the server.
    */
+  /** The name a statement that failed on an unknown column or table most likely meant, or null. */
+  didYouMean: (sessionId: string, sql: string, message: string, code: string) =>
+    Queries.DidYouMean(sessionId, sql, message, code),
   explain: (
     sessionId: string,
     sql: string,
@@ -907,6 +913,11 @@ export const api = {
     send: (chatId: string, text: string, focus: string) => AskSvc.Send(chatId, text, focus),
     stop: (chatId: string) => AskSvc.Stop(chatId),
     end: (chatId: string) => AskSvc.End(chatId),
+    /**
+     * Asks Ask Rida to write, fix or explain a statement in the query editor,
+     * from the schema alone. Cancel the promise to stop it.
+     */
+    inline: (sessionId: string, req: InlineRequest) => AskSvc.Inline(sessionId, req),
     /** What the last request to a model contained, or null before any. */
     lastSent: async (): Promise<SentRequestData | null> => {
       const [r, ok] = await AskSvc.LastSent();
@@ -1267,7 +1278,7 @@ export type PoliciesData = Omit<PoliciesView, "policies" | "connections"> & {
 export type PolicyTestData = Omit<PolicyTestResult, "steps"> & { steps: PolicyStep[] };
 
 export type AgentData = Omit<AgentView, "connections"> & { connections: string[] };
-export type { AuditEntry, AuditFilter };
+export type { AuditEntry, AuditFilter, Correction, InlineAnswer, InlineRequest };
 export interface AuditData {
   entries: AuditEntry[];
   total: number;

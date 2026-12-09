@@ -148,6 +148,8 @@ type chat struct {
 	notes     store.Notes
 	notesText string
 	connID    string
+	// env is the connection's environment, in words.
+	env string
 }
 
 // AskService is Ask Rida: a model that reads the schema and runs read-only
@@ -190,19 +192,33 @@ var ErrProductionLocalOnly = errors.New("production connections use only models 
 
 // Start opens a chat about a session's database.
 func (s *AskService) Start(sessionID string) (ChatState, error) {
-	settings, err := s.ai.file.Load()
+	c, err := s.newChat(sessionID)
 	if err != nil {
 		return ChatState{}, err
+	}
+	c.state.ID = s.newChatID()
+	s.mu.Lock()
+	s.chats[c.state.ID] = c
+	s.mu.Unlock()
+	return c.state, nil
+}
+
+// newChat sets a conversation up on the session's connection: the provider
+// its environment allows, what may be shared, and the team's notes.
+func (s *AskService) newChat(sessionID string) (*chat, error) {
+	settings, err := s.ai.file.Load()
+	if err != nil {
+		return nil, err
 	}
 	conn, known := s.history.connection(sessionID)
 	production := !known || conn.Environment == store.EnvProduction
 	p, err := pickProvider(settings, production)
 	if err != nil {
-		return ChatState{}, err
+		return nil, err
 	}
 	client, local, err := s.ai.client(p)
 	if err != nil {
-		return ChatState{}, err
+		return nil, err
 	}
 	c := &chat{
 		client: client, provider: p,
@@ -218,6 +234,7 @@ func (s *AskService) Start(sessionID string) (ChatState, error) {
 	if known {
 		env = string(conn.Environment)
 	}
+	c.env = env
 	c.system = systemPrompt(env)
 	if known && s.notes != nil {
 		// Notes that cannot be read are left out; the notes page says why.
@@ -230,14 +247,9 @@ func (s *AskService) Start(sessionID string) (ChatState, error) {
 			}
 		}
 	}
-	c.state = ChatState{
-		ID: s.newChatID(), SessionID: sessionID, Provider: p.Name, Model: p.Model, Local: local, Items: []ChatItem{},
-	}
+	c.state = ChatState{SessionID: sessionID, Provider: p.Name, Model: p.Model, Local: local, Items: []ChatItem{}}
 	c.state.Context = c.contextLine()
-	s.mu.Lock()
-	s.chats[c.state.ID] = c
-	s.mu.Unlock()
-	return c.state, nil
+	return c, nil
 }
 
 // pickProvider is the provider Ask Rida uses: the chosen one, or the first;
