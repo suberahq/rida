@@ -5,4 +5,5 @@ package all
 
 import (
 	_ "github.com/suberahq/rida/internal/driver/postgres"
+	_ "github.com/suberahq/rida/internal/driver/sqlite"
 )

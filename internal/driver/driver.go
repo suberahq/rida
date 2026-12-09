@@ -76,6 +76,9 @@ type Capabilities struct {
 	Catalog bool
 	// Health is true when connections are HealthConns.
 	Health bool
+	// File is true when the database is a file on this computer, whose
+	// path is ConnConfig.Database: there is no host, user or password.
+	File bool
 }
 
 // Driver is one database engine.
