@@ -1262,6 +1262,10 @@ func (m *Manager) QueryReadOnlyParams(ctx context.Context, sessionID, sql string
 // ErrNoExplain is returned by Explain for a driver that cannot show plans.
 var ErrNoExplain = errors.New("this database cannot show plans from Rida")
 
+// ErrNoCost is returned where a plan's cost is needed from an engine that
+// does not cost its plans, such as SQLite, so a cost limit fails closed.
+var ErrNoCost = errors.New("this database does not estimate what a statement costs")
+
 // Explain shows how the database runs sql. With values, each :name in sql
 // is bound as RunParams binds it. With analyze, a statement that only
 // reads also runs, read-only and limited to timeout, to measure each step.

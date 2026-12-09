@@ -404,7 +404,15 @@ func (t *agentTools) call(ctx context.Context, name string, raw json.RawMessage)
 			return "", err
 		}
 		var b strings.Builder
-		planText(&b, p.Root, 0)
+		if p.NoShares {
+			// The engine neither costs nor counts its steps: its own plan says more.
+			b.WriteString(p.Raw + "\n")
+		} else {
+			planText(&b, p.Root, 0)
+		}
+		for _, f := range p.Findings {
+			fmt.Fprintf(&b, "%s: %s %s\n", f.Severity, f.Title, f.Detail)
+		}
 		return b.String(), nil
 
 	case "propose_write":

@@ -63,55 +63,83 @@ export function PlanView({
 
   const p = plan.plan;
   const slowest = maxShare(p.root);
+  // An engine that neither costs nor times its steps, as SQLite: the
+  // steps are listed in the order it takes them.
+  const listed = p.noShares;
   return (
     <div className="plan-view">
       <div className="plan-main">
         <span className="muted">
-          {p.analyzed
-            ? `Each step's share of the time. It ran in ${fmtMs(p.executionMs)}, after ${fmtMs(p.planningMs)} of planning.`
-            : `Each step's share of the estimated cost, ${fmtNum(p.totalCost)}. Nothing ran.`}
+          {listed
+            ? p.analyzed
+              ? `The steps in the order the database takes them. It ran in ${fmtMs(p.executionMs)}; the database does not time each step.`
+              : "The steps in the order the database takes them. Nothing ran."
+            : p.analyzed
+              ? `Each step's share of the time. It ran in ${fmtMs(p.executionMs)}, after ${fmtMs(p.planningMs)} of planning.`
+              : `Each step's share of the estimated cost, ${fmtNum(p.totalCost)}. Nothing ran.`}
         </span>
         {p.notRun && <div className="plan-note">{p.notRun}</div>}
         <div className="plan-tree" role="tree" aria-label="Plan steps">
-          <Step node={p.root} slowest={slowest} analyzed={p.analyzed} />
+          <Step node={p.root} slowest={slowest} analyzed={p.analyzed} listed={listed} />
         </div>
         <button className="link-btn" onClick={() => setRaw((r) => !r)} aria-expanded={raw}>
-          {raw ? "Hide the plan as the server wrote it" : "Show the plan as the server wrote it"}
+          {raw ? "Hide the plan as the database wrote it" : "Show the plan as the database wrote it"}
         </button>
         {raw && <pre className="plan-raw m">{p.raw}</pre>}
       </div>
       <aside className="plan-check" aria-label="Plan check">
         <h2>Plan check</h2>
         <div className="plan-facts">
-          {p.analyzed && (
+          {listed ? (
             <>
-              <span className="muted">Total time</span>
-              <span className="m">{fmtMs(p.executionMs + p.planningMs)}</span>
+              {p.analyzed && (
+                <>
+                  <span className="muted">Total time</span>
+                  <span className="m">{fmtMs(p.executionMs)}</span>
+                  <span className="muted">Rows returned</span>
+                  <span className="m">{fmtNum(p.root.rows)}</span>
+                </>
+              )}
+              <span className="muted">Steps</span>
+              <span className="m">{countSteps(p.root)}</span>
+            </>
+          ) : (
+            <>
+              {p.analyzed && (
+                <>
+                  <span className="muted">Total time</span>
+                  <span className="m">{fmtMs(p.executionMs + p.planningMs)}</span>
+                </>
+              )}
+              <span className="muted">Estimated cost</span>
+              <span className="m">{fmtNum(p.totalCost)}</span>
+              {p.analyzed && (
+                <>
+                  <span className="muted">Rows scanned</span>
+                  <span className="m">{fmtNum(p.rowsRead)}</span>
+                </>
+              )}
+              <span className="muted">{p.analyzed ? "Slowest step" : "Costliest step"}</span>
+              <span className="m plan-slowest" title={p.slowest}>
+                {p.slowest}
+              </span>
             </>
           )}
-          <span className="muted">Estimated cost</span>
-          <span className="m">{fmtNum(p.totalCost)}</span>
-          {p.analyzed && (
-            <>
-              <span className="muted">Rows scanned</span>
-              <span className="m">{fmtNum(p.rowsRead)}</span>
-            </>
-          )}
-          <span className="muted">{p.analyzed ? "Slowest step" : "Costliest step"}</span>
-          <span className="m plan-slowest" title={p.slowest}>
-            {p.slowest}
-          </span>
         </div>
         {p.findings.map((f, i) => (
           <Finding key={i} finding={f} onOpenSql={onOpenSql} onReview={onReview} />
         ))}
-        {p.analyzed && p.findings.length === 0 && (
+        {(p.analyzed || listed) && p.findings.length === 0 && (
           <div className="plan-finding ok-card">
             <span className="strong">Nothing stands out</span>
-            <span>No full scans that discard most rows, no badly estimated steps, nothing spilled to disk.</span>
+            <span>
+              {listed
+                ? "No table read whole inside a join, no temporary indexes, no large table read whole or sorted."
+                : "No full scans that discard most rows, no badly estimated steps, nothing spilled to disk."}
+            </span>
           </div>
         )}
-        {!p.analyzed && (
+        {!p.analyzed && !listed && (
           <span className="muted">
             Checks need the statement to run, so they are shown only for statements that read.
           </span>
@@ -124,11 +152,25 @@ export function PlanView({
   );
 }
 
+function countSteps(n: QueryPlanNode): number {
+  return (n.op === "QUERY PLAN" ? 0 : 1) + n.children.reduce((a, c) => a + countSteps(c), 0);
+}
+
 function maxShare(n: QueryPlanNode): number {
   return Math.max(n.share, ...n.children.map(maxShare));
 }
 
-function Step({ node, slowest, analyzed }: { node: QueryPlanNode; slowest: number; analyzed: boolean }) {
+function Step({
+  node,
+  slowest,
+  analyzed,
+  listed,
+}: {
+  node: QueryPlanNode;
+  slowest: number;
+  analyzed: boolean;
+  listed: boolean;
+}) {
   const hot = node.share === slowest && node.share >= 0.3;
   return (
     <div className="plan-step" role="treeitem" aria-expanded={node.children.length > 0 ? true : undefined}>
@@ -141,18 +183,22 @@ function Step({ node, slowest, analyzed }: { node: QueryPlanNode; slowest: numbe
             </span>
           ))}
         </span>
-        <span className="m plan-share">
-          {pct(node.share)}
-          {analyzed && <span className="muted"> · {fmtMs(node.selfMs)}</span>}
-        </span>
-        <span className="plan-bar" aria-hidden="true">
-          <span className={hot ? "hot" : undefined} style={{ width: `${Math.max(node.share * 100, 0.5)}%` }} />
-        </span>
+        {!listed && (
+          <>
+            <span className="m plan-share">
+              {pct(node.share)}
+              {analyzed && <span className="muted"> · {fmtMs(node.selfMs)}</span>}
+            </span>
+            <span className="plan-bar" aria-hidden="true">
+              <span className={hot ? "hot" : undefined} style={{ width: `${Math.max(node.share * 100, 0.5)}%` }} />
+            </span>
+          </>
+        )}
       </div>
       {node.children.length > 0 && (
         <div className="plan-children" role="group">
           {node.children.map((c, i) => (
-            <Step key={i} node={c} slowest={slowest} analyzed={analyzed} />
+            <Step key={i} node={c} slowest={slowest} analyzed={analyzed} listed={listed} />
           ))}
         </div>
       )}

@@ -345,6 +345,9 @@ func (m *Manager) Estimate(ctx context.Context, sessionID, sql string) (cost, ro
 		if err != nil {
 			return err
 		}
+		if p.NoShares {
+			return ErrNoCost
+		}
 		cost, rows = p.TotalCost, changedRows(p.Root)
 		return nil
 	})
@@ -372,6 +375,9 @@ func planCost(ctx context.Context, c driver.Conn, sql string, args []any) (float
 	p, err := ec.Explain(ctx, sql, args, false, 10*time.Second)
 	if err != nil {
 		return 0, err
+	}
+	if p.NoShares {
+		return 0, ErrNoCost
 	}
 	return p.TotalCost, nil
 }

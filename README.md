@@ -123,8 +123,11 @@ Rida, history and agents work as they do for PostgreSQL, and so does editing
 rows: each change is tried against the file in a transaction that is rolled
 back, so a NULL where none is allowed, a duplicate, a broken check or a
 customer that does not exist is named before anything is saved, and the
-commit takes all the changes or none. Structure is shown to read; change it
-with a statement in a query tab. Health, Activity, Backup and Restore, which
+commit takes all the changes or none. **Explain** lists the steps SQLite
+takes, in its order, and names a table read whole inside a join or an index
+it builds every time, with the index to review; SQLite does not time each
+step, so there are no shares. Structure is shown to read; change it with a
+statement in a query tab. Health, Activity, Backup and Restore, which
 are PostgreSQL's, are not offered.
 
 ### Browse tables without waiting
@@ -927,7 +930,7 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More for SQLite:** query plans, and editing structure.
+- **More for SQLite:** editing structure.
 - **More engines.**
 
 ## Contributing

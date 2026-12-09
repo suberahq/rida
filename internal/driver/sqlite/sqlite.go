@@ -47,6 +47,7 @@ func (sqliteDriver) Capabilities() driver.Capabilities {
 		ServerCancel:     true,
 		TransactionalDDL: true,
 		EditRows:         true,
+		Explain:          true,
 		File:             true,
 	}
 }

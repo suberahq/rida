@@ -31,7 +31,10 @@ type Plan struct {
 	// RowsRead is how many rows the scans read, kept or not; measured only.
 	RowsRead float64 `json:"rowsRead"`
 	// Slowest is the step with the largest share.
-	Slowest  string        `json:"slowest"`
+	Slowest string `json:"slowest"`
+	// NoShares is true when the engine neither costs nor times its steps,
+	// as SQLite: each Share is 0, and the steps are only listed.
+	NoShares bool          `json:"noShares"`
 	Findings []PlanFinding `json:"findings"`
 	// Raw is the plan as the engine wrote it.
 	Raw string `json:"raw"`
