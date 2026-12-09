@@ -213,9 +213,18 @@ Writes are tried first in a transaction that is rolled back, schema changes
 included, since SQL Server can roll those back too. SQL Server has no
 read-only session, so Rida keeps one itself: Ask Rida, agents, lookups and
 read-only policies run only statements that read, inside a transaction that
-is always rolled back. Explain, editing rows and structure, Import, Health,
-Activity and Windows or Microsoft Entra logins are not built for SQL Server
-yet; without a plan to price, a policy's cost limit stops every write.
+is always rolled back. Explain, editing structure, Import, Health, Activity
+and Windows or Microsoft Entra logins are not built for SQL Server yet;
+without a plan to price, a policy's cost limit stops every write.
+
+**Editing rows** works as it does on PostgreSQL: each change is tried in a
+transaction that is rolled back, and the review shows what would fail before
+you commit, with the cascades and triggers it sets off. A value that does
+not convert to its column's type is found first, since SQL Server ends the
+whole transaction on one. Rows are locked and compared before they change,
+so an edit never overwrites someone else's. Identity columns are numbered
+by the database, and undoing a delete puts the row back with its number.
+Binary data is written as `\x` and hex digits, as the grid shows it.
 
 #### A MongoDB database
 
@@ -1189,8 +1198,8 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
-  structure, editing ClickHouse and SQL Server rows, Health and Activity,
-  and Explain on ClickHouse and SQL Server.
+  structure, editing ClickHouse rows, Health and Activity, and Explain on
+  ClickHouse and SQL Server.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

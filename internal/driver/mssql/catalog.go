@@ -803,11 +803,3 @@ func (c *msConn) PlanStructure(context.Context, driver.Object, []driver.ColumnCh
 func (c *msConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
 }
-
-func (c *msConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *msConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
-}

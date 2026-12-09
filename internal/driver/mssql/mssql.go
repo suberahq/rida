@@ -67,6 +67,7 @@ func (msDriver) Capabilities() driver.Capabilities {
 		Schemas:          true,
 		ServerCancel:     true,
 		TransactionalDDL: true,
+		EditRows:         true,
 	}
 }
 
