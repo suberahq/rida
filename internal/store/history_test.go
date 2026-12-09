@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,5 +149,19 @@ func TestHistoryByConnection(t *testing.T) {
 	_ = h.Add(HistoryEntry{ID: "6", ConnectionID: "../x"})
 	if all, _ := h.For("../x"); len(all) != 2 {
 		t.Errorf("odd ID went to its own file: %+v", all)
+	}
+}
+
+func TestHistoryConnectionIDs(t *testing.T) {
+	h, err := NewHistory(t.TempDir(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Add(HistoryEntry{ID: "1", ConnectionID: "c1", SQL: "SELECT 1"})
+	h.Add(HistoryEntry{ID: "2", SQL: "SELECT 2"})
+	ids, err := h.ConnectionIDs()
+	slices.Sort(ids)
+	if err != nil || !slices.Equal(ids, []string{"", "c1"}) {
+		t.Fatalf("%q %v", ids, err)
 	}
 }

@@ -33,8 +33,10 @@ type Approval struct {
 	Created time.Time `json:"created"`
 	Decided time.Time `json:"decided"`
 	// Status is approved, rejected or expired.
-	Status   string `json:"status"`
-	Outcome  string `json:"outcome"`
+	Status  string `json:"status"`
+	Outcome string `json:"outcome"`
+	// Entry is the history entry of the write it ran, once approved.
+	Entry    string `json:"entry,omitempty"`
 	UndoFile string `json:"undoFile"`
 	// Question is what the user asked the agent; Answer is its reply.
 	Question string `json:"question"`

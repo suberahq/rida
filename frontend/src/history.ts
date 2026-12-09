@@ -10,8 +10,13 @@ export const WHENS: { when: When; label: string }[] = [
   { when: "all", label: "All time" },
 ];
 
-export type Result = "done" | "failed" | "cancelled";
-export const RESULT_LABELS: Record<Result, string> = { done: "Succeeded", failed: "Failed", cancelled: "Cancelled" };
+export type Result = "done" | "failed" | "blocked" | "cancelled";
+export const RESULT_LABELS: Record<Result, string> = {
+  done: "Succeeded",
+  failed: "Failed",
+  blocked: "Blocked by policy",
+  cancelled: "Cancelled",
+};
 
 export const RUN_BY_LABELS: Record<string, string> = { you: "You", ai: "Rida AI", agent: "Agents over MCP" };
 

@@ -9,6 +9,8 @@ interface Props {
   onReview: (requestId: string) => void;
   /** Shows the Approvals page. */
   onApprovals: () => void;
+  /** Shows the audit log. */
+  onAudit: () => void;
   onToast: (text: string) => void;
 }
 
@@ -98,7 +100,7 @@ function status(a: AgentData): { text: string; cls: string } {
 const plural = (n: number, one: string, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** The Agents page: agents that use Rida over MCP, what each may do, and their settings. */
-export function AgentsView({ id, active, onReview, onApprovals, onToast }: Props) {
+export function AgentsView({ id, active, onReview, onApprovals, onAudit, onToast }: Props) {
   const [data, setData] = useState<AgentsData | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState("");
@@ -237,6 +239,9 @@ export function AgentsView({ id, active, onReview, onApprovals, onToast }: Props
             {data.serving ? "MCP server running · local only" : `MCP server stopped: ${data.problem || "not started"}`}
           </span>
         )}
+        <button className="btn" onClick={onAudit} title="What agents and everyone else ran, and what happened">
+          Audit log
+        </button>
         <button className="btn" onClick={onApprovals} title="Requests waiting for you, and those decided today">
           Approvals{waiting.length > 0 ? ` · ${waiting.length}` : ""}
         </button>

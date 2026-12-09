@@ -236,6 +236,7 @@ func main() {
 			}),
 			application.NewService(policies),
 			application.NewService(agents),
+			application.NewService(newAuditService(history, agents.approvals, agents)),
 			application.NewService(notify),
 			application.NewService(backups),
 			application.NewService(&RestoreService{

@@ -30,6 +30,7 @@ import { PoliciesView } from "./PoliciesView";
 import { AgentsView } from "./AgentsView";
 import { WriteReview } from "./WriteReview";
 import { ApprovalsView } from "./ApprovalsView";
+import { AuditView } from "./AuditView";
 import { useSettings } from "./settings";
 import { chime } from "./chime";
 import { AskPanel } from "./AskPanel";
@@ -261,7 +262,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
 
   function openReview(requestId: string) {
     setReviewId(requestId);
-    setReviewFrom(section === "approvals" ? "approvals" : "agents");
+    setReviewFrom(section === "approvals" || section === "audit" ? section : "agents");
     setNotice(null);
     setSection("review");
   }
@@ -926,6 +927,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 active={section === "agents"}
                 onReview={openReview}
                 onApprovals={() => show("approvals")}
+                onAudit={() => show("audit")}
                 onToast={setToast}
               />
               <ApprovalsView
@@ -933,6 +935,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 active={section === "approvals"}
                 onReview={openReview}
                 onRules={() => show("policies")}
+                onAudit={() => show("audit")}
+                onToast={setToast}
+              />
+              <AuditView
+                id="audit"
+                active={section === "audit"}
+                connectionId={connectionId}
+                sessionId={session.id}
+                onReview={openReview}
+                onOpenSql={(sql) => newQuery(sql, false, "Audit")}
                 onToast={setToast}
               />
               <WriteReview
@@ -942,7 +954,13 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 connectionId={connectionId}
                 onOpenSql={(sql) => newQuery(sql, false, "Agent")}
                 onReviewChange={(sql, requestId) => reviewChange(sql, "an agent", undefined, requestId)}
-                backLabel={reviewFrom === "approvals" ? "Back to Approvals" : "Back to Agents"}
+                backLabel={
+                  reviewFrom === "approvals"
+                    ? "Back to Approvals"
+                    : reviewFrom === "audit"
+                      ? "Back to the audit log"
+                      : "Back to Agents"
+                }
                 onBack={() => show(reviewFrom)}
                 onToast={setToast}
               />
@@ -1048,7 +1066,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
           </div>
         </div>
       )}
-      {notice && section !== "review" && section !== "agents" && section !== "approvals" && (
+      {notice && section !== "review" && section !== "agents" && section !== "approvals" && section !== "audit" && (
         <div className="agent-notice" role="status">
           <div className="agent-notice-head">
             <span className="agents-dot" aria-hidden="true" />

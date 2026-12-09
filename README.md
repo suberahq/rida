@@ -556,6 +556,27 @@ the window is in the background, the first two also send a system
 notification; clicking it opens the request.
 **Approval rules** opens the policies, which say what needs approval.
 
+### Audit log
+
+<img src="docs/screenshots/audit.png" alt="The audit log: today's statements and agents' requests on every connection, with who ran them and what happened, and an approved write whose undo is available" width="900">
+
+**Agents › Audit log** lists everything run on every connection, newest
+first: who ran it (you, Ask Rida, an agent, or you from the command line),
+on which connection, and what happened. It reads the history Rida keeps on
+this computer, so nothing leaves it.
+
+- Statements a policy **blocked** are kept too, with the policy and why,
+  though they never reached the database. So are agents' requests you
+  rejected or that expired, and those still waiting.
+- An agent's approved write shows once, with who proposed it, the reason it
+  gave, who approved it and the policy that applied.
+- A write whose rows Rida kept can be **undone** from its entry: the audit
+  says how many rows are unchanged since, and the undo goes through the same
+  review as any other write. Larger writes point to their undo script.
+- Filter by writes, blocked, agents or production, search the SQL, and
+  **Export** what is shown as CSV or JSON. `rida audit` prints the same
+  entries in a terminal.
+
 ### Command line
 
 <img src="docs/screenshots/cli.png" alt="Settings, Command line: the rida commands and exit codes, the command that puts rida on the PATH, and examples of rida query, check, apply and diff" width="900">
@@ -581,7 +602,9 @@ rida audit shop-prod --since 7d --by agents
   connection's name on production; with no one at a terminal, as in CI, it
   stops with exit code 3 and waits in Rida's **Approvals** as from the
   command line. A schema change that needs review always waits there.
-- **audit** reads history across connections, by who ran it.
+- **audit** prints the audit log: what ran on every connection and what
+  agents asked for, by who (`--by`), with `--writes`, `--blocked`,
+  `--agents` or `--production`.
 
 Exit codes are 0 done, 1 could not run, 2 blocked by policy, 3 waiting for
 approval and 4 a health check failed. A connection is a saved one's name,
@@ -783,7 +806,6 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **Inline SQL help** in the query editor: generate, explain and fix.
-- An **audit** log of who changed what.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.
 - **More engines,** starting with SQLite.

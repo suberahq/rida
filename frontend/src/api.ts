@@ -30,11 +30,14 @@ import * as HealthSvc from "../bindings/github.com/suberahq/rida/cmd/app/healths
 import * as ChangeSvc from "../bindings/github.com/suberahq/rida/cmd/app/changeservice";
 import * as PolicySvc from "../bindings/github.com/suberahq/rida/cmd/app/policyservice";
 import * as AgentSvc from "../bindings/github.com/suberahq/rida/cmd/app/agentservice";
+import * as AuditSvc from "../bindings/github.com/suberahq/rida/cmd/app/auditservice";
 import type {
   AgentChange,
   AgentConn,
   AgentView,
   AgentsOverview,
+  AuditEntry,
+  AuditFilter,
   Inbox,
   WriteRequest,
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
@@ -916,6 +919,15 @@ export const api = {
     /** Reads one value of a column, read-only, and masks it as a model would see it. */
     sampleMask: (sessionId: string, column: string, mode: MaskMode) => AskSvc.SampleMask(sessionId, column, mode),
   },
+  audit: {
+    /** What ran on every connection, and what agents asked for, newest first. */
+    list: async (f: AuditFilter): Promise<AuditData> => {
+      const v = await AuditSvc.List(f);
+      return { entries: v.entries ?? [], total: v.total };
+    },
+    /** Asks where to save the entries the filter picks, as CSV or JSON; "" when cancelled. */
+    export: (f: AuditFilter) => AuditSvc.Export(f),
+  },
   history: {
     /** The statements recorded on this window's connection, newest first. */
     list: async (): Promise<HistoryEntry[]> => (await HistorySvc.List(scopeSession)) ?? [],
@@ -1255,6 +1267,12 @@ export type PoliciesData = Omit<PoliciesView, "policies" | "connections"> & {
 export type PolicyTestData = Omit<PolicyTestResult, "steps"> & { steps: PolicyStep[] };
 
 export type AgentData = Omit<AgentView, "connections"> & { connections: string[] };
+export type { AuditEntry, AuditFilter };
+export interface AuditData {
+  entries: AuditEntry[];
+  total: number;
+}
+
 export type AgentsData = Omit<AgentsOverview, "agents" | "connections" | "policies"> & {
   agents: AgentData[];
   connections: AgentConn[];

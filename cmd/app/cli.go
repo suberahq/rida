@@ -52,8 +52,9 @@ Usage:
   rida diff  <connection> [SQL | -f file] dry-run a write and print its row diff
   rida apply <connection> [SQL | -f file] [--reason text]
                                           run a write or schema change under the policy
-  rida audit [connection] [--since 24h] [--by you|ai|agents|name] [--writes]
-             [--format table|json] [--limit rows]
+  rida audit [connection] [--since 24h] [--by you|ai|agents|name] [--search text]
+             [--writes | --blocked | --agents | --production]
+             [--format table|csv|json] [--limit entries]
   rida mcp --agent <id>                   serve tools to an agent (see Agents)
 
 <connection> is a saved connection's name, or a postgres:// URL with
@@ -78,17 +79,18 @@ type cliApp struct {
 	// color is true when out is a terminal.
 	color bool
 
-	dir      string
-	conns    *store.Connections
-	history  *store.History
-	recorder *historyRecorder
-	mgr      *core.Manager
-	policies *PolicyService
-	saved    *store.SavedQueries
-	secrets  store.Secrets
-	undoDir  string
-	socket   string
-	getenv   func(string) string
+	dir       string
+	conns     *store.Connections
+	history   *store.History
+	approvals *store.Approvals
+	recorder  *historyRecorder
+	mgr       *core.Manager
+	policies  *PolicyService
+	saved     *store.SavedQueries
+	secrets   store.Secrets
+	undoDir   string
+	socket    string
+	getenv    func(string) string
 }
 
 // runCLI runs a command and returns its exit code.
@@ -157,7 +159,7 @@ func newCLIApp(stdin io.Reader, stdout, stderr io.Writer) (*cliApp, error) {
 	policies = &PolicyService{store: store.NewPolicies(policiesFile, policiesShown), conns: conns, history: recorder, mgr: mgr, log: log}
 	return &cliApp{
 		in: stdin, out: stdout, err: stderr, tty: isTerminal(stdin), color: isTerminal(stdout),
-		dir: dir, conns: conns, history: history, recorder: recorder, mgr: mgr, policies: policies,
+		dir: dir, conns: conns, history: history, approvals: store.NewApprovals(dir), recorder: recorder, mgr: mgr, policies: policies,
 		saved: store.NewSavedQueries(queriesDir, queriesShown, dir), secrets: store.Keychain{},
 		undoDir: undoDir, socket: MCPSocket(dir), getenv: os.Getenv,
 	}, nil
@@ -763,6 +765,7 @@ func (a *cliApp) applySchema(ctx context.Context, sid string, c store.Connection
 		fmt.Fprintf(a.out, "Checked against policy %s\n", g.Policy)
 	}
 	if g.Blocked != "" && !g.Review {
+		a.recorder.recordBlocked(sid, cliRunBy, sql, g.Policy, g.Blocked)
 		a.blocked(g)
 		return exitBlocked, nil
 	}
@@ -819,6 +822,7 @@ func (a *cliApp) applyWrite(ctx context.Context, sid string, c store.Connection,
 		fmt.Fprintf(a.out, "Checked against policy %s\n", g.Policy)
 	}
 	if g.Blocked != "" {
+		a.recorder.recordBlocked(sid, cliRunBy, sql, g.Policy, g.Blocked)
 		if g.DryRun {
 			a.printDiff(g, d, why, 20)
 		}
@@ -827,10 +831,13 @@ func (a *cliApp) applyWrite(ctx context.Context, sid string, c store.Connection,
 	}
 	if g.Approval == "" {
 		// The policy lets it commit at once.
-		tag, err := a.runWrite(sid, sql)
+		tag, started, err := a.runWrite(sid, sql)
 		if err != nil {
 			var pe *core.PolicyError
 			if errors.As(err, &pe) {
+				if !started {
+					a.recorder.recordBlocked(sid, cliRunBy, sql, pe.Policy, pe.Reason)
+				}
 				fmt.Fprintf(a.out, "%s  %s\n", a.paint("blocked", "red"), pe.Reason)
 				return exitBlocked, nil
 			}
@@ -850,7 +857,11 @@ func (a *cliApp) applyWrite(ctx context.Context, sid string, c store.Connection,
 	}
 	started := time.Now()
 	res, err := a.mgr.RunReviewed(ctx, sid, sql, g.Approval, d)
-	a.recorder.recordRun(sid, cliRunBy, sql, started, res.Rows, err)
+	entry := store.HistoryEntry{ID: newHistoryID(), RunBy: cliRunBy + ", approved at the terminal", SQL: sql, Rows: res.Rows, Tag: res.Tag, Policy: g.Policy, Write: true}
+	if err == nil {
+		entry.Undoable = keepCommit(a.recorder.commits, slog.New(slog.NewTextHandler(io.Discard, nil)), entry.ID, started, c, res.Diff)
+	}
+	a.recorder.add(sid, entry, started, err)
 	if errors.Is(err, core.ErrReviewStale) {
 		return exitError, errors.New("the rows it changes are not the ones shown any more, so nothing changed; run it again")
 	}
@@ -884,22 +895,23 @@ func (a *cliApp) confirm(c store.Connection) bool {
 }
 
 // runWrite runs a write the policy lets commit at once, and waits.
-func (a *cliApp) runWrite(sid, sql string) (string, error) {
+// started is false when it never started, and so is not in history.
+func (a *cliApp) runWrite(sid, sql string) (tag string, started bool, err error) {
 	qid, err := a.mgr.Run(sid, sql)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer a.mgr.CloseQuery(qid)
 	for {
 		p, err := a.mgr.Progress(qid)
 		if err != nil {
-			return "", err
+			return "", true, err
 		}
 		switch p.State {
 		case core.StateDone:
-			return p.Tag, nil
+			return p.Tag, true, nil
 		case core.StateFailed, core.StateCancelled:
-			return "", errors.New(p.Error)
+			return "", true, errors.New(p.Error)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -931,9 +943,10 @@ func (a *cliApp) handOff(c store.Connection, sql, reason string, atTerminal bool
 	return exitWaiting, nil
 }
 
-// audit prints what ran, newest first, from history.
+// audit prints what ran and what agents asked for, newest first, as the
+// Audit log lists it.
 func (a *cliApp) audit(raw []string) (int, error) {
-	args, err := parseArgs(raw, []string{"since", "by", "format", "limit"}, []string{"writes"})
+	args, err := parseArgs(raw, []string{"since", "by", "format", "limit", "search"}, []string{"writes", "blocked", "agents", "production"})
 	if err != nil {
 		return exitError, err
 	}
@@ -949,38 +962,29 @@ func (a *cliApp) audit(raw []string) (int, error) {
 			return exitError, errors.New("--limit is a number of entries")
 		}
 	}
-	all, err := a.conns.List()
-	if err != nil {
-		return exitError, err
-	}
-	ids := []string{""}
-	for _, c := range all {
-		if len(args.pos) == 0 || strings.EqualFold(c.Name, args.pos[0]) || c.ID == args.pos[0] {
-			ids = append(ids, c.ID)
+	f := AuditFilter{Since: time.Now().Add(-since), Show: AuditAll, Search: args.flags["search"]}
+	for _, show := range []string{AuditWrites, AuditBlocked, AuditAgents, AuditProduction} {
+		if args.flags[show] != "" {
+			f.Show = show
 		}
 	}
 	if len(args.pos) > 0 {
-		if len(ids) == 1 {
-			return exitError, fmt.Errorf("no saved connection called %q", args.pos[0])
-		}
-		ids = ids[1:]
-	}
-	from := time.Now().Add(-since)
-	by := strings.ToLower(args.flags["by"])
-	var entries []store.HistoryEntry
-	for _, id := range ids {
-		list, err := a.history.For(id)
+		all, err := a.conns.List()
 		if err != nil {
 			return exitError, err
 		}
-		for _, e := range list {
-			if e.At.Before(from) || (args.flags["writes"] != "" && !e.Write && !strings.Contains(e.RunBy, "approved")) || !runBy(e.RunBy, by) {
-				continue
-			}
-			entries = append(entries, e)
+		i := slices.IndexFunc(all, func(c store.Connection) bool { return strings.EqualFold(c.Name, args.pos[0]) || c.ID == args.pos[0] })
+		if i < 0 {
+			return exitError, fmt.Errorf("no saved connection called %q", args.pos[0])
 		}
+		f.Connection = all[i].ID
 	}
-	slices.SortFunc(entries, func(x, y store.HistoryEntry) int { return y.At.Compare(x.At) })
+	entries, err := auditSource{history: a.history, approvals: a.approvals}.entries(f)
+	if err != nil {
+		return exitError, err
+	}
+	by := strings.ToLower(args.flags["by"])
+	entries = slices.DeleteFunc(entries, func(e AuditEntry) bool { return !runBy(e, by) })
 	if len(entries) > limit {
 		entries = entries[:limit]
 	}
@@ -990,28 +994,35 @@ func (a *cliApp) audit(raw []string) (int, error) {
 		_ = enc.Encode(entries)
 		return exitDone, nil
 	}
-	for _, e := range entries {
-		state := a.paint(fmt.Sprintf("%-6s", e.State), map[string]string{"done": "green", "failed": "red"}[e.State])
-		fmt.Fprintf(a.out, "%s  %-16s  %-28s  %s  %s\n", e.At.Local().Format("2006-01-02 15:04"), e.Connection, e.RunBy, state, sqlLine(e.SQL))
+	if args.flags["format"] == "csv" {
+		return exitDone, auditCSV(a.out, entries)
 	}
-	fmt.Fprintln(a.err, a.paint(plural(len(entries), "entry")+" since "+from.Local().Format("2006-01-02 15:04"), "gray"))
+	tone := map[string]string{"ok": "green", "bad": "red", "wait": "yellow", "plain": "gray"}
+	for _, e := range entries {
+		who := e.Who
+		if e.Via == "command line" {
+			who += " (command line)"
+		}
+		outcome := fmt.Sprintf("%-24s", e.Outcome)
+		fmt.Fprintf(a.out, "%s  %-16s  %-24s  %s  %s\n", e.At.Local().Format("2006-01-02 15:04"), e.Connection, who, a.paint(outcome, tone[e.Tone]), e.Action)
+	}
+	fmt.Fprintln(a.err, a.paint(plural(len(entries), "entry")+" since "+f.Since.Local().Format("2006-01-02 15:04"), "gray"))
 	return exitDone, nil
 }
 
-// runBy says whether who matches --by: you, ai, agents, or a name.
-func runBy(who, by string) bool {
-	w := strings.ToLower(who)
+// runBy says whether an entry matches --by: you, ai, agents, or a name.
+func runBy(e AuditEntry, by string) bool {
 	switch by {
 	case "":
 		return true
 	case "you":
-		return strings.HasPrefix(w, "you")
+		return e.Who == "You"
 	case "ai":
-		return strings.Contains(w, "ask rida") || strings.HasPrefix(w, "ai")
+		return e.Who == "Ask Rida"
 	case "agents", "agent":
-		return strings.Contains(w, "(agent)")
+		return e.Agent
 	}
-	return strings.Contains(w, by)
+	return strings.Contains(strings.ToLower(e.Who), by)
 }
 
 // parseSince reads 24h, 7d or a date.

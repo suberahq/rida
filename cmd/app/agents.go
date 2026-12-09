@@ -168,6 +168,8 @@ type WriteRequest struct {
 	// Answer its reply.
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
+	// Entry is the history entry of the write it ran, once approved.
+	Entry string `json:"entry"`
 	// Kept is true for a request read back from the approvals kept on
 	// disk, from before Rida restarted: it has no diff or checks.
 	Kept bool `json:"kept"`
@@ -765,7 +767,7 @@ func (s *AgentService) keep(v WriteRequest) {
 		ID: v.ID, Kind: v.Kind, Agent: v.Agent, AgentName: v.AgentName, ConnectionID: v.ConnID,
 		Connection: v.Connection, Environment: v.Environment, SQL: v.SQL, Reason: v.Reason,
 		Policy: v.Gate.Policy, Rows: v.Gate.Rows, DryRun: v.Gate.DryRun, Created: v.Created, Decided: v.Decided,
-		Status: v.Status, Outcome: v.Outcome, UndoFile: v.UndoFile, Question: v.Question, Answer: v.Answer,
+		Status: v.Status, Outcome: v.Outcome, UndoFile: v.UndoFile, Question: v.Question, Answer: v.Answer, Entry: v.Entry,
 	})
 	if err != nil {
 		s.log.Error("keep approval", "err", err)
@@ -818,7 +820,7 @@ func (s *AgentService) Inbox() (Inbox, error) {
 				Created: a.Created, Expires: a.Created.Add(requestTTL), Status: a.Status,
 				Gate:     core.Gate{Policy: a.Policy, Rows: a.Rows, DryRun: a.DryRun},
 				DiffRows: int(a.Rows), Outcome: a.Outcome, UndoFile: a.UndoFile, Decided: a.Decided,
-				Question: a.Question, Answer: a.Answer, Kept: true,
+				Question: a.Question, Answer: a.Answer, Entry: a.Entry, Kept: true,
 			})
 		}
 	}
@@ -1012,10 +1014,12 @@ func (s *AgentService) Approve(ctx context.Context, id string) (WriteRequest, er
 		return view, errors.New("the rows it changes are not the ones you reviewed any more, so nothing changed; the review now shows the new dry run")
 	}
 	if err != nil {
-		s.history.recordRun(sid, runBy, view.SQL, started, 0, err)
+		s.history.add(sid, store.HistoryEntry{RunBy: runBy, SQL: view.SQL, Policy: g.Policy, Request: view.ID, Write: true}, started, err)
 		return view, err
 	}
-	s.history.recordRun(sid, runBy, view.SQL, started, res.Rows, nil)
+	// The history entry and the commit kept for undo share an ID, so the
+	// audit can undo the write from its entry.
+	entry := store.HistoryEntry{ID: newHistoryID(), RunBy: runBy, SQL: view.SQL, Rows: res.Rows, Tag: res.Tag, Policy: g.Policy, Request: view.ID, Write: true}
 	outcome := fmt.Sprintf("Committed: %s", res.Tag)
 	undoFile := ""
 	if res.Diff != nil && len(res.Diff.Changes) > 0 {
@@ -1029,22 +1033,34 @@ func (s *AgentService) Approve(ctx context.Context, id string) (WriteRequest, er
 		if len(res.Diff.Changes) > core.MaxRowChanges && undoFile != "" {
 			outcome += "; undo it with the script, too many rows to undo from History"
 		}
-		if s.history.commits != nil && len(res.Diff.Changes) <= core.MaxRowChanges {
-			if err := s.history.commits.Add(store.Commit{
-				ID: newHistoryID(), At: started.UTC(), ConnectionID: c.ID, Connection: c.Name, Environment: c.Environment,
-				Object: res.Diff.Table, Changes: res.Diff.Changes,
-			}); err != nil && !errors.Is(err, store.ErrCommitTooLarge) {
-				s.log.Error("keep commit for undo", "err", err)
-			}
-		}
+		entry.Undoable = keepCommit(s.history.commits, s.log, entry.ID, started, c, res.Diff)
 	}
+	entryID := s.history.add(sid, entry, started, nil)
 	v, err := s.decide(id, func(r *agentRequest) error {
-		r.view.Status, r.view.Outcome, r.view.UndoFile = RequestApproved, outcome, undoFile
+		r.view.Status, r.view.Outcome, r.view.UndoFile, r.view.Entry = RequestApproved, outcome, undoFile, entryID
 		return nil
 	})
 	s.count(view.Agent, func(c *store.AgentCounts) { c.Approved++ })
 	s.changed()
 	return v, err
+}
+
+// keepCommit keeps a reviewed write's row changes under id, so History
+// and the audit can undo it. History undoes a commit in one go, which
+// takes at most core.MaxRowChanges; a larger write is undone with its
+// script. It reports whether the commit was kept.
+func keepCommit(commits *store.Commits, log *slog.Logger, id string, at time.Time, c store.Connection, d *core.RowDiff) bool {
+	if commits == nil || d == nil || len(d.Changes) == 0 || len(d.Changes) > core.MaxRowChanges {
+		return false
+	}
+	err := commits.Add(store.Commit{
+		ID: id, At: at.UTC(), ConnectionID: c.ID, Connection: c.Name, Environment: c.Environment,
+		Object: d.Table, Changes: d.Changes,
+	})
+	if err != nil && !errors.Is(err, store.ErrCommitTooLarge) {
+		log.Error("keep commit for undo", "err", err)
+	}
+	return err == nil
 }
 
 // keepUndo writes the script that puts the rows a write changed back.

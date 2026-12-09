@@ -11,6 +11,8 @@ interface Props {
   onReview: (requestId: string) => void;
   /** Shows the policies, which say what needs approval. */
   onRules: () => void;
+  /** Shows the audit log. */
+  onAudit: () => void;
   onToast: (text: string) => void;
 }
 
@@ -75,7 +77,7 @@ const TOLD: Partial<Record<Notify, string>> = {
  * The Approvals page: what agents asked to change, waiting for you, and
  * what was decided today. Each request is approved in its full review.
  */
-export function ApprovalsView({ id, active, onReview, onRules, onToast }: Props) {
+export function ApprovalsView({ id, active, onReview, onRules, onAudit, onToast }: Props) {
   const settings = useSettings();
   const updateSettings = useUpdateSettings();
   const [data, setData] = useState<InboxData | null>(null);
@@ -167,6 +169,9 @@ export function ApprovalsView({ id, active, onReview, onRules, onToast }: Props)
           <option value={Notify.NotifyBanner}>Banner only</option>
           <option value={Notify.NotifyBadge}>Badge only</option>
         </select>
+        <button className="btn" onClick={onAudit} title="Every request and what ran, on any day">
+          Audit log
+        </button>
         <button className="btn" onClick={onRules} title="Policies say which writes need your approval">
           Approval rules
         </button>

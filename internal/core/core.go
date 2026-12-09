@@ -61,6 +61,8 @@ type QueryEnd struct {
 	// the table, and the changes as the database kept them.
 	Object  driver.Object
 	Applied []driver.RowChange
+	// BlockedBy is the policy that stopped the statement, when one did.
+	BlockedBy string
 }
 
 // SessionInfo describes an open session.
@@ -240,6 +242,8 @@ type query struct {
 	truncated bool
 	tag       string
 	err       string
+	// blockedBy is the policy that stopped it, when one did.
+	blockedBy string
 	code      string
 	lost      bool
 	elapsed   time.Duration
@@ -866,7 +870,10 @@ func (m *Manager) execute(ctx context.Context, q *query, sql string, args []any)
 	p := q.progress()
 	m.opts.OnProgress(p)
 	if q.typed != "" {
-		m.opts.OnQueryEnd(QueryEnd{SessionID: s.id, SQL: q.typed, Started: q.started, Progress: p})
+		q.mu.Lock()
+		blockedBy := q.blockedBy
+		q.mu.Unlock()
+		m.opts.OnQueryEnd(QueryEnd{SessionID: s.id, SQL: q.typed, Started: q.started, Progress: p, BlockedBy: blockedBy})
 	}
 	m.log.Info("query ended", "query", q.id, "state", p.State, "elapsedMs", p.ElapsedMs)
 }
@@ -882,6 +889,10 @@ func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) 
 		q.state, q.tag, q.elapsed = state, tag, time.Since(q.started)
 		if err != nil && state == StateFailed {
 			q.err = err.Error()
+			var pe *PolicyError
+			if errors.As(err, &pe) {
+				q.blockedBy = pe.Policy
+			}
 			q.code = errorCode(err)
 			q.lost = s.conn == nil || s.conn.IsClosed()
 		}

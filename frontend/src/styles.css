@@ -1513,7 +1513,8 @@ textarea {
   vertical-align: 1px;
   background: var(--muted);
 }
-.state-dot.failed {
+.state-dot.failed,
+.state-dot.blocked {
   background: var(--danger-fill);
 }
 .state-badge {
@@ -1525,7 +1526,8 @@ textarea {
   background: var(--ok-soft);
   color: var(--ok);
 }
-.state-badge.failed {
+.state-badge.failed,
+.state-badge.blocked {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -9036,4 +9038,89 @@ button.link.danger-link {
 .cli-fail,
 .cli-before {
   color: #ff9b91;
+}
+
+/* The audit log, laid out as Approvals. */
+.audit-period {
+  width: auto;
+}
+.audit-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.audit-search .input {
+  width: 240px;
+}
+.audit-table {
+  min-width: 780px;
+}
+.audit-row {
+  grid-template-columns: 96px 150px 120px minmax(240px, 1fr) 190px;
+}
+.audit-action {
+  font-size: 12px;
+}
+.audit-outcome {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  background: var(--hover);
+  color: var(--text);
+}
+.audit-outcome.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.audit-outcome.wait {
+  background: var(--selected);
+  color: var(--accent-dark);
+}
+.audit-outcome.bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.audit-outcome-text {
+  flex: none;
+  font-weight: 600;
+}
+.audit-outcome-text.ok {
+  color: var(--ok);
+}
+.audit-outcome-text.bad {
+  color: var(--danger);
+}
+.audit-outcome-text.wait {
+  color: var(--accent-dark);
+}
+.audit-undo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-tint);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.audit-undo > b {
+  color: var(--accent-dark);
+}
+.audit-undo.plain {
+  border-color: var(--border);
+  background: var(--chrome-2);
+}
+.audit-undo.plain > b {
+  color: inherit;
+}
+:root[data-theme="dark"] .audit-undo > b,
+:root[data-theme="dark"] .audit-outcome.wait,
+:root[data-theme="dark"] .audit-outcome-text.wait {
+  color: #8cc4ea;
 }

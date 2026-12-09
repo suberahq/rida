@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -92,6 +93,9 @@ func (r *historyRecorder) record(q core.QueryEnd) {
 		Error:        p.Error,
 		Write:        isWrite(p.Tag),
 	}
+	if q.BlockedBy != "" {
+		e.State, e.Policy = store.HistoryBlocked, q.BlockedBy
+	}
 	// A statement without a result counts the rows its tag says it changed.
 	if len(p.Columns) == 0 {
 		e.Rows = tagRows(p.Tag)
@@ -118,26 +122,49 @@ func (r *historyRecorder) record(q core.QueryEnd) {
 // recordRun keeps a statement run outside the query tabs, such as Ask
 // Rida's reads, in history under runBy.
 func (r *historyRecorder) recordRun(sessionID, runBy, sql string, started time.Time, rows int64, runErr error) {
+	r.add(sessionID, store.HistoryEntry{RunBy: runBy, SQL: sql, Rows: rows}, started, runErr)
+}
+
+// recordBlocked keeps a statement a policy stopped before it reached the
+// database, so the audit shows who tried what.
+func (r *historyRecorder) recordBlocked(sessionID, runBy, sql, policyName, reason string) {
+	r.add(sessionID, store.HistoryEntry{RunBy: runBy, SQL: sql, State: store.HistoryBlocked, Policy: policyName, Error: reason}, time.Now(), nil)
+}
+
+// add fills e in from the session's connection and keeps it, returning
+// its ID; "" when the session is not recorded. A done entry that changed
+// rows counts as a write.
+func (r *historyRecorder) add(sessionID string, e store.HistoryEntry, started time.Time, runErr error) string {
 	if r == nil || r.h == nil {
-		return
+		return ""
 	}
 	c, ok := r.connection(sessionID)
 	if !ok {
-		return
+		return ""
 	}
-	e := store.HistoryEntry{
-		ID: newHistoryID(), At: started.UTC(), ConnectionID: c.ID, Connection: c.Name, Environment: c.Environment,
-		RunBy: runBy, SQL: maskPasswords(sql), State: "done", Rows: rows,
-		ElapsedMs: float64(time.Since(started).Microseconds()) / 1000,
+	e.ID = cmp.Or(e.ID, newHistoryID())
+	e.At, e.ConnectionID, e.Connection, e.Environment = started.UTC(), c.ID, c.Name, c.Environment
+	e.SQL = maskPasswords(e.SQL)
+	e.ElapsedMs = float64(time.Since(started).Microseconds()) / 1000
+	if e.State == "" {
+		e.State = "done"
 	}
 	if runErr != nil {
 		e.State, e.Error = "failed", runErr.Error()
+		var pe *core.PolicyError
+		if errors.As(runErr, &pe) {
+			e.State, e.Policy = store.HistoryBlocked, pe.Policy
+		}
+	}
+	if !e.Write && e.State == "done" {
+		e.Write = isChange(e.SQL)
 	}
 	if err := r.h.Add(e); err != nil {
 		r.log.Error("save history", "err", err)
-		return
+		return ""
 	}
 	r.emit(e)
+	return e.ID
 }
 
 // recentSQL is the SQL of the connection's last statements typed by the
@@ -249,4 +276,15 @@ func newHistoryID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return "h" + hex.EncodeToString(b)
+}
+
+// isChange says whether sql changes data or schema, for a statement whose
+// tag is not known.
+func isChange(sql string) bool {
+	for _, st := range policy.Classify(sql) {
+		if st.Kind == policy.KindWrite || st.Kind == policy.KindSchema {
+			return true
+		}
+	}
+	return false
 }

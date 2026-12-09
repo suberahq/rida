@@ -118,7 +118,7 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
 
   // Who ran what is a column once there is more than one kind of runner.
   const byColumn = counts.runBy.size > 1;
-  const results = (["done", "failed", "cancelled"] as Result[]).filter(
+  const results = (["done", "failed", "blocked", "cancelled"] as Result[]).filter(
     (r) => r !== "cancelled" || counts.results.has(r),
   );
 

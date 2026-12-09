@@ -375,14 +375,27 @@ type QueryService struct {
 // Run starts sql and returns its query ID. Progress arrives as
 // "query:progress" events.
 func (s *QueryService) Run(sessionID, sql string) (string, error) {
-	return s.mgr.Run(sessionID, sql)
+	id, err := s.mgr.Run(sessionID, sql)
+	s.blocked(sessionID, sql, err)
+	return id, err
+}
+
+// blocked keeps a statement a policy stopped before it started in
+// history, as the audit shows it.
+func (s *QueryService) blocked(sessionID, sql string, err error) {
+	var pe *core.PolicyError
+	if errors.As(err, &pe) && !pe.Review {
+		s.history.recordBlocked(sessionID, "you", sql, pe.Policy, pe.Reason)
+	}
 }
 
 // RunParams starts sql like Run, sending each :name in it as a bound value:
 // values[name], or NULL when null. types[name], when set, is the type the
 // value is read as.
 func (s *QueryService) RunParams(sessionID, sql string, values map[string]*string, types map[string]string) (string, error) {
-	return s.mgr.RunParams(sessionID, sql, values, types)
+	id, err := s.mgr.RunParams(sessionID, sql, values, types)
+	s.blocked(sessionID, sql, err)
+	return id, err
 }
 
 // Gate checks a statement against the connection's policy before it
@@ -392,7 +405,11 @@ func (s *QueryService) RunParams(sessionID, sql string, values map[string]*strin
 func (s *QueryService) Gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string) (core.Gate, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	return s.mgr.Gate(ctx, sessionID, sql, values, types)
+	g, err := s.mgr.Gate(ctx, sessionID, sql, values, types)
+	if err == nil && g.Blocked != "" && !g.Review {
+		s.history.recordBlocked(sessionID, "you", sql, g.Policy, g.Blocked)
+	}
+	return g, err
 }
 
 // RunApproved starts a write that its dry run checked and you approved.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -28,7 +29,8 @@ type HistoryEntry struct {
 	// Browse marks rows read by opening a table rather than typed SQL.
 	Browse bool   `json:"browse"`
 	SQL    string `json:"sql"`
-	// State is done, failed or cancelled.
+	// State is done, failed, cancelled, or blocked for a statement a
+	// policy stopped before it reached the database.
 	State     string  `json:"state"`
 	Rows      int64   `json:"rows"`
 	ElapsedMs float64 `json:"elapsedMs"`
@@ -39,7 +41,14 @@ type HistoryEntry struct {
 	// Undoable is true for a commit of row changes Rida keeps, which
 	// History can undo (see Commits).
 	Undoable bool `json:"undoable"`
+	// Policy is the policy that blocked it, or approved it to run.
+	Policy string `json:"policy,omitempty"`
+	// Request is the approval request an agent's write ran from.
+	Request string `json:"request,omitempty"`
 }
+
+// HistoryBlocked is the State of a statement a policy stopped.
+const HistoryBlocked = "blocked"
 
 // MaxHistorySQL caps the SQL text kept per entry; a pasted script beyond it
 // is cut, with "…" at the end.
@@ -178,6 +187,26 @@ func (h *History) For(connectionID string) ([]HistoryEntry, error) {
 		return nil, err
 	}
 	return append([]HistoryEntry(nil), l.entries...), nil
+}
+
+// ConnectionIDs lists the connections with a history, saved or not any
+// more; "" stands for statements on no saved connection.
+func (h *History) ConnectionIDs() ([]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	files, err := filepath.Glob(filepath.Join(h.dir, "*.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(files))
+	for _, f := range files {
+		id := strings.TrimSuffix(filepath.Base(f), ".jsonl")
+		if id == noConnection {
+			id = ""
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // Clear deletes the connection's entries.

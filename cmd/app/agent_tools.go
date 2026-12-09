@@ -584,14 +584,13 @@ func (t *agentTools) proposeWriteID(ctx context.Context, a store.Agent, sql, rea
 		return "", "", err
 	}
 	runBy := a.Name + " (agent)"
-	started := time.Now()
 	g, diff, noDiff, err := t.svc.mgr.GateDiff(ctx, sid, sql)
 	if err != nil {
 		return "", "", err
 	}
 	if g.Blocked != "" {
 		t.svc.count(a.ID, func(c *store.AgentCounts) { c.Blocked++ })
-		t.svc.history.recordRun(sid, runBy, sql, started, 0, errors.New("blocked by policy "+g.Policy+": "+g.Blocked))
+		t.svc.history.recordBlocked(sid, runBy, sql, g.Policy, g.Blocked)
 		where := "It never reached the database."
 		if g.DryRun {
 			where = "Its dry run was rolled back; nothing changed."
@@ -645,6 +644,7 @@ func (t *agentTools) proposeSchemaID(ctx context.Context, a store.Agent, sql, re
 	}
 	if g.Blocked != "" && !g.Review {
 		t.svc.count(a.ID, func(c *store.AgentCounts) { c.Blocked++ })
+		t.svc.history.recordBlocked(sid, a.Name+" (agent)", sql, g.Policy, g.Blocked)
 		return "", "", toolError(fmt.Sprintf("Blocked by the policy %s: %s It never reached the database.", g.Policy, g.Blocked))
 	}
 	r := &agentRequest{view: WriteRequest{

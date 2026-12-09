@@ -225,6 +225,22 @@ func TestAgentsEndToEnd(t *testing.T) {
 	if v.Status != RequestApproved || count("cancelled") != "503" || v.UndoFile == "" || !strings.Contains(v.Outcome, "undo it with the script") {
 		t.Fatalf("approved %+v", v)
 	}
+	// The audit log shows the write once, with who asked and who approved,
+	// and the undo script since it is too large to undo from Rida.
+	log, err := newAuditService(h, svc.approvals, svc).List(AuditFilter{Show: AuditAgents})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audited []AuditEntry
+	for _, e := range log.Entries {
+		if e.Request == req.ID {
+			audited = append(audited, e)
+		}
+	}
+	if len(audited) != 1 || audited[0].ID != v.Entry || audited[0].Outcome != "Approved · committed" || audited[0].ProposedBy == "" ||
+		audited[0].ApprovedBy != "You, after the dry run" || audited[0].Rows != 503 || audited[0].Commit != "" || audited[0].UndoFile != v.UndoFile {
+		t.Fatalf("audited %+v", audited)
+	}
 	if text := <-done; !strings.Contains(text, "Approved") || !strings.Contains(text, "UPDATE 503") {
 		t.Fatalf("status: %s", text)
 	}

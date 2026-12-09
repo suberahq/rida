@@ -98,7 +98,7 @@ func TestCLIOnPostgres(t *testing.T) {
 		var out, errw bytes.Buffer
 		a := &cliApp{
 			in: strings.NewReader(stdin), out: &out, err: &errw, tty: tty,
-			dir: dir, conns: conns, history: history, recorder: rec, mgr: mgr, policies: policies,
+			dir: dir, conns: conns, history: history, approvals: store.NewApprovals(dir), recorder: rec, mgr: mgr, policies: policies,
 			saved: saved, secrets: secrets, undoDir: filepath.Join(dir, "undo"), socket: svc.socket,
 			getenv: func(string) string { return "" },
 		}
@@ -199,6 +199,21 @@ func TestCLIOnPostgres(t *testing.T) {
 	if code != exitDone || !strings.Contains(out, "committed: UPDATE 1") || !strings.Contains(out, "Undo script:") || count("pending") != "2" {
 		t.Fatalf("typed name %d:\n%s%s", code, out, errText)
 	}
+	// The write approved at the terminal is kept, so it can be undone from
+	// its entry in History and the audit log.
+	entries, _ := history.For(prod.ID)
+	last := entries[len(entries)-1]
+	if !last.Undoable || last.RunBy != cliRunBy+", approved at the terminal" || last.Policy != "production-default" {
+		t.Fatalf("entry %+v", last)
+	}
+	undoSID, _, err := (&cliApp{conns: conns, secrets: secrets, mgr: mgr, recorder: rec, getenv: func(string) string { return "" }}).connect(ctx, "shop-prod", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo, err := (&QueryService{mgr: mgr, history: rec}).UndoReview(ctx, undoSID, last.ID)
+	if err != nil || undo.Restore != 1 || undo.Table == "" {
+		t.Fatalf("undo %+v %v", undo, err)
+	}
 	// A schema change on production waits for review in the app.
 	if code, out, _ := run("", true, "apply", "shop-prod", "CREATE INDEX cli_orders_status ON cli_orders (status)"); code != exitWaiting || !strings.Contains(out, "hold") {
 		t.Fatalf("schema %d:\n%s", code, out)
@@ -218,9 +233,12 @@ func TestCLIOnPostgres(t *testing.T) {
 	}
 
 	// audit reads history, by whom.
-	code, out, _ = run("", false, "audit", "shop-prod", "--by", "you")
-	if code != exitDone || !strings.Contains(out, "you (command line), approved in Rida") || !strings.Contains(out, "you (command line)") {
+	code, out, _ = run("", false, "audit", "shop-prod", "--by", "you", "--writes")
+	if code != exitDone || strings.Count(out, "Approved · committed") != 2 || !strings.Contains(out, "You (command line)") {
 		t.Fatalf("audit %d:\n%s", code, out)
+	}
+	if code, out, _ := run("", false, "audit", "--blocked"); code != exitDone || !strings.Contains(out, "shop-staging") || !strings.Contains(out, "DELETE FROM cli_orders") || strings.Contains(out, "UPDATE") {
+		t.Fatalf("audit blocked %d:\n%s", code, out)
 	}
 	if code, out, _ := run("", false, "audit", "--by", "agents"); code != exitDone || strings.TrimSpace(out) != "" {
 		t.Fatalf("audit agents %d:\n%s", code, out)
