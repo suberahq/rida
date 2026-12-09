@@ -208,6 +208,7 @@ import {
 import type { Settings } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import {
   AgentsChanged,
+  SavedChanged,
   AgentsOpen,
   AgentsRequest,
   AppCloseBlocked,
@@ -1337,6 +1338,11 @@ function requestData(r: WriteRequest): WriteRequestData {
     triggers: r.triggers ?? [],
     diff: d ? { ...d, key: d.key ?? [], columns: d.columns ?? [], changes: d.changes ?? [] } : null,
   };
+}
+
+/** Hears that an agent saved a query or a board on the named connection. */
+export function onSavedChanged(l: (connection: string) => void): () => void {
+  return Events.On(SavedChanged, (ev) => l(ev.data as string));
 }
 
 /** Hears how many agents' requests wait for approval, each time agents change. */

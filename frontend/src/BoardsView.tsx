@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { UnassignedNotice } from "./Unassigned";
 import {
   api,
+  onSavedChanged,
   TileShow,
   TileSize,
   type BoardData,
@@ -127,6 +128,21 @@ export function BoardsView({ active, sessionId, connection, saved, onOpen, onAsk
     if (active && list === null) reloadList();
   }, [active]);
 
+  // An agent may make a board, or add tiles to the one shown. The board
+  // shown loads again unless you are editing it, which would lose your edits.
+  const [agentSaved, setAgentSaved] = useState(0);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  useEffect(
+    () =>
+      onSavedChanged(() => {
+        if (activeRef.current) void reloadList();
+        else setList(null);
+        if (!editingRef.current) setAgentSaved((n) => n + 1);
+      }),
+    [],
+  );
+
   useEffect(() => {
     runId.current++;
     setRuns({});
@@ -147,7 +163,7 @@ export function BoardsView({ active, sessionId, connection, saved, onOpen, onAsk
         setBoard(null);
         setError(String(e).replace(/^Error: /, ""));
       });
-  }, [path]);
+  }, [path, agentSaved]);
 
   const queries = useMemo(() => [...new Set((board?.tiles ?? []).map((t) => t.query))], [board?.tiles]);
   useEffect(() => {

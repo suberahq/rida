@@ -574,8 +574,15 @@ works. Nothing listens on the network.
 
 - **Tools:** `list_connections`, `list_tables` and `describe`, `sample`,
   `run_readonly` and `explain`, `propose_write`, `propose_schema_change`,
-  `request_status`, and your saved queries tagged `agent` that only read.
+  `request_status`, `list_saved_queries`, `save_query`, `create_board` and
+  `add_to_board`, and your saved queries tagged `agent` that only read.
   Each can be turned off per agent.
+- **Agents can keep queries and boards for you.** `save_query` saves a
+  query that only reads under the connection's saved queries, tagged with
+  the agent's ID; `create_board` and `add_to_board` lay saved queries out
+  as numbers, charts, lists and tables. They never run anything, never
+  replace a query or board you have, and an open window shows them at
+  once.
 - **Reads are read-only on the server,** with a 10 second limit and at most
   200 rows. Columns that look personal or secret, such as emails, phones,
   names and tokens, and those masked under Settings › AI, reach the agent

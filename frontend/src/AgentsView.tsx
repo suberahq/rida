@@ -69,6 +69,17 @@ const TOOLS: { key: keyof AgentTools; label: React.ReactNode; title: string }[] 
     label: <span className="m">propose_schema_change</span>,
     title: "Ask you to review a schema change in Review change",
   },
+  {
+    key: "organize",
+    label: (
+      <>
+        <span className="m">save_query</span>, <span className="m">create_board</span>{" "}
+        <span className="muted">queries that only read</span>
+      </>
+    ),
+    title:
+      "Save queries that only read, tagged with the agent's ID, and make boards of them. Nothing runs; existing queries are never replaced",
+  },
 ];
 
 /** "2 min ago", "Today 02:00", "8 Dec". */

@@ -89,9 +89,11 @@ type AgentService struct {
 	policies  *PolicyService
 	ai        *AIService
 	saved     *store.SavedQueries
-	notes     *store.NotesStore
-	undoDir   string
-	log       *slog.Logger
+	// boards keeps the boards agents make; nil makes none.
+	boards  *store.Boards
+	notes   *store.NotesStore
+	undoDir string
+	log     *slog.Logger
 	// emit sends an event to the window; nil sends none.
 	emit func(name string, data any)
 	// notify tells the system about a new request, when the window may

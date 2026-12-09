@@ -33,6 +33,10 @@ type AgentTools struct {
 	Saved bool `json:"saved"`
 	// SchemaChange: propose_schema_change.
 	SchemaChange bool `json:"schemaChange"`
+	// Organize: list_saved_queries, save_query, create_board and
+	// add_to_board, which keep queries that only read, and boards of
+	// them, for the user. They never touch the database.
+	Organize bool `json:"organize"`
 }
 
 // Agent is a program that uses Rida's tools over MCP, with an identity of
@@ -61,7 +65,7 @@ func (a Agent) Expired(now time.Time) bool { return !a.Expires.IsZero() && now.A
 
 // DefaultAgentTools are what a new agent may call: everything that reads,
 // and proposing writes.
-var DefaultAgentTools = AgentTools{Schema: true, Sample: true, Read: true, Write: true, Saved: true}
+var DefaultAgentTools = AgentTools{Schema: true, Sample: true, Read: true, Write: true, Saved: true, Organize: true}
 
 var agentIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 

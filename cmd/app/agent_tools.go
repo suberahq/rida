@@ -22,7 +22,9 @@ const agentInstructions = `Rida is the user's database client. Through it you ma
 
 Call list_connections first, then name a connection in every call. Read the schema with list_tables and describe before writing SQL. run_readonly runs one statement that only reads, in a read-only transaction with a 10 second limit, and returns at most 200 rows. Columns that look personal or secret (emails, phones, names, tokens) and those the user masks come back masked.
 
-You cannot change data or schema yourself. propose_write dry-runs one INSERT, UPDATE or DELETE in a transaction that is rolled back and asks the user to approve it in Rida; propose_schema_change asks them to review a schema change. Both return a request ID: call request_status with it to learn whether it ran, and if it says the user asked a question, answer with reply_to_user. Never say a change was made until request_status says it was approved. Row values of a dry run stay in Rida and are not sent to you.`
+You cannot change data or schema yourself. propose_write dry-runs one INSERT, UPDATE or DELETE in a transaction that is rolled back and asks the user to approve it in Rida; propose_schema_change asks them to review a schema change. Both return a request ID: call request_status with it to learn whether it ran, and if it says the user asked a question, answer with reply_to_user. Never say a change was made until request_status says it was approved. Row values of a dry run stay in Rida and are not sent to you.
+
+To keep a query for the user, save_query saves one that only reads under the connection's saved queries; create_board and add_to_board show saved queries as numbers, charts, lists and tables on a board. Check list_saved_queries first, so you reuse what is there. These save files only; they run nothing.`
 
 // maxSampleRows is the most rows sample returns.
 const maxSampleRows = 20
@@ -184,6 +186,9 @@ func (t *agentTools) Tools() []mcp.Tool {
 				InputSchema: obj(map[string]any{"request_id": textArg("The request the question is about"), "answer": textArg("Your answer, in a few sentences")}, "request_id", "answer"),
 				Annotations: read})
 	}
+	if a.Tools.Organize {
+		tools = append(tools, organizeTools()...)
+	}
 	conns, _ := t.connections(a)
 	for _, st := range t.savedTools(a, conns) {
 		tools = append(tools, st.tool)
@@ -266,6 +271,17 @@ func (t *agentTools) call(ctx context.Context, name string, raw json.RawMessage)
 		return "", store.Connection{}, toolError(fmt.Sprintf("%s may not use a connection called %q; list_connections lists those it may.", a.Name, want))
 	}
 	runBy := a.Name + " (agent)"
+
+	if isOrganizeTool(name) {
+		if err := allowed(a.Tools.Organize); err != nil {
+			return "", err
+		}
+		c, err := agentConnection(conns, in.Connection, a)
+		if err != nil {
+			return "", err
+		}
+		return t.organize(a, name, c, raw)
+	}
 
 	switch name {
 	case "list_connections":
@@ -456,6 +472,20 @@ func (t *agentTools) call(ctx context.Context, name string, raw json.RawMessage)
 		return t.result(cols, rows, truncated, ""), nil
 	}
 	return "", toolError("Rida has no tool called " + name + " for this agent.")
+}
+
+// agentConnection is the connection named want among conns, which the agent may use.
+func agentConnection(conns []store.Connection, want string, a store.Agent) (store.Connection, error) {
+	want = strings.TrimSpace(want)
+	for _, c := range conns {
+		if strings.EqualFold(c.Name, want) {
+			return c, nil
+		}
+	}
+	if want == "" {
+		return store.Connection{}, toolError("Name a connection; list_connections lists them.")
+	}
+	return store.Connection{}, toolError(fmt.Sprintf("%s may not use a connection called %q; list_connections lists those it may.", a.Name, want))
 }
 
 // agentPolicy is the policy an agent's session on c follows.

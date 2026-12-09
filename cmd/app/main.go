@@ -32,6 +32,7 @@ func init() {
 	application.RegisterEvent[int](EventAgents)
 	application.RegisterEvent[WriteRequest](EventAgentRequest)
 	application.RegisterEvent[string](EventAgentOpen)
+	application.RegisterEvent[string](EventSavedChanged)
 }
 
 // EventFullscreen tells the page the window went full screen (true) or
@@ -169,7 +170,7 @@ func main() {
 	}
 	agents := &AgentService{
 		agents: store.NewAgents(dir), activity: store.NewAgentActivity(dir), approvals: store.NewApprovals(dir), conns: conns, secrets: store.Keychain{},
-		mgr: mgr, history: recorder, policies: policies, ai: aiSettings, saved: saved, notes: notes, undoDir: undoDir,
+		mgr: mgr, history: recorder, policies: policies, ai: aiSettings, saved: saved, boards: boards, notes: notes, undoDir: undoDir,
 		log: log, emit: func(name string, data any) { app.Event.Emit(name, data) },
 		socket: MCPSocket(dir), command: command, masker: newMasker(),
 	}

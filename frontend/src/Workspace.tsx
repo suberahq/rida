@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   api,
+  onSavedChanged,
   onAgentOpen,
   onAgentRequest,
   onAgents,
@@ -228,6 +229,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   useEffect(() => {
     reloadSaved();
   }, [reloadSaved, session.id]);
+  // An agent may save a query while the window is open.
+  useEffect(() => onSavedChanged(() => void reloadSaved()), [reloadSaved]);
 
   useEffect(() => {
     if (!toast) return;
