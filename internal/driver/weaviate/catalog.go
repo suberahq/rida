@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -243,9 +245,52 @@ func (c *wvConn) schema(ctx context.Context, fresh bool) (map[string]class, erro
 	return out, nil
 }
 
+// tenantSep joins a collection with tenants to one of them, in the name
+// of the table that reads it: Note/acme. Neither collection nor tenant
+// names may hold it.
+const tenantSep = "/"
+
+// splitName reads a table's name as its collection and tenant; tenant is
+// "" for a collection without tenants.
+func splitName(name string) (collection, tenant string) {
+	collection, tenant, _ = strings.Cut(name, tenantSep)
+	return collection, tenant
+}
+
+// maxTenants is as many of a collection's tenants as are listed.
+const maxTenants = 500
+
+// tenants lists the tenants of a collection that can be read, sorted:
+// cold and offloaded ones answer nothing until they are made active.
+func (c *wvConn) tenants(ctx context.Context, collection string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	var resp []struct {
+		Name   string `json:"name"`
+		Status string `json:"activityStatus"`
+	}
+	if err := c.ep.do(ctx, http.MethodGet, "/v1/schema/"+url.PathEscape(collection)+"/tenants", nil, &resp); err != nil {
+		return nil, c.fail(ctx, err)
+	}
+	var out []string
+	for _, t := range resp {
+		switch t.Status {
+		case "", "HOT", "ACTIVE":
+			out = append(out, t.Name)
+		}
+	}
+	sort.Strings(out)
+	if len(out) > maxTenants {
+		out = out[:maxTenants]
+	}
+	return out, nil
+}
+
 // class is one collection, reading the schema again when it is not known,
-// as when it was made since.
+// as when it was made since. A table's name with a tenant names its
+// collection.
 func (c *wvConn) class(ctx context.Context, name string) (class, error) {
+	name, _ = splitName(name)
 	if name == "" {
 		return class{}, errors.New("the query reads no collection")
 	}
@@ -265,15 +310,27 @@ func (c *wvConn) class(ctx context.Context, name string) (class, error) {
 	return class{}, fmt.Errorf("there is no collection %s", name)
 }
 
-// Objects lists the collections, with their object counts.
+// Objects lists the collections, with their object counts. A collection
+// with tenants is a table for each tenant that can be read, as Note/acme,
+// since Weaviate reads one tenant at a time.
 func (c *wvConn) Objects(ctx context.Context) ([]driver.Object, error) {
 	classes, err := c.schema(ctx, true)
 	if err != nil {
 		return nil, err
 	}
 	names := make([]string, 0, len(classes))
-	for n := range classes {
-		names = append(names, n)
+	for n, cl := range classes {
+		if !cl.MultiTenancyConfig.Enabled {
+			names = append(names, n)
+			continue
+		}
+		ts, err := c.tenants(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range ts {
+			names = append(names, n+tenantSep+t)
+		}
 	}
 	sort.Strings(names)
 	counts := c.counts(ctx, names)
@@ -284,17 +341,24 @@ func (c *wvConn) Objects(ctx context.Context) ([]driver.Object, error) {
 	return out, nil
 }
 
-// counts counts each collection's objects in one query; -1 where it
-// cannot, as for a collection with tenants.
+// counts counts each table's objects in one query, a tenant's by an
+// alias; -1 where it cannot.
 func (c *wvConn) counts(ctx context.Context, names []string) map[string]int64 {
 	out := make(map[string]int64, len(names))
 	c.mu.Lock()
 	classes := c.classes
 	c.mu.Unlock()
 	var b strings.Builder
-	for _, n := range names {
+	alias := map[string]string{}
+	for i, n := range names {
 		out[n] = -1
-		if !classes[n].MultiTenancyConfig.Enabled {
+		coll, tenant := splitName(n)
+		switch {
+		case tenant != "":
+			a := "t" + strconv.Itoa(i)
+			alias[a] = n
+			b.WriteString(a + ": " + coll + "(tenant: " + quote(tenant) + ") { meta { count } } ")
+		case !classes[n].MultiTenancyConfig.Enabled:
 			b.WriteString(n + " { meta { count } } ")
 		}
 	}
@@ -316,6 +380,9 @@ func (c *wvConn) counts(ctx context.Context, names []string) map[string]int64 {
 		return out
 	}
 	for n, r := range resp.Data.Aggregate {
+		if a, ok := alias[n]; ok {
+			n = a
+		}
 		if len(r) == 1 {
 			if v, err := r[0].Meta.Count.Int64(); err == nil {
 				out[n] = v
@@ -337,15 +404,31 @@ func (c *wvConn) Columns(ctx context.Context, o driver.Object) ([]driver.TableCo
 	if err != nil {
 		return nil, err
 	}
+	_, tenant := splitName(o.Name)
 	out := []driver.TableColumn{{Name: "_id", Type: "uuid", NotNull: true, PrimaryKey: true}}
 	for _, p := range cl.Properties {
 		col := driver.TableColumn{Name: p.Name, Type: p.typeName()}
 		if p.isRef() && len(p.DataType) == 1 {
-			col.References = &driver.ColumnRef{Schema: Collections, Table: p.DataType[0], Column: "_id"}
+			if t, ok := c.refTable(ctx, p.DataType[0], tenant); ok {
+				col.References = &driver.ColumnRef{Schema: Collections, Table: t, Column: "_id"}
+			}
 		}
 		out = append(out, col)
 	}
 	return out, nil
+}
+
+// refTable is the table a reference to collection reads, from a table of
+// tenant: a collection with tenants is read in the same tenant.
+func (c *wvConn) refTable(ctx context.Context, collection, tenant string) (string, bool) {
+	cl, err := c.class(ctx, collection)
+	if err != nil || !cl.MultiTenancyConfig.Enabled {
+		return collection, true
+	}
+	if tenant == "" {
+		return "", false
+	}
+	return collection + tenantSep + tenant, true
 }
 
 // References lists the references in any collection to o.
@@ -354,15 +437,24 @@ func (c *wvConn) References(ctx context.Context, o driver.Object) ([]driver.Refe
 	if err != nil {
 		return nil, err
 	}
+	target, tenant := splitName(o.Name)
 	out := []driver.Reference{}
 	for _, cl := range classes {
+		table := cl.Name
+		if cl.MultiTenancyConfig.Enabled {
+			// Only the same tenant's objects can point here.
+			if tenant == "" {
+				continue
+			}
+			table += tenantSep + tenant
+		}
 		for _, p := range cl.Properties {
 			if !p.isRef() {
 				continue
 			}
 			for _, t := range p.DataType {
-				if t == o.Name {
-					out = append(out, driver.Reference{Schema: Collections, Table: cl.Name, Name: p.Name, Columns: []string{p.Name}, RefColumns: []string{"_id"}})
+				if t == target {
+					out = append(out, driver.Reference{Schema: Collections, Table: table, Name: p.Name, Columns: []string{p.Name}, RefColumns: []string{"_id"}})
 				}
 			}
 		}
@@ -390,8 +482,17 @@ func (c *wvConn) Schema(ctx context.Context, schema string) (driver.SchemaInfo, 
 	c.mu.Lock()
 	classes := c.classes
 	c.mu.Unlock()
+	// A collection with tenants is described once, by its first tenant's
+	// table, with the objects of all of them.
+	seen := map[string]int{}
 	for _, o := range objs {
-		cl := classes[o.Name]
+		name, _ := splitName(o.Name)
+		if i, ok := seen[name]; ok {
+			info.Tables[i].Stats.LiveRows += max(o.RowEstimate, 0)
+			continue
+		}
+		seen[name] = len(info.Tables)
+		cl := classes[name]
 		cols, err := c.Columns(ctx, o)
 		if err != nil {
 			return info, err
@@ -500,9 +601,17 @@ func (c *wvConn) CountRows(ctx context.Context, sels []driver.Select, max int64)
 		if err != nil {
 			return nil, err
 		}
-		q := "{ Aggregate { " + sel.Name
+		coll, tenant := splitName(sel.Name)
+		var parts []string
+		if tenant != "" {
+			parts = append(parts, "tenant: "+quote(tenant))
+		}
 		if where != "" {
-			q += "(" + where + ")"
+			parts = append(parts, where)
+		}
+		q := "{ Aggregate { " + coll
+		if len(parts) > 0 {
+			q += "(" + strings.Join(parts, ", ") + ")"
 		}
 		q += " { meta { count } } } }"
 		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)

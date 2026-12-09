@@ -1,14 +1,40 @@
 #!/bin/sh
-# Seeds the local Weaviate with authors and articles, once. Development
-# only: run by `make db-weaviate-up` in a container with curl.
+# Seeds the local Weaviate with authors and articles, and notes kept per
+# tenant, once. Development only: run by `make db-weaviate-up` in a
+# container with curl.
 set -e
 W=${WEAVIATE:-http://weaviate:8080}
 auth="Authorization: Bearer rida"
+post() { curl -sf -H "$auth" -H 'Content-Type: application/json' -X POST "$W$1" -d @- > /dev/null; }
+
+# Notes, in a collection with tenants: acme and globex are active,
+# initech is cold and cannot be read.
+if ! curl -sf -H "$auth" "$W/v1/schema/Note" > /dev/null; then
+  post /v1/schema <<'JSON'
+{"class": "Note", "description": "Notes, kept apart per customer", "vectorizer": "none",
+ "multiTenancyConfig": {"enabled": true},
+ "properties": [
+  {"name": "text", "dataType": ["text"]},
+  {"name": "pinned", "dataType": ["boolean"]}]}
+JSON
+  post /v1/schema/Note/tenants <<'JSON'
+[{"name": "acme"}, {"name": "globex"}, {"name": "initech", "activityStatus": "COLD"}]
+JSON
+  awk 'BEGIN {
+    printf "{\"objects\": ["
+    for (i = 1; i <= 30; i++) {
+      tenant = (i <= 20 ? "acme" : "globex")
+      printf "%s{\"class\": \"Note\", \"tenant\": \"%s\", \"id\": \"00000000-0000-4000-8000-b%011d\", \"properties\": {\"text\": \"Note %d for %s\", \"pinned\": %s}, \"vector\": [%f, %f]}", (i > 1 ? "," : ""), tenant, i, i, tenant, (i % 4 == 0 ? "true" : "false"), sin(i), cos(i)
+    }
+    printf "]}"
+  }' | post /v1/batch/objects
+  echo "seeded notes"
+fi
+
 if curl -sf -H "$auth" "$W/v1/schema/Article" > /dev/null; then
   echo "already seeded"
   exit 0
 fi
-post() { curl -sf -H "$auth" -H 'Content-Type: application/json' -X POST "$W$1" -d @- > /dev/null; }
 
 post /v1/schema <<'JSON'
 {"class": "Author", "description": "People who write articles", "vectorizer": "none",

@@ -271,7 +271,10 @@ Filters and sorting in the grid become Weaviate's own `where` and `sort`,
 each value written as its property's type. **Structure** shows the vector
 index, its distance and vectorizer, and which properties can be filtered,
 searched by keyword or compared as ranges; **Schema** shows each
-collection's definition.
+collection's definition. Weaviate reads a collection with multi-tenancy
+one tenant at a time, so each active tenant is its own table, such as
+`Note/acme`; cold and offloaded tenants are left out until they are
+active.
 
 Statements are GraphQL queries:
 
@@ -1139,8 +1142,8 @@ The design covers more than is built. Planned next:
   and Explain on ClickHouse and SQL Server.
 - **More of MongoDB:** editing documents in the grid, Explain, and
   Health and Activity.
-- **More of Weaviate:** adding and changing objects, collections with
-  tenants, and searching by meaning from the grid.
+- **More of Weaviate:** adding and changing objects, and searching by
+  meaning from the grid.
 
 ## Contributing
 

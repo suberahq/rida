@@ -201,7 +201,9 @@ func TestCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(objs) != 2 || objs[0].Name != "Article" || objs[0].RowEstimate != 300 || objs[1].RowEstimate != 5 || objs[0].Schema != Collections {
+	// Note has tenants: acme and globex, and initech, which is cold.
+	if len(objs) != 4 || objs[0].Name != "Article" || objs[0].RowEstimate != 300 || objs[1].RowEstimate != 5 || objs[0].Schema != Collections ||
+		objs[2].Name != "Note/acme" || objs[2].RowEstimate != 20 || objs[3].Name != "Note/globex" || objs[3].RowEstimate != 10 {
 		t.Fatalf("objects %+v", objs)
 	}
 	cols, err := c.Columns(ctx, objs[0])
@@ -219,7 +221,8 @@ func TestCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(info.Tables) != 2 || len(info.ForeignKeys) != 1 || !strings.Contains(info.Tables[0].DDL, `"class": "Article"`) {
+	if len(info.Tables) != 3 || len(info.ForeignKeys) != 1 || !strings.Contains(info.Tables[0].DDL, `"class": "Article"`) ||
+		info.Tables[2].Stats.LiveRows != 30 {
 		t.Errorf("schema %+v", info)
 	}
 	ts, err := c.Structure(ctx, objs[0])
@@ -262,5 +265,46 @@ func TestLogin(t *testing.T) {
 	time.Sleep(time.Millisecond)
 	if _, err := (wvDriver{}).Open(ctx, config()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// TestTenants reads a collection with tenants one tenant at a time.
+func TestTenants(t *testing.T) {
+	c := open(t)
+	ctx := context.Background()
+	note := driver.Object{Schema: Collections, Name: "Note/globex", Kind: driver.KindTable}
+	cols, err := c.Columns(ctx, note)
+	if err != nil || len(cols) != 3 || cols[1].Name != "text" {
+		t.Fatalf("columns %+v %v", cols, err)
+	}
+	q, args, err := dialect{}.SelectRows(driver.Select{Name: "Note/globex", Limit: 50, OrderBy: []string{"text"},
+		Filters: []driver.Filter{{Column: "pinned", Op: driver.OpEq, Value: "true"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.Query(ctx, q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for st.Next() {
+		for i, col := range st.Columns() {
+			if col.Name == "text" {
+				texts = append(texts, string(st.Row()[i]))
+			}
+		}
+	}
+	if !slices.Equal(texts, []string{"Note 24 for globex", "Note 28 for globex"}) {
+		t.Errorf("rows %v", texts)
+	}
+	counts, err := c.CountRows(ctx, []driver.Select{{Name: "Note/acme"}, {Name: "Note/acme", Filters: []driver.Filter{{Column: "pinned", Op: driver.OpEq, Value: "true"}}}}, 1000)
+	if err != nil || !slices.Equal(counts, []int64{20, 5}) {
+		t.Errorf("counts %v %v", counts, err)
+	}
+	if ts, err := c.Structure(ctx, note); err != nil || ts.RowEstimate != 10 {
+		t.Errorf("structure %+v %v", ts, err)
+	}
+	if _, err := c.Query(ctx, "{ Get { Note(limit: 1) { text } } }"); err == nil || !strings.Contains(err.Error(), `Note(tenant: "…"`) {
+		t.Errorf("no tenant: %v", err)
 	}
 }

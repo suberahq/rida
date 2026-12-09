@@ -41,7 +41,11 @@ func (dialect) SelectRows(sel driver.Select) (string, []any, error) {
 	if limit <= 0 || limit > maxResults {
 		limit = maxResults
 	}
+	coll, tenant := splitName(sel.Name)
 	parts := []string{"limit: " + strconv.Itoa(limit)}
+	if tenant != "" {
+		parts = append([]string{"tenant: " + quote(tenant)}, parts...)
+	}
 	if where != "" {
 		parts = append(parts, where)
 	}
@@ -70,7 +74,7 @@ func (dialect) SelectRows(sel driver.Select) (string, []any, error) {
 	if len(keys) > 0 {
 		parts = append(parts, "sort: ["+strings.Join(keys, ", ")+"]")
 	}
-	q := "{ Get { " + sel.Name + "(" + strings.Join(parts, ", ") + ") { " + selectMarker + "(" + strings.Join(sel.Columns, " ") + ") } } }"
+	q := "{ Get { " + coll + "(" + strings.Join(parts, ", ") + ") { " + selectMarker + "(" + strings.Join(sel.Columns, " ") + ") } } }"
 	return q, args, nil
 }
 

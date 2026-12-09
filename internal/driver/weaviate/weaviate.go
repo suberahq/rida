@@ -61,7 +61,9 @@ func (wvDriver) Info() driver.Info {
 		QueryNote: "Weaviate has no SQL: statements are GraphQL queries, which only read, such as " +
 			"{ Get { Article(limit: 10, where: {path: [\"words\"], operator: GreaterThan, valueInt: 1000}) { title words _additional { id } } } } " +
 			"or { Aggregate { Article { meta { count } } } }. Wherever these instructions say SQL, SELECT or LIMIT, use GraphQL's Get, Aggregate and limit. " +
-			"Collections are the tables; filters need the value key of the property's type: valueText, valueInt, valueNumber, valueBoolean or valueDate.",
+			"Collections are the tables; filters need the value key of the property's type: valueText, valueInt, valueNumber, valueBoolean or valueDate. " +
+			"A collection with tenants is a table for each tenant, named collection/tenant, such as Note/acme; read it with the tenant argument: " +
+			"{ Get { Note(tenant: \"acme\", limit: 10) { text } } }.",
 		NoDatabase:    true,
 		NoUser:        true,
 		PasswordLabel: "API key",
@@ -269,10 +271,15 @@ func (c *wvConn) Query(ctx context.Context, query string, args ...any) (driver.R
 	if err := c.ep.do(ctx, http.MethodPost, "/v1/graphql", map[string]string{"query": doc}, &resp); err != nil {
 		return nil, c.fail(ctx, err)
 	}
-	if len(resp.Errors) > 0 {
-		return nil, errors.New(resp.Errors[0].Message)
-	}
 	sel := firstSelection(doc)
+	if len(resp.Errors) > 0 {
+		msg := resp.Errors[0].Message
+		if strings.Contains(msg, "multi-tenancy enabled, but request was without tenant") {
+			msg += fmt.Sprintf(". Name a tenant, as in { Get { %s(tenant: \"…\", limit: 10) { … } } }; Rida lists each tenant as a table, such as %s%s….",
+				or(sel.class, "Collection"), or(sel.class, "Collection"), tenantSep)
+		}
+		return nil, errors.New(msg)
+	}
 	raw := pick(resp.Data, &sel)
 	var objs []map[string]any
 	if len(raw) > 0 && string(raw) != "null" {
