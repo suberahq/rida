@@ -158,6 +158,8 @@ func main() {
 	notes := store.NewNotes(notesDir, notesShown)
 	termUses := store.NewTermUses(dir)
 	ask.notes, ask.uses = notes, termUses
+	chats := store.NewChats(dir, store.MaxChats)
+	ask.kept = chats
 	bench := newBenchService(mgr, func() { app.Quit() })
 	imports := &ImportService{mgr: mgr, history: recorder}
 	backups := &BackupService{
@@ -212,7 +214,7 @@ func main() {
 		Description: "AI-native database client",
 		Services: []application.Service{
 			application.NewService(&ConnectionService{
-				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder, saved: saved, boards: boards,
+				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder, saved: saved, boards: boards, chats: chats,
 				migrationsDir: migrationsDir, backupsDir: backupsDir, notes: notes, policies: policyStore, undoDir: undoDir,
 				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
 			}),

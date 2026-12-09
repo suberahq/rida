@@ -188,6 +188,8 @@ type chat struct {
 	notes     store.Notes
 	notesText string
 	connID    string
+	// started is when the chat began, as it is kept.
+	started time.Time
 	// env is the connection's environment, in words.
 	env string
 }
@@ -208,7 +210,9 @@ type AskService struct {
 	uses    *store.TermUses
 	// policies say what the connection's policy does with a proposal;
 	// nil says nothing.
-	policies  *PolicyService
+	policies *PolicyService
+	// kept keeps chats to carry on later; nil keeps none.
+	kept      *store.Chats
 	mu        sync.Mutex
 	chats     map[string]*chat
 	lastSent  *SentRequest
@@ -261,7 +265,7 @@ func (s *AskService) newChat(sessionID string) (*chat, error) {
 		return nil, err
 	}
 	c := &chat{
-		client: client, provider: p,
+		client: client, provider: p, started: time.Now().UTC(),
 		rows:    local || settings.Context.RowsToCloud,
 		masks:   maskRules(settings),
 		keys:    settings.Context.Keys,
@@ -275,6 +279,9 @@ func (s *AskService) newChat(sessionID string) (*chat, error) {
 		env = string(conn.Environment)
 	}
 	c.env = env
+	if known {
+		c.connID = conn.ID
+	}
 	c.engine = engineLabel(conn.Driver)
 	c.note = engineNote(conn.Driver)
 	c.system = systemPrompt(env, c.engine) + c.note
@@ -283,7 +290,6 @@ func (s *AskService) newChat(sessionID string) (*chat, error) {
 		if n, err := s.notes.Load(conn.Name); err == nil {
 			c.notes = n.Reviewed()
 			c.notesText = notesText(c.notes)
-			c.connID = conn.ID
 			if c.notesText != "" {
 				c.system += "\n\nThe team's semantic notes on this database:\n\n" + c.notesText
 			}
@@ -520,6 +526,7 @@ func (s *AskService) work(ctx context.Context, c *chat) {
 		state := c.state
 		s.mu.Unlock()
 		s.emit(cloneState(state))
+		s.keep(c)
 	}()
 	tools := askTools()
 	for step := 0; step < maxSteps; step++ {
@@ -871,6 +878,7 @@ func (s *AskService) SaveDraft(chatID string, item int) (store.SavedQuery, error
 		return q, err
 	}
 	s.update(c, item, func(it *ChatItem) { it.Draft.SavedPath = q.Path })
+	s.keep(c)
 	return q, nil
 }
 

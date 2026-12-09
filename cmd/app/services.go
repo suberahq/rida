@@ -31,6 +31,9 @@ type ConnectionService struct {
 	// saved and boards follow a connection's new name; nil skips them.
 	saved  *store.SavedQueries
 	boards *store.Boards
+	// chats are Ask Rida's kept chats, which go with their connection;
+	// nil keeps none.
+	chats *store.Chats
 	// migrationsDir and backupsDir hold a folder per connection, which
 	// follows its new name; empty skips them.
 	migrationsDir string
@@ -400,6 +403,11 @@ func (s *ConnectionService) Delete(id string) (DeleteResult, error) {
 		return DeleteResult{}, err
 	}
 	var res DeleteResult
+	if s.chats != nil {
+		// The connection is gone either way; chats left behind are
+		// read by no one.
+		_ = s.chats.DeleteConnection(id)
+	}
 	c := store.Connection{ID: id}
 	for _, key := range []string{c.SecretKey(), c.SSHSecretKey()} {
 		if err := s.secrets.Delete(key); err != nil && !errors.Is(err, store.ErrSecretNotFound) && res.KeychainError == "" {

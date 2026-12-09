@@ -191,5 +191,6 @@ func (s *AskService) CreateBoard(chatID string, item int) (store.Board, error) {
 		return b, err
 	}
 	s.update(c, item, func(it *ChatItem) { it.Board.Path = b.Path })
+	s.keep(c)
 	return b, nil
 }

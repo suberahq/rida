@@ -4910,6 +4910,62 @@ textarea.re-input {
 .ask-body > * {
   flex-shrink: 0;
 }
+.ask-body[hidden] {
+  display: none;
+}
+/* Kept chats, listed in place of the chat. */
+.ask-kept {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 8px;
+}
+.ask-kept p {
+  margin: 8px 6px;
+  line-height: 1.5;
+}
+.ask-kept ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ask-kept li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+.ask-kept li:hover {
+  background: var(--hover);
+}
+.ask-kept li.on {
+  background: var(--selected);
+}
+.ask-kept-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  text-align: left;
+  border-radius: 6px;
+}
+.ask-kept-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.ask-kept-open .muted {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ask-body .state-panel {
   flex: 1;
 }

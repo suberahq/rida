@@ -5,12 +5,14 @@ import {
   AskStepState,
   ChatItemKind,
   onAskChat,
+  type ChatInfoData,
   type ChatItemData,
   type ChatStateData,
   type SentRequestData,
 } from "./api";
 import { AddToBoard } from "./BoardsView";
 import { BarList, chartData, ColumnChart, formatNumber, LineChart, pointsOf, shapeOf, toNumber } from "./Charts";
+import { ago } from "./HealthView";
 import { SqlCode } from "./SqlCode";
 import { StatePanel } from "./States";
 
@@ -52,18 +54,22 @@ export function AskPanel({
   const [text, setText] = useState("");
   const [dismissed, setDismissed] = useState<Set<number>>(new Set());
   const [sent, setSent] = useState<SentRequestData | null | undefined>(undefined);
+  // The kept chats, while the list of them is shown in place of the chat.
+  const [kept, setKept] = useState<ChatInfoData[] | null>(null);
   const chatId = useRef("");
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
-  async function start() {
-    if (chatId.current) api.ask.end(chatId.current).catch(() => {});
+  /** Starts a new chat, or carries on the kept chat id. */
+  async function start(id = "") {
+    if (chatId.current && chatId.current !== id) api.ask.end(chatId.current).catch(() => {});
     chatId.current = "";
     setChat(null);
+    setKept(null);
     setError("");
     setDismissed(new Set());
     try {
-      const c = await api.ask.start(sessionId);
+      const c = id ? await api.ask.open(sessionId, id) : await api.ask.start(sessionId);
       chatId.current = c.id;
       setChat(c);
       input.current?.focus();
@@ -72,9 +78,36 @@ export function AskPanel({
     }
   }
 
+  /** Carries on the latest kept chat, or starts one. */
+  async function resume() {
+    const list = await api.ask.chats(sessionId).catch(() => []);
+    await start(list[0]?.id ?? "");
+  }
+
+  async function showKept() {
+    try {
+      setKept(await api.ask.chats(sessionId));
+    } catch (e) {
+      onToast(String(e));
+    }
+  }
+
+  async function forget(id: string) {
+    try {
+      await api.ask.deleteChat(sessionId, id);
+      setKept((list) => (list ?? []).filter((c) => c.id !== id));
+      if (id === chatId.current) {
+        chatId.current = "";
+        setChat(null);
+      }
+    } catch (e) {
+      onToast(String(e));
+    }
+  }
+
   useEffect(() => {
     const off = onAskChat((c) => c.id === chatId.current && setChat(c));
-    start();
+    resume();
     return () => {
       off();
       if (chatId.current) api.ask.end(chatId.current).catch(() => {});
@@ -156,7 +189,15 @@ export function AskPanel({
           </span>
         )}
         <div className="spacer" />
-        <button className="btn" onClick={start} disabled={!chat && !error}>
+        <button
+          className="btn"
+          aria-pressed={kept !== null}
+          onClick={() => (kept ? setKept(null) : showKept())}
+          title="Chats kept for this connection"
+        >
+          Chats
+        </button>
+        <button className="btn" onClick={() => start()} disabled={!chat && !error && kept === null}>
           New chat
         </button>
         <button className="icon-btn" aria-label="Close Ask Rida" title="Close" onClick={onClose}>
@@ -164,7 +205,39 @@ export function AskPanel({
         </button>
       </div>
 
-      <div className="ask-body" ref={body} aria-live="polite">
+      {kept !== null && (
+        <div className="ask-kept" aria-label="Kept chats">
+          {kept.length === 0 ? (
+            <p className="muted">
+              No chats kept yet. Each chat on this connection is kept once you ask something, without the rows it read.
+            </p>
+          ) : (
+            <ul>
+              {kept.map((k) => (
+                <li key={k.id} className={k.id === chat?.id ? "on" : undefined}>
+                  <button className="ask-kept-open" onClick={() => (k.id === chat?.id ? setKept(null) : start(k.id))}>
+                    <span className="ask-kept-title">{k.title}</span>
+                    <span className="muted">
+                      {ago(k.updated, Date.now())} · {k.provider}
+                      {k.model && ` · ${k.model}`}
+                    </span>
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label={`Delete the chat ${k.title}`}
+                    title="Delete"
+                    onClick={() => forget(k.id)}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="ask-body" ref={body} aria-live="polite" hidden={kept !== null}>
         {error && (
           <StatePanel
             icon="shield"
@@ -174,7 +247,7 @@ export function AskPanel({
                 <button className="btn primary" onClick={onOpenSettings}>
                   Open AI settings
                 </button>
-                <button className="btn" onClick={start}>
+                <button className="btn" onClick={() => start()}>
                   Try again
                 </button>
               </>

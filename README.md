@@ -706,6 +706,12 @@ runs:
 - **Changes you run.** It never writes: a change comes back as one statement,
   already checked by the database's planner, that you open in a query tab,
   review and run yourself.
+- **Chats it keeps.** Each chat on a saved connection is kept once you ask
+  something, and the panel opens on the latest. **Chats** lists the last 50,
+  newest first, to carry one on or delete it; **New chat** starts afresh.
+  They are kept in Rida's own folder, a folder per connection, without the
+  rows the steps read: carrying a chat on, the model is told what was said
+  and which queries ran, and runs them again to see rows.
 
 <img src="docs/screenshots/ask-saved-query.png" alt="A saved query Ask Rida wrote, with :weeks and :currency parameters, planned without errors and ready to save, above its answer with a table of orders by status" width="900">
 

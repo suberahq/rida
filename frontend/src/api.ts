@@ -951,6 +951,13 @@ export const api = {
   },
   ask: {
     start: async (sessionId: string) => chatState(await AskSvc.Start(sessionId)),
+    /** The chats kept for the session's connection, the latest first. */
+    chats: async (sessionId: string): Promise<ChatInfoData[]> =>
+      ((await AskSvc.Chats(sessionId)) ?? []) as unknown as ChatInfoData[],
+    /** Carries on a kept chat, shown as it was, without the rows its steps read. */
+    open: async (sessionId: string, chatId: string) => chatState(await AskSvc.Open(sessionId, chatId)),
+    /** Forgets a kept chat. */
+    deleteChat: (sessionId: string, chatId: string) => AskSvc.DeleteChat(sessionId, chatId),
     send: (chatId: string, text: string, focus: string) => AskSvc.Send(chatId, text, focus),
     stop: (chatId: string) => AskSvc.Stop(chatId),
     end: (chatId: string) => AskSvc.End(chatId),
@@ -1174,6 +1181,17 @@ function aiSettings(s: AISettingsView): AISettingsData {
     masked: s.masked ?? [],
     maskModes: Object.fromEntries(Object.entries(s.maskModes ?? {}).filter(([, m]) => m)) as Record<string, MaskMode>,
   };
+}
+
+/** A kept Ask Rida chat, as the list of chats shows it. */
+export interface ChatInfoData {
+  id: string;
+  /** The chat's first question. */
+  title: string;
+  started: string;
+  updated: string;
+  provider: string;
+  model: string;
 }
 
 function chatState(c: ChatState): ChatStateData {
