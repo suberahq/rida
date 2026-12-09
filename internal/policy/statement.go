@@ -57,7 +57,7 @@ var (
 	modifyWord  = regexp.MustCompile(`(?i)\b(insert|update|delete|merge)\b`)
 	selectInto  = regexp.MustCompile(`(?i)^select\b.*?\binto\b\s+(?:temp(?:orary)?\s+|unlogged\s+|table\s+)*[A-Za-z_"]`)
 	analyzeOpt  = regexp.MustCompile(`(?i)^\(([^)]*)\)`)
-	readOnlyOff = regexp.MustCompile(`(?i)^(set\s+(session\s+|local\s+)?(default_)?transaction_read_only|set\s+session\s+characteristics|reset\s+(all|(default_)?transaction_read_only)\b|discard\s+all|(begin|start\s+transaction)\b.*\bread\s+write\b|set\s+transaction\b.*\bread\s+write\b)`)
+	readOnlyOff = regexp.MustCompile(`(?i)^(set\s+(@@)?(session[\s.]+|local\s+|global[\s.]+)?(default_)?(transaction|tx)_read_only|set\s+session\s+characteristics|reset\s+(all|(default_)?transaction_read_only)\b|discard\s+all|(begin|start\s+transaction)\b.*\bread\s+write\b|set\s+((session|global)\s+)?transaction\b.*\bread\s+write\b)`)
 	copyFrom    = regexp.MustCompile(`(?i)^copy\b.*\bfrom\b`)
 )
 
@@ -69,7 +69,12 @@ var kinds = map[string]Kind{
 	"call": KindCall, "do": KindCall, "execute": KindCall,
 	"create": KindSchema, "alter": KindSchema, "drop": KindSchema, "comment": KindSchema,
 	"grant": KindSchema, "revoke": KindSchema, "reindex": KindSchema, "security": KindSchema,
-	"import": KindSchema,
+	"import": KindSchema, "rename": KindSchema,
+	// MySQL's own.
+	"replace": KindWrite, "describe": KindRead, "desc": KindRead, "help": KindRead,
+	"use": KindSession, "xa": KindSession,
+	"optimize": KindMaintenance, "repair": KindMaintenance, "check": KindMaintenance,
+	"checksum": KindMaintenance, "flush": KindMaintenance,
 	"vacuum": KindMaintenance, "analyze": KindMaintenance, "analyse": KindMaintenance,
 	"cluster": KindMaintenance, "refresh": KindMaintenance, "lock": KindMaintenance,
 	"checkpoint": KindMaintenance, "load": KindMaintenance,
@@ -143,7 +148,7 @@ func classify(text, clean string) Statement {
 		} else {
 			s.Verb = "COPY"
 		}
-	case "insert", "update", "delete", "merge", "truncate":
+	case "insert", "update", "delete", "merge", "truncate", "replace":
 		s.Verb = strings.ToUpper(first)
 		s.Where = whereWord.MatchString(body)
 	}

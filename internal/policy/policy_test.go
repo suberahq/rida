@@ -31,6 +31,14 @@ func TestClassify(t *testing.T) {
 		{"BEGIN; UPDATE t SET a = 1 WHERE b; COMMIT;", []Kind{KindSession, KindWrite, KindSession}, "UPDATE", true},
 		{"frobnicate", []Kind{KindCall}, "", false},
 		{"/* a ; b */ ;; ", nil, "", false},
+		// MySQL's statements.
+		{"REPLACE INTO t VALUES (1)", []Kind{KindWrite}, "REPLACE", false},
+		{"DESCRIBE t", []Kind{KindRead}, "", false},
+		{"RENAME TABLE a TO b", []Kind{KindSchema}, "", false},
+		{"OPTIMIZE TABLE t", []Kind{KindMaintenance}, "", false},
+		{"USE shop", []Kind{KindSession}, "", false},
+		{"SELECT * FROM t INTO OUTFILE '/tmp/x'", []Kind{KindSchema}, "", false},
+		{"SELECT max(id) INTO @top FROM t", []Kind{KindRead}, "", false},
 	}
 	for _, c := range cases {
 		got := Classify(c.sql)
@@ -47,7 +55,8 @@ func TestClassify(t *testing.T) {
 			}
 		}
 	}
-	for _, sql := range []string{"SET default_transaction_read_only = off", "set session transaction_read_only to off", "RESET ALL", "BEGIN READ WRITE", "DISCARD ALL"} {
+	for _, sql := range []string{"SET default_transaction_read_only = off", "set session transaction_read_only to off", "RESET ALL", "BEGIN READ WRITE", "DISCARD ALL",
+		"SET SESSION TRANSACTION READ WRITE", "SET @@session.transaction_read_only = 0", "SET tx_read_only = 0"} {
 		if s := Classify(sql); !s[0].Unlocks {
 			t.Errorf("%q should be seen to make the session writable", sql)
 		}

@@ -108,6 +108,14 @@ db-reset: ## Delete the local PostgreSQL data and start it again
 	docker compose down -v
 	docker compose up -d --wait
 
+.PHONY: db-mysql-up
+db-mysql-up: ## Start the local MySQL (seeds a small shop on first start)
+	docker compose --profile mysql up -d --wait mysql
+
+.PHONY: db-mysql
+db-mysql: ## Open the mysql client on the local MySQL
+	docker compose exec mysql mysql -urida -prida rida
+
 .PHONY: db-psql
 db-psql: ## Open psql on the local database
 	docker compose exec postgres psql -U rida -d rida
@@ -121,6 +129,10 @@ test: ## Run the Go unit tests
 .PHONY: test-pg
 test-pg: db-up ## Run all Go tests with the race detector, including PostgreSQL integration
 	RIDA_TEST_PG=1 go test -race -count=1 ./...
+
+.PHONY: test-mysql
+test-mysql: db-mysql-up ## Run the MySQL driver's tests against the local MySQL
+	RIDA_TEST_MYSQL=1 go test -race -count=1 ./internal/driver/mysql/...
 
 .PHONY: fmt
 fmt: ## Format the Go code

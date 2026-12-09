@@ -13,6 +13,7 @@
   <a href="https://github.com/suberahq/rida/actions/workflows/ci.yml"><img src="https://github.com/suberahq/rida/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E6BA8" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/PostgreSQL-supported-336791" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/MySQL-supported-4479A1" alt="MySQL">
   <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
@@ -36,7 +37,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL** and **SQLite** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL** and **SQLite** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -133,6 +134,39 @@ copied, the indexes and triggers made again, the AUTOINCREMENT count kept,
 and every view that reads the table and every foreign key checked before the
 commit. Health, Activity, Backup and Restore, which
 are PostgreSQL's, are not offered.
+
+#### A MySQL server
+
+<img src="docs/screenshots/mysql.png" alt="A MySQL connection open on its orders table, with the tables, views and functions of the database listed beside it" width="900">
+
+Switch **Engine** to MySQL, or paste a `mysql://` URL; the port becomes 3306
+and `ssl-mode` in the URL is read as MySQL's own client reads it. The test
+asks for TLS the way MySQL does, inside its own greeting, and says in plain
+words when a password is wrong, a database is missing, the user may not
+connect from this address or the server only takes TLS. SSH tunnels and
+client certificates work as they do for PostgreSQL. MariaDB servers connect
+the same way.
+
+Each database on the server is a schema in Rida: its tables, views,
+functions and procedures are listed, and the schema diagram draws their
+foreign keys with each table's size and indexes. Queries, saved queries,
+boards, Ask Rida, history, policies and agents work as they do for
+PostgreSQL. <kbd>Esc</kbd> kills the running statement on the server and keeps
+your session, transaction included, rather than dropping the connection.
+Reads that Ask Rida, agents and lookups make run in a read-only transaction
+that is rolled back, and refuse a statement that writes a file.
+**Structure** shows columns, defaults, enum values, keys, checks, triggers
+and the views that read each column; a function's arguments, what it
+returns and who it runs as are on its page, and a function that only takes
+arguments can be tried read-only.
+
+MySQL commits a change to a table, and anything a procedure does, as it
+runs, so a write review tries only INSERT, UPDATE, DELETE and REPLACE first
+and rolls them back; for other statements it says that nothing could be
+tried before you approve. Explain, editing rows and structure in place,
+Health, Activity, Backup and Restore are not built for MySQL yet; without a
+plan to price, a policy's cost limit stops every write rather than let one
+through.
 
 ### Browse tables without waiting
 
@@ -843,6 +877,10 @@ postgres://rida@localhost:5432/rida
 
 The password is `rida`.
 
+`make db-mysql-up` starts MySQL 8.4 in Docker with a small shop in it
+(`mysql://rida@localhost:3306/rida`, password `rida`), and `make test-mysql`
+runs the MySQL driver's tests against it.
+
 `make package` builds an installer for your OS: a `.dmg` on macOS, an
 AppImage, `.deb`, `.rpm` and Arch package on Linux, or an NSIS installer on
 Windows. Run `make` on its own to list every target.
@@ -918,6 +956,7 @@ cmd/app/           the application: services the interface calls
 internal/core/     sessions, running queries, row spooling, parameters
 internal/driver/   the driver interface and its capabilities
 internal/driver/postgres/   the PostgreSQL driver (pgx)
+internal/driver/mysql/      the MySQL and MariaDB driver (go-sql-driver/mysql)
 internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
 internal/store/    connections, history, saved queries and settings on disk
@@ -934,7 +973,9 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines.**
+- **More engines:** ClickHouse, Weaviate, Microsoft SQL Server, MongoDB and
+  Redis.
+- **More of MySQL:** Explain, editing rows and structure, Health and Activity.
 
 ## Contributing
 

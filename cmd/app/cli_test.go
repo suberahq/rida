@@ -265,3 +265,31 @@ func TestSQLLine(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestCLIURLs opens sessions from URLs by their scheme, with the engine's
+// own password variable.
+func TestCLIURLs(t *testing.T) {
+	ctx := context.Background()
+	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+	a := &cliApp{mgr: mgr, getenv: func(string) string { return "" }}
+	if _, _, err := a.connect(ctx, "redis://localhost", ""); err == nil || !strings.Contains(err.Error(), "does not read redis:// URLs") || !strings.Contains(err.Error(), "mysql://") {
+		t.Errorf("unknown scheme: %v", err)
+	}
+	if os.Getenv("RIDA_TEST_MYSQL") != "1" {
+		t.Skip("set RIDA_TEST_MYSQL=1 to open a mysql:// URL")
+	}
+	a.getenv = func(k string) string {
+		if k == "MYSQL_PWD" {
+			return "rida"
+		}
+		return ""
+	}
+	sid, c, err := a.connect(ctx, "mysql://rida@127.0.0.1/rida", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Driver != "mysql" || c.Port != 3306 || sid == "" {
+		t.Errorf("connection %+v", c)
+	}
+}
