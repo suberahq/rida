@@ -37,6 +37,7 @@ import {
   LoadingRows,
   LostPanel,
   PermissionPanel,
+  RunningQuery,
   StatePanel,
 } from "./States";
 import {
@@ -1531,6 +1532,16 @@ export const TabView = forwardRef<TabHandle, Props>(
       );
     } else if (error && table) {
       body = <div className="message failed">{error}</div>;
+    } else if (running && tab.kind === "query") {
+      body = (
+        <RunningQuery
+          key={current?.id}
+          sessionId={session.id}
+          pid={session.processId}
+          watch={session.capabilities.Activity}
+          onCancel={() => void cancel()}
+        />
+      );
     } else if (running || table) {
       body = (
         <LoadingRows

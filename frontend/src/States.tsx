@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, type ServerSessionData } from "./api";
 
 // Empty, loading and error states, as in the design: what a screen shows
 // when there is nothing to show, or something went wrong.
@@ -283,4 +283,98 @@ function distance(a: string, b: string): number {
     }
   }
   return d[a.length][b.length];
+}
+
+/** What the server says a running statement is doing, in words. */
+export function serverDoing(s: ServerSessionData | undefined): string {
+  if (!s) return "";
+  if (s.waitingLock) {
+    const lock = s.locks.find((l) => !l.granted && l.relation);
+    const on = lock ? ` on ${lock.relation}` : "";
+    const by =
+      s.blockedBy.length === 1
+        ? `, held by process ${s.blockedBy[0]}`
+        : s.blockedBy.length > 1
+          ? `, held by processes ${s.blockedBy.join(", ")}`
+          : "";
+    return `Waiting for a lock${on}${by}`;
+  }
+  switch (s.waitEvent) {
+    case "":
+      return s.state === "active" ? "The server is working on it" : "";
+    case "DataFileRead":
+      return "Reading table data from disk";
+    case "ClientWrite":
+      return "Sending rows";
+    case "BufFileRead":
+    case "BufFileWrite":
+      return "Sorting or hashing in temporary files on disk";
+    case "WALWrite":
+    case "WALSync":
+      return "Writing to the write-ahead log";
+    case "PgSleep":
+      return "Sleeping, as asked";
+  }
+  return `Waiting: ${s.waitEvent}`;
+}
+
+/**
+ * RunningQuery is a statement while it runs: how long, what the server
+ * says it is doing, and Cancel, which stops it on the server.
+ */
+export function RunningQuery({
+  sessionId,
+  pid,
+  watch,
+  onCancel,
+}: {
+  sessionId: string;
+  /** The session's process on the server, to find it in the activity. */
+  pid: number;
+  /** The server can list its sessions, so what it does is shown. */
+  watch: boolean;
+  onCancel: () => void;
+}) {
+  const started = useRef(performance.now());
+  const [, tick] = useState(0);
+  const [doing, setDoing] = useState("");
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 100);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (!watch || !pid) return;
+    let stop = false;
+    let timer = 0;
+    const look = async () => {
+      try {
+        const a = await api.monitor.activity(sessionId);
+        if (!stop) setDoing(serverDoing(a.sessions.find((s) => s.pid === pid)));
+      } catch {
+        // Not knowing what the server does leaves the line out.
+      }
+      if (!stop) timer = window.setTimeout(look, 2000);
+    };
+    // A quick statement is done before it is worth asking.
+    timer = window.setTimeout(look, 1000);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId, pid, watch]);
+  const s = (performance.now() - started.current) / 1000;
+  if (s < 0.2) return <div className="running-query" />;
+  return (
+    <div className="running-query" role="status">
+      <div className="running-bar" aria-hidden="true">
+        <span />
+      </div>
+      <b>Running for {s.toFixed(1)} s</b>
+      {doing && <span className="muted">{doing}</span>}
+      <button className="btn small" onClick={onCancel}>
+        Cancel <span className="kbd">Esc</span>
+      </button>
+      <span className="muted">Cancel stops the query on the server, not only here.</span>
+    </div>
+  );
 }

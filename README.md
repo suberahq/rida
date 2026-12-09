@@ -81,7 +81,9 @@ back here. Copy a row as JSON, or a table's row as an `INSERT`.
 
 <img src="docs/screenshots/query.png" alt="A query grouping paid revenue by country, with its results" width="900">
 
-Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>. A
+Run with <kbd>⌘ Enter</kbd> and cancel on the server with <kbd>Esc</kbd>.
+While a statement runs, Rida says what the server is doing with it, such as
+waiting for a lock on a table and which process holds it. A
 `:name` in a query becomes an input above the results and is sent as a bound
 value, never pasted into the SQL.
 
