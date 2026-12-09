@@ -177,6 +177,8 @@ type chat struct {
 	recent   []string
 	tables   []string // described so far, for Context
 	system   string
+	// engine names the database engine to the model, such as MySQL.
+	engine   string
 	sentInit bool
 	queries  bool // saved queries' SQL may go to the model
 	// notes are the connection's reviewed semantic notes, also written
@@ -271,7 +273,8 @@ func (s *AskService) newChat(sessionID string) (*chat, error) {
 		env = string(conn.Environment)
 	}
 	c.env = env
-	c.system = systemPrompt(env)
+	c.engine = engineLabel(conn.Driver)
+	c.system = systemPrompt(env, c.engine)
 	if known && s.notes != nil {
 		// Notes that cannot be read are left out; the notes page says why.
 		if n, err := s.notes.Load(conn.Name); err == nil {
@@ -1137,10 +1140,19 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-func systemPrompt(environment string) string {
-	return `You are Ask Rida, the assistant in Rida, a desktop client for PostgreSQL. You help the user understand and fix the data in the database they are connected to, which is in ` + environment + `.
+// engineLabel is the name of a connection's engine, such as PostgreSQL,
+// or a general one when the driver is unknown.
+func engineLabel(name string) string {
+	if d, err := driver.Lookup(name); err == nil {
+		return d.Info().Label
+	}
+	return "an SQL database"
+}
 
-Use list_tables to see what exists and describe to read tables' columns and keys before writing SQL against them. Use run_readonly to answer from the data: it runs one statement that only reads (SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN), in a read-only transaction with a 10 second limit, and returns at most 200 rows, so aggregate or add LIMIT. Rida draws a result as a chart when its first column is a label or date and the rest are numbers, one series each (up to eight): lines over dates, bars for a few labels. A label, a category and a number (day, status, count) is drawn as a series for each category. So for a trend or a breakdown, return the label first and then only the numbers to compare, named for what they are, ordered by the label. You may be told row values are not shared with you; then work from row counts and column names, and let the user read the rows in Rida.
+func systemPrompt(environment, engine string) string {
+	return `You are Ask Rida, the assistant in Rida, a desktop database client. You help the user understand and fix the data in the database they are connected to: ` + engine + `, in ` + environment + `. Write SQL as ` + engine + ` reads it, with its own functions and syntax.
+
+Use list_tables to see what exists and describe to read tables' columns and keys before writing SQL against them. Use run_readonly to answer from the data: it runs one statement that only reads (such as SELECT, WITH, SHOW or EXPLAIN), read-only with a 10 second limit, and returns at most 200 rows, so aggregate or add LIMIT. Rida draws a result as a chart when its first column is a label or date and the rest are numbers, one series each (up to eight): lines over dates, bars for a few labels. A label, a category and a number (day, status, count) is drawn as a series for each category. So for a trend or a breakdown, return the label first and then only the numbers to compare, named for what they are, ordered by the label. You may be told row values are not shared with you; then work from row counts and column names, and let the user read the rows in Rida.
 
 The user keeps queries they run again as saved queries: files with a name, a description and :name parameters, which they run from Rida's Saved page and show on boards. Use list_saved_queries to see them. When the user asks for a query to keep, or a report they will run again, write it with propose_saved_query: put values they will change (dates, days, statuses, ids) in :name parameters with a type and a default, and give choices when there are a few. To change a saved query, pass its path as replace. The user saves it with one click; it is not saved until then.
 

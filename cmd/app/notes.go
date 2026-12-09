@@ -606,7 +606,7 @@ func (s *NotesService) Try(ctx context.Context, sessionID, previous string, t st
 		Decision    string       `json:"decision"`
 		Options     []TermOption `json:"options"`
 	}
-	if err := askOnce(ctx, client, tryPrompt, prompt, tryTool, &out); err != nil {
+	if err := askOnce(ctx, client, tryPrompt(engineLabel(c.Driver)), prompt, tryTool, &out); err != nil {
 		return TermTry{}, err
 	}
 	res := TermTry{SQL: strings.TrimSpace(out.SQL), Explanation: strings.TrimSpace(out.Explanation), Decision: strings.TrimSpace(out.Decision)}
@@ -636,9 +636,11 @@ func (s *NotesService) Try(ctx context.Context, sessionID, previous string, t st
 	return res, nil
 }
 
-const tryPrompt = `You are Ask Rida, the assistant in Rida, a database client. The user is writing a term for their team's semantic notes and wants to see the SQL you would write with it. Write one read-only PostgreSQL statement that answers the question, using the terms' SQL as written when the question uses a term or one of its other names. Return the label or date first and the numbers after, ordered by the label.
+func tryPrompt(engine string) string {
+	return `You are Ask Rida, the assistant in Rida, a database client. The user is writing a term for their team's semantic notes and wants to see the SQL you would write with it. Write one read-only ` + engine + ` statement that answers the question, using the terms' SQL as written when the question uses a term or one of its other names. Return the label or date first and the numbers after, ordered by the label.
 
 In explanation, say in one or two sentences which term you matched and to what word, and what you would have written without it. If the term leaves a real question open for this question, such as amounts in several currencies, or whether refunds count, put it in decision as one question, with two or three options, each with a short label and the sentence to add to the term's meaning. Otherwise leave decision empty. Call answer once.`
+}
 
 var tryTool = ai.Tool{
 	Name:        "answer",

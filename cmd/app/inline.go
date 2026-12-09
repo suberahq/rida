@@ -92,7 +92,7 @@ func (s *AskService) Inline(ctx context.Context, sessionID string, req InlineReq
 	}
 	// The editor's helper reads the schema only.
 	c.rows, c.recent = false, nil
-	c.system = inlineSystem(c.env, req.Mode)
+	c.system = inlineSystem(c.env, c.engine, req.Mode)
 	if c.notesText != "" {
 		c.system += "\n\nThe team's semantic notes on this database:\n\n" + c.notesText
 	}
@@ -251,8 +251,8 @@ func inlinePrompt(req InlineRequest) string {
 	return b.String()
 }
 
-func inlineSystem(environment, mode string) string {
-	head := `You help write SQL in the query editor of Rida, a desktop client for PostgreSQL. The connection is to a database in ` + environment + `. Use list_tables and describe to read the schema; you see tables' columns, never their rows. Use only tables and columns that describe showed you.`
+func inlineSystem(environment, engine, mode string) string {
+	head := `You help write SQL in the query editor of Rida, a desktop database client. The connection is to ` + engine + `, in ` + environment + `; write SQL as ` + engine + ` reads it. Use list_tables and describe to read the schema; you see tables' columns, never their rows. Use only tables and columns that describe showed you.`
 	switch mode {
 	case InlineExplain:
 		return head + `
