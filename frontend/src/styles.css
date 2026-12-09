@@ -8766,3 +8766,173 @@ button.link.danger-link {
 .conn-address {
   overflow-wrap: anywhere;
 }
+
+/* Approvals: agents' requests, waiting and decided today. */
+.approvals-page {
+  display: flex;
+  flex-direction: column;
+}
+.approvals-notify {
+  width: auto;
+}
+.approvals-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.approvals-filters .btn.on {
+  background: var(--selected);
+  border-color: var(--accent-line, var(--accent));
+}
+.approvals-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  overflow: auto;
+}
+.approvals-main {
+  flex: 999 1 560px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.approvals-empty {
+  padding: 24px 18px;
+  line-height: 1.5;
+}
+.approvals-table {
+  min-width: 640px;
+  display: flex;
+  flex-direction: column;
+}
+.approvals-row {
+  display: grid;
+  grid-template-columns: 70px 150px 130px minmax(200px, 1fr) 140px;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-cell);
+  background: var(--raised);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.approvals-row > span {
+  padding: 8px 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approvals-row:hover {
+  background: var(--hover);
+}
+.approvals-row.on {
+  background: var(--selected);
+}
+.approvals-head {
+  background: var(--chrome);
+  border-bottom-color: var(--border);
+  font-weight: 600;
+  cursor: default;
+}
+.approvals-head:hover {
+  background: var(--chrome);
+}
+.approvals-from {
+  font-weight: 500;
+}
+.approvals-request {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.approvals-request > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.approvals-side {
+  flex: 1 1 340px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.approvals-side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.approvals-side-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.approvals-side-head .muted {
+  flex: none;
+}
+.approvals-side .kv-row > span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.approvals-prod {
+  color: var(--danger);
+  font-weight: 600;
+}
+.approvals-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.approvals-qa {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chrome-2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.approvals-actions,
+.approvals-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.approvals-form .input {
+  flex: 1 1 200px;
+}
+.approvals-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--ok-line);
+  border-radius: 8px;
+  background: var(--ok-soft);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.approvals-outcome.bad {
+  border-color: var(--danger-line);
+  background: var(--danger-tint);
+}
+.approvals-told {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chrome-2);
+  line-height: 1.45;
+}

@@ -22,7 +22,7 @@ const agentInstructions = `Rida is the user's database client. Through it you ma
 
 Call list_connections first, then name a connection in every call. Read the schema with list_tables and describe before writing SQL. run_readonly runs one statement that only reads, in a read-only transaction with a 10 second limit, and returns at most 200 rows. Columns that look personal or secret (emails, phones, names, tokens) and those the user masks come back masked.
 
-You cannot change data or schema yourself. propose_write dry-runs one INSERT, UPDATE or DELETE in a transaction that is rolled back and asks the user to approve it in Rida; propose_schema_change asks them to review a schema change. Both return a request ID: call request_status with it to learn whether it ran. Never say a change was made until request_status says it was approved. Row values of a dry run stay in Rida and are not sent to you.`
+You cannot change data or schema yourself. propose_write dry-runs one INSERT, UPDATE or DELETE in a transaction that is rolled back and asks the user to approve it in Rida; propose_schema_change asks them to review a schema change. Both return a request ID: call request_status with it to learn whether it ran, and if it says the user asked a question, answer with reply_to_user. Never say a change was made until request_status says it was approved. Row values of a dry run stay in Rida and are not sent to you.`
 
 // maxSampleRows is the most rows sample returns.
 const maxSampleRows = 20
@@ -178,7 +178,11 @@ func (t *agentTools) Tools() []mcp.Tool {
 		tools = append(tools, mcp.Tool{Name: "request_status", Title: "Check a request",
 			Description: "Say whether a proposed write or schema change is waiting, approved and run, rejected or expired. wait_seconds waits up to 60 seconds for the user to decide.",
 			InputSchema: obj(map[string]any{"request_id": textArg("The ID propose_write or propose_schema_change returned"), "wait_seconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 60}}, "request_id"),
-			Annotations: read})
+			Annotations: read},
+			mcp.Tool{Name: "reply_to_user", Title: "Answer the user",
+				Description: "Answer a question the user asked about a request that is waiting, which request_status shows. The user reads the answer beside the request in Rida.",
+				InputSchema: obj(map[string]any{"request_id": textArg("The request the question is about"), "answer": textArg("Your answer, in a few sentences")}, "request_id", "answer"),
+				Annotations: read})
 	}
 	conns, _ := t.connections(a)
 	for _, st := range t.savedTools(a, conns) {
@@ -232,6 +236,7 @@ func (t *agentTools) call(ctx context.Context, name string, raw json.RawMessage)
 		Reason     string   `json:"reason"`
 		RequestID  string   `json:"request_id"`
 		Wait       int      `json:"wait_seconds"`
+		Answer     string   `json:"answer"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", toolError("The arguments are not what " + name + " takes: " + err.Error())
@@ -403,6 +408,15 @@ func (t *agentTools) call(ctx context.Context, name string, raw json.RawMessage)
 			return "", err
 		}
 		return t.status(ctx, a, in.RequestID, in.Wait)
+
+	case "reply_to_user":
+		if err := allowed(a.Tools.Write || a.Tools.SchemaChange); err != nil {
+			return "", err
+		}
+		if err := t.svc.reply(a.ID, strings.TrimSpace(in.RequestID), in.Answer); err != nil {
+			return "", toolError(err.Error() + ".")
+		}
+		return "The user can read your answer in Rida. Call request_status to learn whether they approve.", nil
 	}
 
 	for _, st := range t.savedTools(a, conns) {
@@ -641,7 +655,11 @@ func (t *agentTools) status(ctx context.Context, a store.Agent, id string, wait 
 		s.mu.Unlock()
 		return "", toolError(fmt.Sprintf("There is no request %q from %s.", id, a.Name))
 	}
-	done := r.done
+	done, asked := r.done, r.asked
+	// A question asked already is answered before waiting.
+	if r.view.Question != "" && r.view.Answer == "" {
+		wait = 0
+	}
 	s.mu.Unlock()
 	if wait > 0 {
 		wait = min(wait, 60)
@@ -649,6 +667,7 @@ func (t *agentTools) status(ctx context.Context, a store.Agent, id string, wait 
 		defer timer.Stop()
 		select {
 		case <-done:
+		case <-asked:
 		case <-timer.C:
 		case <-ctx.Done():
 		}
@@ -659,6 +678,9 @@ func (t *agentTools) status(ctx context.Context, a store.Agent, id string, wait 
 	}
 	switch v.Status {
 	case RequestWaiting:
+		if v.Question != "" && v.Answer == "" {
+			return fmt.Sprintf("Waiting for the user's approval; it expires at %s. The user asks: %q. Answer with reply_to_user, request_id %q, then call request_status again.", v.Expires.Local().Format("15:04"), v.Question, v.ID), nil
+		}
 		return fmt.Sprintf("Waiting for the user's approval; it expires at %s.", v.Expires.Local().Format("15:04")), nil
 	case RequestApproved:
 		return "Approved by the user and run. " + v.Outcome, nil

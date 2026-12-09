@@ -14,6 +14,8 @@ interface Props {
   /** Opens a schema change in Review change, here. */
   onReviewChange: (sql: string, requestId: string) => void;
   onBack: () => void;
+  /** Names the page onBack goes to. */
+  backLabel: string;
   onToast: (text: string) => void;
 }
 
@@ -44,6 +46,7 @@ export function WriteReview({
   onOpenSql,
   onReviewChange,
   onBack,
+  backLabel,
   onToast,
 }: Props) {
   const [req, setReq] = useState<WriteRequestData | null>(null);
@@ -116,7 +119,7 @@ export function WriteReview({
       <div className="review-empty">
         {error ? <div className="message failed">{error}</div> : <span className="muted">Loading the request…</span>}
         <button className="btn" onClick={onBack}>
-          Back to Agents
+          {backLabel}
         </button>
       </div>,
     );
@@ -439,7 +442,7 @@ export function WriteReview({
           </>
         ) : (
           <button className="btn" onClick={onBack}>
-            Back to Agents
+            {backLabel}
           </button>
         )}
       </footer>

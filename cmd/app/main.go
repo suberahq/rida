@@ -163,7 +163,7 @@ func main() {
 		command = "rida"
 	}
 	agents := &AgentService{
-		agents: store.NewAgents(dir), activity: store.NewAgentActivity(dir), conns: conns, secrets: store.Keychain{},
+		agents: store.NewAgents(dir), activity: store.NewAgentActivity(dir), approvals: store.NewApprovals(dir), conns: conns, secrets: store.Keychain{},
 		mgr: mgr, history: recorder, policies: policies, ai: aiSettings, saved: saved, notes: notes, undoDir: undoDir,
 		log: log, emit: func(name string, data any) { app.Event.Emit(name, data) },
 		socket: MCPSocket(dir), command: command, masker: newMasker(),

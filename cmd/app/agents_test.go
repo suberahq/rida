@@ -110,7 +110,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 	aiFile, _ := store.NewAIFile(dir)
 	_ = aiFile.Save(store.AISettings{Masked: []string{"agent_orders.email"}})
 	svc := &AgentService{
-		agents: store.NewAgents(dir), activity: store.NewAgentActivity(dir), conns: conns, secrets: secrets,
+		agents: store.NewAgents(dir), activity: store.NewAgentActivity(dir), approvals: store.NewApprovals(dir), conns: conns, secrets: secrets,
 		mgr: mgr, history: rec, policies: policies, ai: newAIService(aiFile, secrets), undoDir: filepath.Join(dir, "undo"),
 		log: logger, socket: MCPSocket(sockDir), command: "/Applications/Rida.app/Contents/MacOS/rida", masker: newMasker(),
 	}
@@ -239,6 +239,31 @@ func TestAgentsEndToEnd(t *testing.T) {
 	// A rejected write never runs.
 	c.tool("propose_write", map[string]any{"connection": "shop-staging", "sql": "DELETE FROM agent_orders WHERE id = 510", "reason": "dupe"})
 	rej := svc.Requests()[0]
+	// The user asks why; a request_status that waits returns with the
+	// question, and the agent's answer shows beside the request.
+	asked := make(chan string, 1)
+	go func() {
+		text, _ := c.tool("request_status", map[string]any{"request_id": rej.ID, "wait_seconds": 30})
+		asked <- text
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := svc.Ask(rej.ID, "Why is it a dupe?"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case text := <-asked:
+		if !strings.Contains(text, "Why is it a dupe?") || !strings.Contains(text, "reply_to_user") {
+			t.Fatalf("asked: %s", text)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("request_status kept waiting after the question")
+	}
+	if text, failed := c.tool("reply_to_user", map[string]any{"request_id": rej.ID, "answer": "Order 510 repeats order 509."}); failed {
+		t.Fatal(text)
+	}
+	if v, _ := svc.Request(rej.ID); v.Answer != "Order 510 repeats order 509." || v.Status != RequestWaiting {
+		t.Fatalf("answer %+v", v)
+	}
 	if _, err := svc.Reject(rej.ID, "not a dupe"); err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +273,17 @@ func TestAgentsEndToEnd(t *testing.T) {
 	// A write without WHERE is blocked by the staging policy.
 	if text, failed := c.tool("propose_write", map[string]any{"connection": "shop-staging", "sql": "DELETE FROM agent_orders", "reason": "x"}); !failed || !strings.Contains(text, "never reached") {
 		t.Fatalf("no where: %s", text)
+	}
+
+	// The inbox counts today's requests, and keeps them past a restart.
+	in, err := svc.Inbox()
+	if err != nil || in.Approved != 1 || in.Rejected != 1 || in.Waiting != 0 || len(in.Requests) != 2 {
+		t.Fatalf("inbox %+v %v", in, err)
+	}
+	later := &AgentService{approvals: svc.approvals, log: logger}
+	in, err = later.Inbox()
+	if err != nil || in.Approved != 1 || in.Rejected != 1 || !in.Requests[0].Kept || in.Requests[0].Answer != "Order 510 repeats order 509." {
+		t.Fatalf("kept inbox %+v %v", in, err)
 	}
 
 	ov, _ := svc.Overview()

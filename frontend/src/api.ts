@@ -35,6 +35,7 @@ import type {
   AgentConn,
   AgentView,
   AgentsOverview,
+  Inbox,
   WriteRequest,
 } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { RowDiff } from "../bindings/github.com/suberahq/rida/internal/core/models";
@@ -192,6 +193,7 @@ import {
   Accent,
   Density,
   Environment,
+  Notify,
   OnLaunch,
   Theme,
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
@@ -243,7 +245,19 @@ export type {
   RowChange,
   RowProblem,
 };
-export { Accent, Density, Environment, FilterOp, ObjectKind, OnLaunch, RowChangeKind, StepState, Theme, TLSMode };
+export {
+  Accent,
+  Density,
+  Environment,
+  FilterOp,
+  Notify,
+  ObjectKind,
+  OnLaunch,
+  RowChangeKind,
+  StepState,
+  Theme,
+  TLSMode,
+};
 export type { About, Settings };
 export type { TestStep };
 
@@ -636,6 +650,14 @@ export const api = {
     /** Records how a proposed schema change ended in Review change. */
     resolve: async (id: string, ran: boolean, outcome: string): Promise<WriteRequestData> =>
       requestData(await AgentSvc.Resolve(id, ran, outcome)),
+    /** Requests waiting and those decided today, with how many of each. */
+    inbox: async (): Promise<InboxData> => {
+      const v = await AgentSvc.Inbox();
+      return { ...v, requests: (v.requests ?? []).map(requestData) };
+    },
+    /** Asks the agent a question about a waiting request; it answers beside the request. */
+    ask: async (id: string, question: string): Promise<WriteRequestData> =>
+      requestData(await AgentSvc.Ask(id, question)),
   },
   /**
    * Checks a statement against the connection's policy. A write that needs
@@ -1241,6 +1263,7 @@ export type DiffData = Omit<RowDiff, "key" | "columns" | "changes"> & {
   changes: RowChange[];
 };
 export type WriteRequestData = Omit<WriteRequest, "diff" | "triggers"> & { diff: DiffData | null; triggers: string[] };
+export type InboxData = Omit<Inbox, "requests"> & { requests: WriteRequestData[] };
 export type { AgentChange, AgentConn, AgentCounts, AgentTools };
 
 function agentData(a: AgentView): AgentData {

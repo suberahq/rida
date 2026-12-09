@@ -77,16 +77,18 @@ func MCPSocket(dir string) string {
 type AgentService struct {
 	agents   *store.Agents
 	activity *store.AgentActivity
-	conns    *store.Connections
-	secrets  store.Secrets
-	mgr      *core.Manager
-	history  *historyRecorder
-	policies *PolicyService
-	ai       *AIService
-	saved    *store.SavedQueries
-	notes    *store.NotesStore
-	undoDir  string
-	log      *slog.Logger
+	// approvals keeps decided requests, per connection; nil keeps none.
+	approvals *store.Approvals
+	conns     *store.Connections
+	secrets   store.Secrets
+	mgr       *core.Manager
+	history   *historyRecorder
+	policies  *PolicyService
+	ai        *AIService
+	saved     *store.SavedQueries
+	notes     *store.NotesStore
+	undoDir   string
+	log       *slog.Logger
 	// emit sends an event to the window; nil sends none.
 	emit func(name string, data any)
 	// socket is where agents connect; command is how they start the
@@ -122,6 +124,9 @@ type agentRequest struct {
 	view WriteRequest
 	diff *core.RowDiff
 	done chan struct{}
+	// asked is closed when the user asks the agent a question, so a
+	// request_status that waits returns with it.
+	asked chan struct{}
 }
 
 // WriteRequest is a write or schema change an agent proposed, as the
@@ -153,6 +158,13 @@ type WriteRequest struct {
 	Outcome  string    `json:"outcome"`
 	UndoFile string    `json:"undoFile"`
 	Decided  time.Time `json:"decided"`
+	// Question is what the user asked the agent about the request, and
+	// Answer its reply.
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	// Kept is true for a request read back from the approvals kept on
+	// disk, from before Rida restarted: it has no diff or checks.
+	Kept bool `json:"kept"`
 }
 
 // AgentView is an agent as the Agents page shows it.
@@ -634,6 +646,7 @@ func (s *AgentService) expireLocked() {
 			r.view.Status, r.view.Decided = RequestExpired, now
 			r.view.Outcome = "Nobody approved it in time, so nothing ran."
 			close(r.done)
+			s.keep(r.view)
 		}
 	}
 }
@@ -692,6 +705,7 @@ func (s *AgentService) addRequest(r *agentRequest) {
 	r.view.Created = s.clock().UTC()
 	r.view.Expires = r.view.Created.Add(requestTTL)
 	r.done = make(chan struct{})
+	r.asked = make(chan struct{})
 	s.requests = append(s.requests, r)
 	// Requests decided long ago are forgotten.
 	if len(s.requests) > 200 {
@@ -721,7 +735,155 @@ func (s *AgentService) decide(id string, f func(r *agentRequest) error) (WriteRe
 	}
 	r.view.Decided = s.clock().UTC()
 	close(r.done)
+	s.keep(r.view)
 	return r.view, nil
+}
+
+// keep writes a decided request to the approvals kept on disk.
+func (s *AgentService) keep(v WriteRequest) {
+	if s.approvals == nil {
+		return
+	}
+	err := s.approvals.Add(store.Approval{
+		ID: v.ID, Kind: v.Kind, Agent: v.Agent, AgentName: v.AgentName, ConnectionID: v.ConnID,
+		Connection: v.Connection, Environment: v.Environment, SQL: v.SQL, Reason: v.Reason,
+		Policy: v.Gate.Policy, Rows: v.Gate.Rows, DryRun: v.Gate.DryRun, Created: v.Created, Decided: v.Decided,
+		Status: v.Status, Outcome: v.Outcome, UndoFile: v.UndoFile, Question: v.Question, Answer: v.Answer,
+	})
+	if err != nil {
+		s.log.Error("keep approval", "err", err)
+	}
+}
+
+// Inbox is the Approvals page: requests waiting, and those decided today.
+type Inbox struct {
+	// Requests are newest first, without their diffs.
+	Requests []WriteRequest `json:"requests"`
+	Waiting  int            `json:"waiting"`
+	Approved int            `json:"approved"`
+	Rejected int            `json:"rejected"`
+	Expired  int            `json:"expired"`
+}
+
+// Inbox is the requests waiting and those decided since midnight, here or
+// before Rida restarted.
+func (s *AgentService) Inbox() (Inbox, error) {
+	now := s.clock()
+	y, m, d := now.Local().Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	s.mu.Lock()
+	s.expireLocked()
+	in := Inbox{Requests: []WriteRequest{}}
+	seen := map[string]bool{}
+	for i := len(s.requests) - 1; i >= 0; i-- {
+		v := s.requests[i].view
+		if v.Status != RequestWaiting && v.Decided.Before(midnight) {
+			continue
+		}
+		v.Diff = nil
+		seen[v.ID] = true
+		in.Requests = append(in.Requests, v)
+	}
+	s.mu.Unlock()
+	if s.approvals != nil {
+		kept, err := s.approvals.Since(midnight)
+		if err != nil {
+			return in, err
+		}
+		for _, a := range kept {
+			if seen[a.ID] {
+				continue
+			}
+			seen[a.ID] = true
+			in.Requests = append(in.Requests, WriteRequest{
+				ID: a.ID, Kind: a.Kind, Agent: a.Agent, AgentName: a.AgentName, Connection: a.Connection,
+				ConnID: a.ConnectionID, Environment: a.Environment, SQL: a.SQL, Reason: a.Reason,
+				Created: a.Created, Expires: a.Created.Add(requestTTL), Status: a.Status,
+				Gate:     core.Gate{Policy: a.Policy, Rows: a.Rows, DryRun: a.DryRun},
+				DiffRows: int(a.Rows), Outcome: a.Outcome, UndoFile: a.UndoFile, Decided: a.Decided,
+				Question: a.Question, Answer: a.Answer, Kept: true,
+			})
+		}
+	}
+	slices.SortStableFunc(in.Requests, func(a, b WriteRequest) int { return b.Created.Compare(a.Created) })
+	for _, v := range in.Requests {
+		switch v.Status {
+		case RequestWaiting:
+			in.Waiting++
+		case RequestApproved:
+			in.Approved++
+		case RequestExpired:
+			in.Expired++
+		default:
+			in.Rejected++
+		}
+	}
+	return in, nil
+}
+
+// maxQuestion caps a question to an agent, and its answer.
+const maxQuestion = 2000
+
+// Ask puts a question to the agent about a waiting request. The agent reads
+// it from request_status and answers with reply_to_user; the request keeps
+// waiting.
+func (s *AgentService) Ask(id, question string) (WriteRequest, error) {
+	q := strings.TrimSpace(question)
+	if q == "" {
+		return WriteRequest{}, errors.New("write a question for the agent")
+	}
+	if len([]rune(q)) > maxQuestion {
+		return WriteRequest{}, fmt.Errorf("a question can be up to %d characters", maxQuestion)
+	}
+	s.mu.Lock()
+	s.expireLocked()
+	r := s.find(id)
+	if r == nil {
+		s.mu.Unlock()
+		return WriteRequest{}, errors.New("no such request")
+	}
+	if r.view.Status != RequestWaiting {
+		v := r.view
+		s.mu.Unlock()
+		return v, fmt.Errorf("this request is %s already", v.Status)
+	}
+	r.view.Question, r.view.Answer = q, ""
+	close(r.asked)
+	r.asked = make(chan struct{})
+	v := r.view
+	s.mu.Unlock()
+	s.changed()
+	return v, nil
+}
+
+// reply is the agent's answer to the user's question.
+func (s *AgentService) reply(agent, id, answer string) error {
+	ans := strings.TrimSpace(answer)
+	if ans == "" {
+		return errors.New("the answer is empty")
+	}
+	if len([]rune(ans)) > maxQuestion {
+		ans = string([]rune(ans)[:maxQuestion]) + "…"
+	}
+	s.mu.Lock()
+	s.expireLocked()
+	r := s.find(id)
+	switch {
+	case r == nil || r.view.Agent != agent:
+		s.mu.Unlock()
+		return fmt.Errorf("there is no request %q of yours", id)
+	case r.view.Status != RequestWaiting:
+		st := r.view.Status
+		s.mu.Unlock()
+		return fmt.Errorf("the request is %s already; there is nothing to answer", st)
+	case r.view.Question == "":
+		s.mu.Unlock()
+		return errors.New("the user has not asked anything about this request")
+	}
+	r.view.Answer = ans
+	s.mu.Unlock()
+	s.changed()
+	return nil
 }
 
 // Reject turns a request down; nothing runs. why goes to the agent.

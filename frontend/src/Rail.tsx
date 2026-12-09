@@ -16,6 +16,7 @@ export type Section =
   | "policies"
   | "agents"
   | "review"
+  | "approvals"
   | "settings"
   | "backup"
   | "restore";
@@ -85,6 +86,12 @@ const ICONS: Record<Section, React.ReactNode> = {
   ),
   agents: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
   review: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
+  approvals: (
+    <>
+      <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />
+      <path d="M9 12l2 2 4-4" />
+    </>
+  ),
   policies: (
     <>
       <path d="M10 6h10M10 12h10M10 18h10" />
@@ -143,6 +150,12 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
   },
   { section: "review", label: "Review", title: "An agent's write, before it runs", rail: false },
   {
+    section: "approvals",
+    label: "Approvals",
+    title: "What agents asked to change: waiting for you, and decided today",
+    rail: false,
+  },
+  {
     section: "policies",
     label: "Policies",
     title: "Who may write to each connection, and the limits on every write",
@@ -173,7 +186,7 @@ export function Rail({
         const on =
           s.section === current ||
           (s.section === "health" && current === "activity") ||
-          (s.section === "agents" && current === "review") ||
+          (s.section === "agents" && (current === "review" || current === "approvals")) ||
           (s.section === "schema" && (current === "notes" || current === "change"));
         const badge = badges[s.section] ?? 0;
         return (

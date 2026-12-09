@@ -5,6 +5,7 @@ import {
   onAgents,
   type WriteRequestData,
   FilterOp,
+  Notify,
   ObjectKind,
   type ColumnRef,
   type DbObject,
@@ -27,6 +28,9 @@ import { ChangeView, type ChangeOpen } from "./ChangeView";
 import { PoliciesView } from "./PoliciesView";
 import { AgentsView } from "./AgentsView";
 import { WriteReview } from "./WriteReview";
+import { ApprovalsView } from "./ApprovalsView";
+import { useSettings } from "./settings";
+import { chime } from "./chime";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
@@ -127,12 +131,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   // A query tab's SQL being saved as a new saved query.
   const [saving, setSaving] = useState<{ tabId: string; sql: string } | null>(null);
   const [toast, setToast] = useState("");
-  /** The agent's request the review page shows. */
+  /** The agent's request the review page shows, and the page it was opened from. */
   const [reviewId, setReviewId] = useState("");
+  const [reviewFrom, setReviewFrom] = useState<Section>("agents");
   /** Requests waiting for approval, shown on the rail. */
   const [waiting, setWaiting] = useState(0);
   /** A request that just came in, offered until it is opened or put off. */
   const [notice, setNotice] = useState<WriteRequestData | null>(null);
+  const settings = useSettings();
+  const notifyRef = useRef(settings.notify);
+  notifyRef.current = settings.notify;
   // Ask Rida beside the sections, and a nudge for settings to show AI.
   const [asking, setAsking] = useState(false);
   const [askDraft, setAskDraft] = useState<{ text: string; n: number } | null>(null);
@@ -231,7 +239,14 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       () => {},
     );
     const offCount = onAgents(setWaiting);
-    const offNew = onAgentRequest((r) => setNotice(r));
+    const offNew = onAgentRequest((r) => {
+      // Settings › Notify me: a banner, with a sound or without, or only
+      // the count on the rail.
+      const notify = notifyRef.current;
+      if (notify === Notify.NotifyBadge) return;
+      setNotice(r);
+      if (notify === Notify.NotifyBannerSound) chime();
+    });
     return () => {
       offCount();
       offNew();
@@ -240,6 +255,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
 
   function openReview(requestId: string) {
     setReviewId(requestId);
+    setReviewFrom(section === "approvals" ? "approvals" : "agents");
     setNotice(null);
     setSection("review");
   }
@@ -899,7 +915,20 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   setAsking(true);
                 }}
               />
-              <AgentsView id="agents" active={section === "agents"} onReview={openReview} onToast={setToast} />
+              <AgentsView
+                id="agents"
+                active={section === "agents"}
+                onReview={openReview}
+                onApprovals={() => show("approvals")}
+                onToast={setToast}
+              />
+              <ApprovalsView
+                id="approvals"
+                active={section === "approvals"}
+                onReview={openReview}
+                onRules={() => show("policies")}
+                onToast={setToast}
+              />
               <WriteReview
                 id="review"
                 active={section === "review"}
@@ -907,7 +936,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 connectionId={connectionId}
                 onOpenSql={(sql) => newQuery(sql, false, "Agent")}
                 onReviewChange={(sql, requestId) => reviewChange(sql, "an agent", undefined, requestId)}
-                onBack={() => show("agents")}
+                backLabel={reviewFrom === "approvals" ? "Back to Approvals" : "Back to Agents"}
+                onBack={() => show(reviewFrom)}
                 onToast={setToast}
               />
               <PoliciesView
@@ -1012,7 +1042,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
           </div>
         </div>
       )}
-      {notice && section !== "review" && section !== "agents" && (
+      {notice && section !== "review" && section !== "agents" && section !== "approvals" && (
         <div className="agent-notice" role="status">
           <div className="agent-notice-head">
             <span className="agents-dot" aria-hidden="true" />

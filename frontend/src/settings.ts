@@ -1,6 +1,6 @@
 import { Window } from "@wailsio/runtime";
 import { createContext, useContext } from "react";
-import { Accent, Density, OnLaunch, Theme, type Settings } from "./api";
+import { Accent, Density, Notify, OnLaunch, Theme, type Settings } from "./api";
 
 /** What the app uses until the saved settings are read. */
 export const DEFAULT_SETTINGS: Settings = {
@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browseRows: 1000,
   closeWithoutAsking: false,
   nullText: "NULL",
+  notify: Notify.NotifyBannerSound,
 };
 
 export const SettingsContext = createContext<Settings>(DEFAULT_SETTINGS);

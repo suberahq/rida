@@ -538,6 +538,22 @@ Each approved write is in History as the agent's, approved by you, with an
 undo script in `~/rida/undo/<connection>`. A schema change opens in
 **Review change**.
 
+### Approvals: what agents asked to change
+
+<img src="docs/screenshots/approvals.png" alt="Approvals: three requests from Claude Code waiting, one selected on shop-prod with its dry run, policy, SQL, and Claude Code's answer to why the change is needed" width="900">
+
+**Approvals** lists what agents asked to change: waiting for you, and
+approved, rejected or expired today. Each shows who asked, on which
+connection, why, its dry run and policy, and its SQL. **Open full review**
+shows every row before you approve. **Ask the agent why** puts a question
+to the agent; it reads it the next time it checks the request, and its
+answer shows beside the request. Decided requests are kept in a file per
+connection, so today's list is still there after Rida restarts.
+
+**Notify me** says how a new request is told: a banner inside Rida with a
+short sound, a banner only, or only the count on Agents in the rail.
+**Approval rules** opens the policies, which say what needs approval.
+
 ### Settings
 
 <img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">
@@ -734,8 +750,7 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **Inline SQL help** in the query editor: generate, explain and fix.
-- **Approvals** across agents and teammates, a **CLI**, and an **audit**
-  log.
+- **A CLI,** and an **audit** log of who changed what.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.
 - **More engines,** starting with SQLite.

@@ -70,13 +70,26 @@ type Settings struct {
 	CloseWithoutAsking bool `json:"closeWithoutAsking"`
 	// NullText is how a NULL looks in the grid.
 	NullText string `json:"nullText"`
+	// Notify is how Rida tells you an agent is waiting for approval.
+	Notify Notify `json:"notify"`
 }
+
+// Notify is how a request waiting for approval is told.
+type Notify string
+
+const (
+	// NotifyBannerSound shows a banner and plays a sound.
+	NotifyBannerSound Notify = "banner-sound"
+	NotifyBanner      Notify = "banner"
+	// NotifyBadge only counts requests on Agents in the rail.
+	NotifyBadge Notify = "badge"
+)
 
 // DefaultSettings is what a new install starts with.
 func DefaultSettings() Settings {
 	return Settings{
 		Theme: ThemeSystem, Density: DensityCompact, FontSize: 13, Accent: AccentBlue, OnLaunch: LaunchWelcome,
-		BrowseRows: 1000, NullText: "NULL",
+		BrowseRows: 1000, NullText: "NULL", Notify: NotifyBannerSound,
 	}
 }
 
@@ -109,6 +122,9 @@ func (s Settings) withDefaults() Settings {
 	}
 	if s.NullText == "" {
 		s.NullText = d.NullText
+	}
+	if s.Notify == "" {
+		s.Notify = d.Notify
 	}
 	return s
 }
@@ -162,6 +178,12 @@ var fields = []field{
 		}
 		return nil
 	}, func(s *Settings, d Settings) { s.NullText = d.NullText }},
+	{func(s Settings) error {
+		if !slices.Contains([]Notify{NotifyBannerSound, NotifyBanner, NotifyBadge}, s.Notify) {
+			return fmt.Errorf("notify %q: %w", s.Notify, ErrBadSetting)
+		}
+		return nil
+	}, func(s *Settings, d Settings) { s.Notify = d.Notify }},
 }
 
 // Check reports the first setting that is not one of its choices.
