@@ -245,6 +245,52 @@ func (s *ConnectionService) Delete(id string) (DeleteResult, error) {
 	return res, nil
 }
 
+// AddDatabase saves a connection to another database on the session's
+// server, as one just restored: a copy of the session's connection,
+// password included, named "<name> (<database>)".
+func (s *ConnectionService) AddDatabase(sessionID, database string) (SaveResult, error) {
+	conn, ok := s.history.connection(sessionID)
+	if !ok || conn.ID == "" {
+		return SaveResult{}, errors.New("this connection is not saved")
+	}
+	orig, err := s.conns.Get(conn.ID)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	database = strings.TrimSpace(database)
+	if database == "" {
+		return SaveResult{}, errors.New("name the database")
+	}
+	dup := orig
+	dup.ID, dup.Database, dup.LastUsed = newConnectionID(), database, time.Time{}
+	base := fmt.Sprintf("%s (%s)", strings.TrimSpace(orig.Name), database)
+	for n := 1; ; n++ {
+		dup.Name = base
+		if n > 1 {
+			dup.Name = fmt.Sprintf("%s %d", base, n)
+		}
+		err = s.conns.Save(dup)
+		if !errors.Is(err, store.ErrNameTaken) || n > 50 {
+			break
+		}
+	}
+	if err != nil {
+		return SaveResult{}, err
+	}
+	res := SaveResult{Connection: dup}
+	password, err := s.secrets.Get(orig.SecretKey())
+	switch {
+	case errors.Is(err, store.ErrSecretNotFound):
+	case err != nil:
+		res.KeychainError = err.Error()
+	default:
+		if err := s.secrets.Set(dup.SecretKey(), password); err != nil {
+			res.KeychainError = err.Error()
+		}
+	}
+	return res, nil
+}
+
 // Duplicate saves a copy of a connection, password included, named
 // "<name> copy".
 func (s *ConnectionService) Duplicate(id string) (SaveResult, error) {

@@ -260,12 +260,16 @@ func Command(tool string, t Target, o Options) string {
 
 // wrap writes a command, breaking lines with a backslash before 68 columns,
 // so it fits where it is shown.
-func wrap(b *strings.Builder, tool string, args []string) {
+func wrap(b *strings.Builder, tool string, args []string) { wrapAt(b, tool, args, 68) }
+
+// wrapAt is wrap at width columns; an argument longer than that has a
+// line of its own.
+func wrapAt(b *strings.Builder, tool string, args []string, width int) {
 	b.WriteString(tool)
 	line := len(tool)
 	for _, a := range args {
 		q := ShellQuote(a)
-		if line+1+len(q) > 68 {
+		if line+1+len(q) > width-2 {
 			b.WriteString(" \\\n ")
 			line = 1
 		}

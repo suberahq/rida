@@ -28,6 +28,7 @@ type Tools struct {
 	DumpAll  Tool `json:"dumpAll"`
 	Psql     Tool `json:"psql"`
 	Createdb Tool `json:"createdb"`
+	Dropdb   Tool `json:"dropdb"`
 }
 
 // Dirs are the folders searched for the tools, best first: RIDA_PG_BIN
@@ -99,6 +100,7 @@ func Find(ctx context.Context, dirs []string, server int) Tools {
 		t.DumpAll, _ = version(ctx, filepath.Join(d, exe("pg_dumpall")))
 		t.Psql, _ = version(ctx, filepath.Join(d, exe("psql")))
 		t.Createdb, _ = version(ctx, filepath.Join(d, exe("createdb")))
+		t.Dropdb, _ = version(ctx, filepath.Join(d, exe("dropdb")))
 		found = append(found, t)
 	}
 	if len(found) == 0 {

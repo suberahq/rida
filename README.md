@@ -296,6 +296,27 @@ environment, never its command line, so the command you copy has none.
 Rida looks for `pg_dump` on your PATH and where installers put it; set
 `RIDA_PG_BIN` to use another. It must be at least as new as the server.
 
+### Restore a backup
+
+**Restore…** beside a backup, or in the connection menu, restores it with
+`pg_restore`, or `psql` for a SQL script. Before anything runs Rida reads
+the archive and checks it against the server: the versions, the roles it
+names, the extensions it needs, and the schemas a backup of chosen tables
+lacks, which it makes first. It lists the tables with their rows and sizes
+from when the backup was taken. Leave tables out, and the views, keys and
+grants that need them are left out too.
+
+- **Into a new database**, the default, nothing that exists is touched. A
+  restore that fails or is stopped drops the database it made. Once it is
+  done, add it as a connection to look inside and compare.
+- **Into the current database**, you type its name first. It replaces the
+  tables that are there in one transaction, so if anything fails, nothing
+  changes. Views and foreign keys outside the backup that need those tables
+  would stop it, so Rida lists them before you start.
+
+As with backups, the password goes through the environment, the command you
+see and copy has none, and every restore is recorded in History.
+
 ### Ask Rida
 
 <img src="docs/screenshots/ask-results.png" alt="Ask Rida answering how paid revenue moved by week: the query it ran, with its SQL colored and a Copy button, and its 13 rows drawn as a line" width="900">
@@ -550,7 +571,6 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **Inline SQL help** in the query editor: generate, explain and fix.
-- **Restore** a backup into a new database, with checks first.
 - **Agents with guarded access,** and approvals for writes on production.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.

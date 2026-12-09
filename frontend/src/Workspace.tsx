@@ -21,6 +21,7 @@ import { ActivityView } from "./ActivityView";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
+import { RestoreView } from "./RestoreView";
 import { ObjectsView } from "./ObjectsView";
 import { ObjectsSidebar } from "./ObjectsSidebar";
 import { Rail, type Section } from "./Rail";
@@ -86,6 +87,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const [objects, setObjects] = useState<DbObject[]>([]);
   // Which part of the app the rail shows; Tables and Query both show tabs.
   const [section, setSection] = useState<Section>("query");
+  /** A backup to open on the Restore screen. */
+  const [restoreRequest, setRestoreRequest] = useState<{ path: string; n: number } | null>(null);
   const [schema, setSchema] = useState("public");
   const [schemaFocus, setSchemaFocus] = useState<{
     name: string;
@@ -779,6 +782,19 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 environment={environment}
                 objects={objects}
                 onToast={setToast}
+                onRestore={(path) => {
+                  setRestoreRequest((r) => ({ path, n: (r?.n ?? 0) + 1 }));
+                  show("restore");
+                }}
+              />
+              <RestoreView
+                id="restore"
+                active={section === "restore"}
+                session={session}
+                environment={environment}
+                request={restoreRequest}
+                onChangedHere={() => setObjectsKey((k) => k + 1)}
+                onToast={setToast}
               />
               <SettingsView
                 id="settings"
@@ -913,6 +929,15 @@ function ConnectionMenu({
             }}
           >
             Back up…
+          </button>
+          <button
+            className="btn"
+            onClick={() => {
+              setOpen(false);
+              onSection("restore");
+            }}
+          >
+            Restore…
           </button>
           <button className="btn" onClick={onDisconnect}>
             Disconnect and choose another

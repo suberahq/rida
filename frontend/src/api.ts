@@ -1,16 +1,24 @@
 // Thin wrappers over the generated Wails bindings, plus the progress event
 // stream. Everything that crosses into Go goes through this file.
 import { Events } from "@wailsio/runtime";
-import type { BackupProgress as BackupProgressModel } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  BackupProgress as BackupProgressModel,
+  RestoreCheck as RestoreCheckModel,
+  RestorePrep as RestorePrepModel,
+  RestoreProgress as RestoreProgressModel,
+} from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type {
   Info as BackupInfoModel,
   Meta as BackupMetaModel,
   Options as BackupOptionsModel,
+  Archive as ArchiveModel,
+  RestoreOptions as RestoreOptionsModel,
 } from "../bindings/github.com/suberahq/rida/internal/backup/models";
-import { Format, Stage, Verified } from "../bindings/github.com/suberahq/rida/internal/backup/models";
+import { Format, Into, Stage, Verified } from "../bindings/github.com/suberahq/rida/internal/backup/models";
 import * as AISvc from "../bindings/github.com/suberahq/rida/cmd/app/aiservice";
 import * as AskSvc from "../bindings/github.com/suberahq/rida/cmd/app/askservice";
 import * as BackupSvc from "../bindings/github.com/suberahq/rida/cmd/app/backupservice";
+import * as RestoreSvc from "../bindings/github.com/suberahq/rida/cmd/app/restoreservice";
 import * as BoardSvc from "../bindings/github.com/suberahq/rida/cmd/app/boardservice";
 import * as Bench from "../bindings/github.com/suberahq/rida/cmd/app/benchservice";
 import * as Connections from "../bindings/github.com/suberahq/rida/cmd/app/connectionservice";
@@ -144,6 +152,7 @@ import {
   HistoryAdded,
   ImportDropped,
   QueryProgress,
+  RestoreProgress as RestoreProgressEvent,
 } from "../bindings/events";
 
 export type {
@@ -254,6 +263,44 @@ export function onBackupProgress(l: (p: BackupProgressModel) => void): () => voi
   return Events.On(BackupProgressEvent, (ev) => l(ev.data as BackupProgressModel));
 }
 
+export type RestoreOptions = Omit<RestoreOptionsModel, "skip"> & { skip: string[] };
+export type RestoreArchive = Omit<ArchiveModel, "info" | "tables" | "roles" | "extensions" | "schemas" | "counts"> & {
+  info: BackupInfo;
+  tables: NonNullable<ArchiveModel["tables"]>;
+  roles: string[];
+  extensions: string[];
+  schemas: string[];
+  counts: Record<string, number>;
+};
+export type RestoreCheck = Omit<
+  RestoreCheckModel,
+  | "archive"
+  | "missingRoles"
+  | "missingExtensions"
+  | "missingSchemas"
+  | "missingSchemasHere"
+  | "existing"
+  | "blockers"
+  | "databases"
+> & {
+  archive: RestoreArchive;
+  missingRoles: string[];
+  missingExtensions: string[];
+  missingSchemas: string[];
+  missingSchemasHere: string[];
+  existing: Record<string, number>;
+  blockers: NonNullable<RestoreCheckModel["blockers"]>;
+  databases: string[];
+};
+export type RestorePrep = Omit<RestorePrepModel, "backups"> & { backups: BackupInfo[] };
+export type { RestoreProgress } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+export { Into as RestoreInto };
+
+/** Calls a restore progress listener; returns the unsubscribe. */
+export function onRestoreProgress(l: (p: RestoreProgressModel) => void): () => void {
+  return Events.On(RestoreProgressEvent, (ev) => l(ev.data as RestoreProgressModel));
+}
+
 /** The window's session, which saved queries and boards are listed for. */
 let scopeSession = "";
 
@@ -271,6 +318,8 @@ export const api = {
   },
   /** Saves a copy of a connection, password included, named "<name> copy". */
   duplicate: (id: string) => Connections.Duplicate(id),
+  /** Saves a copy of the session's connection for another database on its server. */
+  addDatabase: (sessionId: string, database: string) => Connections.AddDatabase(sessionId, database),
   /** Removes a saved connection and its keychain password. */
   remove: (id: string) => Connections.Delete(id),
   disconnect: (sessionId: string) => Connections.Disconnect(sessionId),
@@ -540,6 +589,44 @@ export const api = {
     /** Asks for a folder; "" when cancelled. */
     chooseFolder: (dir: string) => BackupSvc.ChooseFolder(dir),
     reveal: (path: string) => BackupSvc.Reveal(path),
+  },
+  restore: {
+    /** Reads the database and lists the backups of it in the usual folder. */
+    prepare: async (sessionId: string): Promise<RestorePrep> => {
+      const p = await RestoreSvc.Prepare(sessionId);
+      return { ...p, backups: (p.backups ?? []) as BackupInfo[] };
+    },
+    /** Reads a backup and checks it against the server. */
+    inspect: async (sessionId: string, path: string): Promise<RestoreCheck> => {
+      const c = await RestoreSvc.Inspect(sessionId, path);
+      const a = c.archive;
+      return {
+        ...c,
+        archive: {
+          ...a,
+          info: a.info as BackupInfo,
+          tables: a.tables ?? [],
+          roles: a.roles ?? [],
+          extensions: a.extensions ?? [],
+          schemas: a.schemas ?? [],
+          counts: (a.counts ?? {}) as Record<string, number>,
+        },
+        missingRoles: c.missingRoles ?? [],
+        missingExtensions: c.missingExtensions ?? [],
+        missingSchemas: c.missingSchemas ?? [],
+        missingSchemasHere: c.missingSchemasHere ?? [],
+        existing: (c.existing ?? {}) as Record<string, number>,
+        blockers: c.blockers ?? [],
+        databases: c.databases ?? [],
+      };
+    },
+    /** The commands, without a password, to show and copy. */
+    command: (sessionId: string, o: RestoreOptions) => RestoreSvc.Command(sessionId, o),
+    /** Starts a restore; progress comes through onRestoreProgress. */
+    start: (sessionId: string, o: RestoreOptions) => RestoreSvc.Start(sessionId, o),
+    cancel: (id: string) => RestoreSvc.Cancel(id),
+    /** Asks for a backup file or folder; "" when cancelled. */
+    chooseFile: (dir: string) => RestoreSvc.ChooseFile(dir),
   },
   boards: {
     list: async () => {

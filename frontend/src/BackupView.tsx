@@ -26,6 +26,8 @@ interface Props {
   /** The tables and views, for backing up some of them. */
   objects: DbObject[];
   onToast: (msg: string) => void;
+  /** Opens a backup on the Restore screen. */
+  onRestore: (path: string) => void;
 }
 
 type What = "all" | "some" | "structure";
@@ -54,7 +56,7 @@ function withExt(name: string, format: BackupFormat): string {
  * cost on the right. It runs the pg_dump found on this computer; the
  * password goes to it through its environment, never its command line.
  */
-export function BackupView({ id, active, session, environment, objects, onToast }: Props) {
+export function BackupView({ id, active, session, environment, objects, onToast, onRestore }: Props) {
   const [prep, setPrep] = useState<BackupPrep | null>(null);
   const [prepError, setPrepError] = useState("");
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -250,13 +252,18 @@ export function BackupView({ id, active, session, environment, objects, onToast 
                 <span className={b.meta?.verified === BackupVerified.VerifyFailed ? "bad" : "muted"}>
                   {verifiedLabel(b)}
                 </span>
-                <button
-                  className="btn small backup-reveal"
-                  title={b.path}
-                  onClick={() => api.backup.reveal(b.path).catch((e) => onToast(String(e?.message ?? e)))}
-                >
-                  Show
-                </button>
+                <span className="backup-actions">
+                  <button
+                    className="btn small backup-reveal"
+                    title={b.path}
+                    onClick={() => api.backup.reveal(b.path).catch((e) => onToast(String(e?.message ?? e)))}
+                  >
+                    Show
+                  </button>
+                  <button className="btn small backup-reveal" onClick={() => onRestore(b.path)}>
+                    Restore…
+                  </button>
+                </span>
               </li>
             ))}
           </ul>

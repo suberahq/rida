@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,8 +44,12 @@ type Progress struct {
 	Stage Stage `json:"stage"`
 	// Bytes written so far.
 	Bytes int64 `json:"bytes"`
-	// Table is the table being dumped, as schema.name, when pg_dump says.
+	// Table is the table being dumped, as schema.name, when pg_dump says;
+	// for a restore, the object being created.
 	Table string `json:"table"`
+	// Done and Total count a restore's items; Total is 0 when not known.
+	Done  int `json:"done"`
+	Total int `json:"total"`
 }
 
 // Result is a backup taken.
@@ -54,7 +60,7 @@ type Result struct {
 }
 
 // ErrCancelled is returned when the backup was stopped.
-var ErrCancelled = errors.New("the backup was stopped")
+var ErrCancelled = errors.New("it was stopped")
 
 // ErrExists is returned when the file is already there.
 var ErrExists = errors.New("a backup with this name is already there; choose another name")
@@ -332,6 +338,8 @@ func verifyPlain(path string) error {
 
 // TOCEntry is one item of an archive's table of contents.
 type TOCEntry struct {
+	// ID is the entry's number in the archive.
+	ID int `json:"id"`
 	// Line is pg_restore's line for it, to pass back with --use-list.
 	Line string `json:"line"`
 	// Kind is such as "TABLE", "TABLE DATA", "INDEX" or "FUNCTION".
@@ -339,10 +347,21 @@ type TOCEntry struct {
 	Schema string `json:"schema"`
 	Name   string `json:"name"`
 	Owner  string `json:"owner"`
+	// Deps are the IDs of the entries it needs, when read with ReadDeps.
+	Deps []int `json:"-"`
 }
 
-// List_ reads an archive's table of contents with pg_restore --list.
+// ReadTOC reads an archive's table of contents with pg_restore --list.
 func ReadTOC(ctx context.Context, t Tools, path string) ([]TOCEntry, error) {
+	out, err := listArchive(ctx, t, path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTOC(out), nil
+}
+
+// listArchive is pg_restore --list's output for an archive.
+func listArchive(ctx context.Context, t Tools, path string) (string, error) {
 	cmd := exec.CommandContext(ctx, t.Restore.Path, "--list", path)
 	cmd.Env = append(os.Environ(), "PGAPPNAME=rida-backup")
 	var stderr bytes.Buffer
@@ -350,11 +369,11 @@ func ReadTOC(ctx context.Context, t Tools, path string) ([]TOCEntry, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if msg := tidy(strings.Split(strings.TrimSpace(stderr.String()), "\n")); msg != "" {
-			return nil, errors.New(msg)
+			return "", errors.New(msg)
 		}
-		return nil, err
+		return "", err
 	}
-	return ParseTOC(string(out)), nil
+	return string(out), nil
 }
 
 // ParseTOC reads pg_restore --list output. A line is
@@ -366,8 +385,12 @@ func ParseTOC(out string) []TOCEntry {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, ";") {
 			continue
 		}
-		_, rest, ok := strings.Cut(line, "; ")
+		id, rest, ok := strings.Cut(line, "; ")
 		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(id))
+		if err != nil {
 			continue
 		}
 		f := strings.Fields(rest)
@@ -375,10 +398,11 @@ func ParseTOC(out string) []TOCEntry {
 			continue
 		}
 		f = f[2:] // tableoid, oid
-		e := TOCEntry{Line: line}
-		for _, k := range twoWordKinds {
-			if len(f) >= 2 && f[0]+" "+f[1] == k {
-				e.Kind, f = k, f[2:]
+		e := TOCEntry{ID: n, Line: line}
+		for _, k := range multiWordKinds {
+			n := strings.Count(k, " ") + 1
+			if len(f) >= n && strings.Join(f[:n], " ") == k {
+				e.Kind, f = k, f[n:]
 				break
 			}
 		}
@@ -403,11 +427,20 @@ func ParseTOC(out string) []TOCEntry {
 	return toc
 }
 
-var twoWordKinds = []string{
-	"TABLE DATA", "SEQUENCE SET", "SEQUENCE OWNED", "FK CONSTRAINT", "DEFAULT ACL", "MATERIALIZED VIEW",
-	"FOREIGN TABLE", "TEXT SEARCH", "EVENT TRIGGER", "PUBLICATION TABLE", "ROW SECURITY",
-	"DATABASE PROPERTIES", "BLOB DATA", "LARGE OBJECT", "USER MAPPING", "INDEX ATTACH",
-	"TABLE ATTACH", "STATISTICS DATA",
+// multiWordKinds are the kinds of more than one word, longest first.
+var multiWordKinds = []string{
+	"SEQUENCE OWNED BY", "MATERIALIZED VIEW DATA", "TEXT SEARCH CONFIGURATION", "TEXT SEARCH DICTIONARY",
+	"TEXT SEARCH PARSER", "TEXT SEARCH TEMPLATE", "FOREIGN DATA WRAPPER", "LARGE OBJECTS",
+	"TABLE DATA", "SEQUENCE SET", "FK CONSTRAINT", "DEFAULT ACL", "MATERIALIZED VIEW",
+	"FOREIGN TABLE", "EVENT TRIGGER", "PUBLICATION TABLE", "ROW SECURITY",
+	"DATABASE PROPERTIES", "BLOB DATA", "BLOB METADATA", "LARGE OBJECT", "USER MAPPING", "INDEX ATTACH",
+	"TABLE ATTACH", "STATISTICS DATA", "PUBLICATION TABLES IN SCHEMA", "SEQUENCE OWNED",
+}
+
+func init() {
+	slices.SortStableFunc(multiWordKinds, func(a, b string) int {
+		return strings.Count(b, " ") - strings.Count(a, " ")
+	})
 }
 
 // Free is the free space where dir is, or would be; false when it is

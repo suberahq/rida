@@ -153,6 +153,30 @@ func (s *BackupService) facts(ctx context.Context, sessionID string, t backup.Ta
 	return f, nil
 }
 
+// tableStats are the server's estimates of each table's rows and size,
+// kept with a backup so a restore can show them; none when a query is
+// running on the connection.
+func (s *BackupService) tableStats(ctx context.Context, sessionID string) []backup.TableStat {
+	_, rows, _, err := s.mgr.QueryReadOnly(ctx, sessionID,
+		`SELECT n.nspname || '.' || c.relname, greatest(c.reltuples, 0)::bigint, pg_total_relation_size(c.oid)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+		AND n.nspname NOT LIKE 'pg_toast%'`, nil, 100_000, 15*time.Second)
+	if err != nil {
+		return nil
+	}
+	out := make([]backup.TableStat, 0, len(rows))
+	for _, r := range rows {
+		if len(r) != 3 {
+			continue
+		}
+		n, _ := strconv.ParseInt(str(r[1]), 10, 64)
+		b, _ := strconv.ParseInt(str(r[2]), 10, 64)
+		out = append(out, backup.TableStat{Name: str(r[0]), Rows: n, Bytes: b})
+	}
+	return out
+}
+
 func str(p *string) string {
 	if p == nil {
 		return ""
@@ -253,12 +277,13 @@ func (s *BackupService) run(ctx context.Context, id, sessionID string, t backup.
 		err = errors.New(msg)
 	}
 	if err == nil {
+		stats := s.tableStats(ctx, sessionID)
 		conn, _ := s.history.connection(sessionID)
 		res, err = backup.Run(ctx, backup.Job{
 			Tools: tools, Target: t, Password: password, Options: o,
 			Meta: backup.Meta{
 				Connection: conn.Name, Environment: string(conn.Environment), Database: f.database,
-				Host: t.Host, Server: f.server, DatabaseSize: f.size,
+				Host: t.Host, Server: f.server, DatabaseSize: f.size, Tables: stats,
 			},
 		}, func(p backup.Progress) {
 			s.emit(BackupProgress{ID: id, State: "running", Stage: p.Stage, Bytes: p.Bytes, Table: p.Table, ElapsedMs: elapsed()})

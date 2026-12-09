@@ -2,7 +2,17 @@ import { WolfMark } from "./Welcome";
 
 /** The sections of the app the rail switches between, as in the design. */
 export type Section =
-  "tables" | "query" | "saved" | "boards" | "schema" | "history" | "logs" | "activity" | "settings" | "backup";
+  | "tables"
+  | "query"
+  | "saved"
+  | "boards"
+  | "schema"
+  | "history"
+  | "logs"
+  | "activity"
+  | "settings"
+  | "backup"
+  | "restore";
 
 const ICONS: Record<Section, React.ReactNode> = {
   tables: (
@@ -42,6 +52,12 @@ const ICONS: Record<Section, React.ReactNode> = {
       <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
     </>
   ),
+  restore: (
+    <>
+      <rect x="3" y="4" width="18" height="5" rx="1.5" />
+      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M12 18v-6M9.5 14.5 12 12l2.5 2.5" />
+    </>
+  ),
   settings: (
     <>
       <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
@@ -75,6 +91,7 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
   },
   { section: "settings", label: "Settings", title: "Settings (⌘ ,)" },
   { section: "backup", label: "Backup", title: "Back up this database with pg_dump", rail: false },
+  { section: "restore", label: "Restore", title: "Restore a backup with pg_restore", rail: false },
 ];
 
 /** The dark rail down the left edge: the mark, then one button per section. */

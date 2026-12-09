@@ -26,6 +26,7 @@ func init() {
 	application.RegisterEvent[ChatState](EventAskChat)
 	application.RegisterEvent[bool](EventFullscreen)
 	application.RegisterEvent[BackupProgress](EventBackupProgress)
+	application.RegisterEvent[RestoreProgress](EventRestoreProgress)
 }
 
 // EventFullscreen tells the page the window went full screen (true) or
@@ -111,6 +112,10 @@ func main() {
 	ask.saved, ask.boards = saved, boards
 	bench := newBenchService(mgr, func() { app.Quit() })
 	imports := &ImportService{mgr: mgr, history: recorder}
+	backups := &BackupService{
+		mgr: mgr, history: recorder, log: log,
+		emit: func(p BackupProgress) { app.Event.Emit(EventBackupProgress, p) },
+	}
 	settings.onBlocked = func(n int) { app.Event.Emit(EventCloseBlocked, n) }
 	settings.quit = func() { app.Quit() }
 
@@ -133,9 +138,10 @@ func main() {
 			application.NewService(aiSettings),
 			application.NewService(ask),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
-			application.NewService(&BackupService{
-				mgr: mgr, history: recorder, log: log,
-				emit: func(p BackupProgress) { app.Event.Emit(EventBackupProgress, p) },
+			application.NewService(backups),
+			application.NewService(&RestoreService{
+				backups: backups, mgr: mgr, history: recorder, log: log,
+				emit: func(p RestoreProgress) { app.Event.Emit(EventRestoreProgress, p) },
 			}),
 			application.NewService(bench),
 		},

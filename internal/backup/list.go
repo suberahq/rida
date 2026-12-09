@@ -48,6 +48,17 @@ type Meta struct {
 	Verified Verified `json:"verified,omitempty"`
 	// Entries counts what the archive holds, when it was read back.
 	Entries int `json:"entries,omitempty"`
+	// Tables are the database's tables when it was taken, with the
+	// server's estimates of their rows and sizes.
+	Tables []TableStat `json:"tables,omitempty"`
+}
+
+// TableStat is a table's estimated rows and size, indexes included.
+type TableStat struct {
+	// Name is schema.name.
+	Name  string `json:"name"`
+	Rows  int64  `json:"rows"`
+	Bytes int64  `json:"bytes"`
 }
 
 // Info is a backup found in a folder.
