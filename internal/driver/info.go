@@ -34,4 +34,18 @@ type Info struct {
 	// URLInstanceSep joins a URL's path to its host when the path names a
 	// server instance, as host\instance; empty when it does not.
 	URLInstanceSep string `json:"urlInstanceSep"`
+	// QueryLanguage names the language statements are written in, when it
+	// is not SQL: "GraphQL". The editor, the policies and the assistant
+	// read statements by it.
+	QueryLanguage string `json:"queryLanguage"`
+	// QueryNote tells the assistant, in a few sentences, how statements
+	// are written when they are not SQL, with an example.
+	QueryNote string `json:"queryNote"`
+	// NoDatabase and NoUser hide those fields of the connect form, for
+	// engines that have no database to choose or log in with a key alone.
+	NoDatabase bool `json:"noDatabase"`
+	NoUser     bool `json:"noUser"`
+	// PasswordLabel names the password field when it holds something
+	// else, such as "API key"; empty for "Password".
+	PasswordLabel string `json:"passwordLabel"`
 }

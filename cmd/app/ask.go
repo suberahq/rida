@@ -178,7 +178,9 @@ type chat struct {
 	tables   []string // described so far, for Context
 	system   string
 	// engine names the database engine to the model, such as MySQL.
-	engine   string
+	engine string
+	// note says how the engine's statements are written, when not in SQL.
+	note     string
 	sentInit bool
 	queries  bool // saved queries' SQL may go to the model
 	// notes are the connection's reviewed semantic notes, also written
@@ -274,7 +276,8 @@ func (s *AskService) newChat(sessionID string) (*chat, error) {
 	}
 	c.env = env
 	c.engine = engineLabel(conn.Driver)
-	c.system = systemPrompt(env, c.engine)
+	c.note = engineNote(conn.Driver)
+	c.system = systemPrompt(env, c.engine) + c.note
 	if known && s.notes != nil {
 		// Notes that cannot be read are left out; the notes page says why.
 		if n, err := s.notes.Load(conn.Name); err == nil {
@@ -1147,6 +1150,15 @@ func engineLabel(name string) string {
 		return d.Info().Label
 	}
 	return "an SQL database"
+}
+
+// engineNote tells the model how statements are written for an engine
+// whose language is not SQL; empty for SQL.
+func engineNote(name string) string {
+	if d, err := driver.Lookup(name); err == nil && d.Info().QueryNote != "" {
+		return "\n\n" + d.Info().QueryNote
+	}
+	return ""
 }
 
 func systemPrompt(environment, engine string) string {

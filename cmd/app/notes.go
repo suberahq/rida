@@ -606,7 +606,7 @@ func (s *NotesService) Try(ctx context.Context, sessionID, previous string, t st
 		Decision    string       `json:"decision"`
 		Options     []TermOption `json:"options"`
 	}
-	if err := askOnce(ctx, client, tryPrompt(engineLabel(c.Driver)), prompt, tryTool, &out); err != nil {
+	if err := askOnce(ctx, client, tryPrompt(engineLabel(c.Driver))+engineNote(c.Driver), prompt, tryTool, &out); err != nil {
 		return TermTry{}, err
 	}
 	res := TermTry{SQL: strings.TrimSpace(out.SQL), Explanation: strings.TrimSpace(out.Explanation), Decision: strings.TrimSpace(out.Decision)}

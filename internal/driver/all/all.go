@@ -9,4 +9,5 @@ import (
 	_ "github.com/suberahq/rida/internal/driver/mysql"
 	_ "github.com/suberahq/rida/internal/driver/postgres"
 	_ "github.com/suberahq/rida/internal/driver/sqlite"
+	_ "github.com/suberahq/rida/internal/driver/weaviate"
 )

@@ -317,3 +317,27 @@ func TestCLISQLServerURL(t *testing.T) {
 		t.Errorf("connection %+v", c)
 	}
 }
+
+// TestCLIWeaviateURL reads a weaviate:// URL, with the key from
+// WEAVIATE_API_KEY, and runs a GraphQL query as a read.
+func TestCLIWeaviateURL(t *testing.T) {
+	if os.Getenv("RIDA_TEST_WEAVIATE") != "1" {
+		t.Skip("set RIDA_TEST_WEAVIATE=1 to open a weaviate:// URL")
+	}
+	ctx := context.Background()
+	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+	a := &cliApp{mgr: mgr, getenv: func(k string) string {
+		if k == "WEAVIATE_API_KEY" {
+			return "rida"
+		}
+		return ""
+	}}
+	sid, c, err := a.connect(ctx, "weaviate://127.0.0.1:8080", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Driver != "weaviate" || c.Port != 8080 || sid == "" {
+		t.Errorf("connection %+v", c)
+	}
+}

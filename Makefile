@@ -120,6 +120,11 @@ db-clickhouse-up: ## Start the local ClickHouse (seeds a million events on first
 db-mssql-up: ## Start the local SQL Server (seeds a small shop on first start)
 	docker compose --profile mssql up -d --wait mssql
 
+.PHONY: db-weaviate-up
+db-weaviate-up: ## Start the local Weaviate (seeds authors and articles on first start)
+	docker compose --profile weaviate up -d --wait weaviate
+	docker compose --profile weaviate --profile weaviate-seed run --rm weaviate-seed
+
 .PHONY: db-mssql
 db-mssql: ## Open sqlcmd on the local SQL Server
 	docker compose exec mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U rida -P rida -d rida
@@ -157,6 +162,10 @@ test-clickhouse: db-clickhouse-up ## Run the ClickHouse driver's tests against t
 .PHONY: test-mssql
 test-mssql: db-mssql-up ## Run the SQL Server driver's tests against the local SQL Server
 	RIDA_TEST_MSSQL=1 go test -race -count=1 ./internal/driver/mssql/...
+
+.PHONY: test-weaviate
+test-weaviate: db-weaviate-up ## Run the Weaviate driver's tests against the local Weaviate
+	RIDA_TEST_WEAVIATE=1 go test -race -count=1 ./internal/driver/weaviate/...
 
 .PHONY: fmt
 fmt: ## Format the Go code

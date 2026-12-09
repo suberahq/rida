@@ -13,6 +13,7 @@ import { Clipboard } from "@wailsio/runtime";
 import { PlanView, type PlanState } from "./PlanView";
 import {
   api,
+  engineInfo,
   forgetProgress,
   lastProgress,
   ObjectKind,
@@ -1751,8 +1752,8 @@ export const TabView = forwardRef<TabHandle, Props>(
                       spellCheck={false}
                       autoCapitalize="off"
                       autoCorrect="off"
-                      aria-label="SQL"
-                      placeholder="SELECT …"
+                      aria-label={engineInfo(session.driver)?.queryLanguage || "SQL"}
+                      placeholder={`${engineInfo(session.driver)?.queryLanguage || "SELECT"} …`}
                     />
                   </div>
                   <ResizeHandle

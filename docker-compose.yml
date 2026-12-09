@@ -93,8 +93,41 @@ services:
       retries: 100
       start_period: 20s
 
+  # Weaviate, for its driver. Opt in: make db-weaviate-up, which seeds it
+  # with scripts/seed-weaviate.sh the first time. Its API key is "rida".
+  weaviate:
+    image: cr.weaviate.io/semitechnologies/weaviate:1.34.0
+    profiles: ["weaviate"]
+    environment:
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "false"
+      AUTHENTICATION_APIKEY_ENABLED: "true"
+      AUTHENTICATION_APIKEY_ALLOWED_KEYS: rida
+      AUTHENTICATION_APIKEY_USERS: rida
+      DEFAULT_VECTORIZER_MODULE: none
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      CLUSTER_HOSTNAME: node1
+    ports:
+      - "127.0.0.1:${RIDA_WEAVIATE_PORT:-8080}:8080"
+    volumes:
+      - weaviatedata:/var/lib/weaviate
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/v1/.well-known/ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+  weaviate-seed:
+    image: curlimages/curl:8.11.1
+    profiles: ["weaviate-seed"]
+    depends_on:
+      weaviate: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/seed/seed-weaviate.sh"]
+    volumes:
+      - ./scripts/seed-weaviate.sh:/seed/seed-weaviate.sh:ro
+
 volumes:
   pgdata:
   mysqldata:
   clickhousedata:
   mssqldata:
+  weaviatedata:

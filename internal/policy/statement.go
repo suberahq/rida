@@ -53,6 +53,7 @@ func (s Statement) Changes() bool {
 
 var (
 	keyword    = regexp.MustCompile(`^[A-Za-z_]+`)
+	nameWord   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
 	whereWord  = regexp.MustCompile(`(?i)\bwhere\b`)
 	modifyWord = regexp.MustCompile(`(?i)\b(insert|update|delete|merge)\b`)
 	selectInto = regexp.MustCompile(`(?i)^select\b.*?\binto\b\s+(?:temp(?:orary)?\s+|unlogged\s+|table\s+)*[A-Za-z_"#\[]`)
@@ -96,13 +97,53 @@ var kinds = map[string]Kind{
 	"unlisten": KindSession, "notify": KindSession, "prepare": KindSession, "deallocate": KindSession,
 }
 
-// Classify splits sql into its statements and says what each does.
+// Classify splits sql into its statements and says what each does. A
+// GraphQL document is one statement: a query reads, and a mutation may
+// change anything.
 func Classify(sql string) []Statement {
+	if op, ok := graphQL(sql); ok {
+		s := Statement{Text: strings.TrimSpace(sql), clean: sql, Words: strings.ToUpper(op), Kind: KindRead}
+		if op == "mutation" {
+			s.Kind = KindCall
+		}
+		return []Statement{s}
+	}
 	var out []Statement
 	for _, p := range split(sql) {
 		out = append(out, classify(p.text, p.clean))
 	}
 	return out
+}
+
+// graphQL reports whether text is a GraphQL document, and its first
+// operation: query (as { … } is), mutation or subscription. No SQL
+// statement starts with a brace or these words.
+func graphQL(text string) (string, bool) {
+	for {
+		text = strings.TrimLeft(text, " \t\r\n,\ufeff")
+		if !strings.HasPrefix(text, "#") {
+			break
+		}
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	if strings.HasPrefix(text, "{") {
+		return "query", true
+	}
+	w := keyword.FindString(text)
+	switch w {
+	case "query", "mutation", "subscription":
+		if rest := strings.TrimLeft(text[len(w):], " \t\r\n"); rest == "" || strings.ContainsAny(rest[:1], "{(") || keyword.MatchString(rest) && graphQLName(rest) {
+			return w, true
+		}
+	}
+	return "", false
+}
+
+// graphQLName reports whether an operation's name is followed by its
+// variables or selection, as in query Recent { … }.
+func graphQLName(rest string) bool {
+	rest = strings.TrimLeft(rest[len(nameWord.FindString(rest)):], " \t\r\n")
+	return rest != "" && strings.ContainsAny(rest[:1], "{(")
 }
 
 func classify(text, clean string) Statement {

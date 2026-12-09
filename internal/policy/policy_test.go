@@ -207,3 +207,21 @@ func TestTarget(t *testing.T) {
 		t.Errorf("Returning: %q", s)
 	}
 }
+
+func TestClassifyGraphQL(t *testing.T) {
+	for q, want := range map[string]Kind{
+		"{ Get { Article(limit: 2) { title } } }":                            KindRead,
+		"# recent\nquery Recent2 { Get { Article { title } } }":              KindRead,
+		"query($n: Int) { Get { Article(limit: $n) { title } } }":            KindRead,
+		"mutation { deleteArticle(id: \"x\") { id } }":                       KindCall,
+		"{ Get { Article(where: {valueText: \"a; DROP TABLE x\"}) { a } } }": KindRead,
+	} {
+		st := Classify(q)
+		if len(st) != 1 || st[0].Kind != want {
+			t.Errorf("%q: %+v", q, st)
+		}
+	}
+	if st := Classify("SELECT 1; query"); len(st) != 2 || st[0].Kind != KindRead {
+		t.Errorf("SQL then a word: %+v", st)
+	}
+}

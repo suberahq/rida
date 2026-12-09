@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/MySQL-supported-4479A1" alt="MySQL">
   <img src="https://img.shields.io/badge/ClickHouse-supported-FFCC01" alt="ClickHouse">
   <img src="https://img.shields.io/badge/SQL%20Server-supported-CC2927" alt="SQL Server">
+  <img src="https://img.shields.io/badge/Weaviate-supported-00C9A7" alt="Weaviate">
   <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
@@ -39,7 +40,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server** and **SQLite** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server**, **SQLite** and **Weaviate** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -213,6 +214,37 @@ read-only policies run only statements that read, inside a transaction that
 is always rolled back. Explain, editing rows and structure, Import, Health,
 Activity and Windows or Microsoft Entra logins are not built for SQL Server
 yet; without a plan to price, a policy's cost limit stops every write.
+
+#### A Weaviate server
+
+Switch **Engine** to Weaviate, or paste a URL such as
+`weaviate://my-cluster.weaviate.cloud:443`, with the API key in **API key**
+or, from the command line, in `WEAVIATE_API_KEY`. Rida speaks Weaviate's
+REST and GraphQL API, so it works with your own server and with Weaviate
+Cloud. The connection test says when the key is wrong or missing.
+
+Collections are listed as tables under **collections**, with how many
+objects each holds. A collection's columns are `_id` and its properties;
+a reference shows the ids it points to, and opens the object it names.
+Filters and sorting in the grid become Weaviate's own `where` and `sort`,
+each value written as its property's type. **Structure** shows the vector
+index, its distance and vectorizer, and which properties can be filtered,
+searched by keyword or compared as ranges; **Schema** shows each
+collection's definition.
+
+Statements are GraphQL queries:
+
+```graphql
+{ Get { Article(nearText: {concepts: ["wolves"]}, limit: 5) {
+    title writtenBy { ... on Author { name } } _additional { distance } } } }
+```
+
+Nested fields become dotted columns, and `_additional` fields become `_id`,
+`_distance` and so on. The first collection a query reads fills the grid,
+and Aggregate queries are tables too. GraphQL to Weaviate only reads, so
+no query needs trying first or approving; Ask Rida and agents write GraphQL
+for it. Adding and changing objects, Explain, collections with tenants,
+Health and Activity are not built for Weaviate yet.
 
 #### A ClickHouse server
 
@@ -958,7 +990,9 @@ password `rida`), and `make test-clickhouse` runs its tests. `make
 db-mssql-up` starts SQL Server 2022 with the same shop
 (`sqlserver://rida@localhost:1433?database=rida`, password `rida`), and
 `make test-mssql` runs its tests; on Apple silicon, Docker Desktop runs it
-with Rosetta.
+with Rosetta. `make db-weaviate-up` starts Weaviate with a small magazine
+(`weaviate://localhost:8080`, API key `rida`), and `make test-weaviate` runs
+its tests.
 
 `make package` builds an installer for your OS: a `.dmg` on macOS, an
 AppImage, `.deb`, `.rpm` and Arch package on Linux, or an NSIS installer on
@@ -1038,6 +1072,7 @@ internal/driver/postgres/   the PostgreSQL driver (pgx)
 internal/driver/mysql/      the MySQL and MariaDB driver (go-sql-driver/mysql)
 internal/driver/clickhouse/ the ClickHouse driver (its HTTP interface, no library)
 internal/driver/mssql/      the SQL Server driver (microsoft/go-mssqldb)
+internal/driver/weaviate/   the Weaviate driver (its REST and GraphQL API, no library)
 internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
 internal/store/    connections, history, saved queries and settings on disk
@@ -1054,10 +1089,12 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines:** Weaviate, MongoDB and Redis.
+- **More engines:** MongoDB and Redis.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
   structure, editing ClickHouse and SQL Server rows, Health and Activity,
   and Explain on ClickHouse and SQL Server.
+- **More of Weaviate:** adding and changing objects, collections with
+  tenants, and searching by meaning from the grid.
 
 ## Contributing
 

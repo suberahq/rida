@@ -478,6 +478,69 @@ func TestSQLServerConnection(t *testing.T) {
 	}
 }
 
+func TestWeaviateConnection(t *testing.T) {
+	if os.Getenv("RIDA_TEST_WEAVIATE") != "1" {
+		t.Skip("set RIDA_TEST_WEAVIATE=1 to test against Weaviate")
+	}
+	s, _, _ := newTestService(t)
+	ctx := context.Background()
+	form := ConnectForm{Name: "magazine", Driver: "weaviate", Environment: store.EnvLocal, Host: "127.0.0.1", Port: 8080, Password: "rida"}
+	r, err := s.Test(ctx, form, "t")
+	if err != nil || !r.OK || !strings.HasPrefix(r.ServerVersion, "1.") {
+		t.Fatalf("test: %+v %v", r, err)
+	}
+	if last := r.Steps[len(r.Steps)-1].Name; last != "Log in with the API key" {
+		t.Errorf("login step %q", last)
+	}
+	bad := form
+	bad.Password = "wrong"
+	r, err = s.Test(ctx, bad, "t")
+	if err != nil || r.OK || r.Advice == nil || r.Advice.Title != "Wrong API key" {
+		t.Errorf("wrong key: %+v %v", r.Advice, err)
+	}
+	res, err := s.Connect(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session.Driver != "weaviate" || res.Session.Capabilities.Transactions {
+		t.Errorf("session %+v", res.Session)
+	}
+	// A typed query runs as a read, and so does browsing.
+	read := func(start func() (string, error)) (core.Progress, [][]*string) {
+		t.Helper()
+		id, err := start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 200; i++ {
+			p, err := s.mgr.Progress(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.State != core.StateRunning {
+				rows, _ := s.mgr.Rows(id, 0, 100)
+				return p, rows
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("still running")
+		return core.Progress{}, nil
+	}
+	p, rows := read(func() (string, error) {
+		return s.mgr.Run(res.Session.ID, `{ Get { Author(sort: [{path: ["name"], order: asc}]) { name country } } }`)
+	})
+	if p.State != core.StateDone || len(rows) != 5 || *rows[0][0] != "Ann Tamm" {
+		t.Errorf("run: %+v %d", p, len(rows))
+	}
+	p, rows = read(func() (string, error) {
+		return s.mgr.Browse(res.Session.ID, driver.Select{Schema: "collections", Name: "Article", Limit: 7,
+			Filters: []driver.Filter{{Column: "tags", Op: driver.OpEq, Value: "food"}}, OrderBy: []string{"_id"}})
+	})
+	if p.State != core.StateDone || len(rows) != 7 || p.Columns[0].Name != "_id" {
+		t.Errorf("browse: %+v %d", p, len(rows))
+	}
+}
+
 func TestPromptsNameTheEngine(t *testing.T) {
 	for _, p := range []string{systemPrompt("production", "ClickHouse"), inlineSystem("production", "ClickHouse", InlineExplain), tryPrompt("ClickHouse")} {
 		if !strings.Contains(p, "ClickHouse") || strings.Contains(p, "PostgreSQL") {
@@ -486,5 +549,8 @@ func TestPromptsNameTheEngine(t *testing.T) {
 	}
 	if engineLabel("mysql") != "MySQL" || engineLabel("nope") != "an SQL database" {
 		t.Error("engineLabel")
+	}
+	if engineNote("mysql") != "" || !strings.Contains(engineNote("weaviate"), "GraphQL") {
+		t.Error("engineNote")
 	}
 }

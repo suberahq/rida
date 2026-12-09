@@ -134,14 +134,15 @@ function plannedSteps(f: typeof empty): TestStep[] {
       ms: 0,
     }));
   const ssh = parseSSH(f.ssh);
+  const info = engineInfo(f.driver);
   return [
     ...(ssh
       ? [`Open SSH tunnel through ${ssh.host.includes(":") ? `[${ssh.host}]` : ssh.host}:${ssh.port || 22}`]
       : []),
     "Look up host name",
-    `Open port ${Number(f.port) || engineInfo(f.driver)?.defaultPort || ""}`,
+    `Open port ${Number(f.port) || info?.defaultPort || ""}`,
     "TLS handshake",
-    `Log in as ${f.user || "the default user"}`,
+    info?.noUser ? `Log in with the ${info.passwordLabel || "password"}` : `Log in as ${f.user || "the default user"}`,
   ].map((name) => ({ name, state: StepState.StepWaiting, detail: "", ms: 0 }));
 }
 
@@ -730,14 +731,15 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                     "hint bad-text",
                   )}
                   {field("port", "Port", { inputMode: "numeric", className: "m" })}
-                  {field("database", "Database", {
-                    className: "m",
-                    spellCheck: false,
-                  })}
-                  {field("user", "User", { className: "m", spellCheck: false })}
+                  {!engineInfo(form.driver)?.noDatabase &&
+                    field("database", "Database", {
+                      className: "m",
+                      spellCheck: false,
+                    })}
+                  {!engineInfo(form.driver)?.noUser && field("user", "User", { className: "m", spellCheck: false })}
                   {field(
                     "password",
-                    "Password",
+                    engineInfo(form.driver)?.passwordLabel || "Password",
                     { type: "password", autoComplete: "off" },
                     savedId
                       ? "Leave empty to use the one saved in the system keychain"

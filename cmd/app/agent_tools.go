@@ -306,6 +306,9 @@ func (t *agentTools) call(ctx context.Context, name string, raw json.RawMessage)
 				}
 			}
 			b.WriteString("\n")
+			if note := engineNote(c.Driver); note != "" {
+				b.WriteString("  " + strings.TrimSpace(note) + "\n")
+			}
 		}
 		return b.String(), nil
 

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -68,19 +69,23 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 	if drv.Capabilities().File {
 		return diagnoseFile(ctx, drv, cfg, onStep), nil
 	}
+	info := drv.Info()
 	port := cfg.Port
 	if port == 0 {
-		port = 5432
+		port = info.DefaultPort
 	}
-	user := cfg.User
-	if user == "" {
-		user = "the default user"
+	login := "Log in as " + cfg.User
+	switch {
+	case info.NoUser:
+		login = "Log in with the " + cmp.Or(info.PasswordLabel, "password")
+	case cfg.User == "":
+		login = "Log in as the default user"
 	}
 	t := ConnTest{Steps: []TestStep{
 		{Name: "Look up host name", State: StepWaiting},
 		{Name: fmt.Sprintf("Open port %d", port), State: StepWaiting},
 		{Name: "TLS handshake", State: StepWaiting},
-		{Name: "Log in as " + user, State: StepWaiting},
+		{Name: login, State: StepWaiting},
 	}}
 	// The steps in order; a tunnel opens first.
 	stepTunnel, stepLookup, stepPort, stepTLS, stepLogin := -1, 0, 1, 2, 3

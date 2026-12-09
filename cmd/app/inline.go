@@ -92,7 +92,7 @@ func (s *AskService) Inline(ctx context.Context, sessionID string, req InlineReq
 	}
 	// The editor's helper reads the schema only.
 	c.rows, c.recent = false, nil
-	c.system = inlineSystem(c.env, c.engine, req.Mode)
+	c.system = inlineSystem(c.env, c.engine, req.Mode) + c.note
 	if c.notesText != "" {
 		c.system += "\n\nThe team's semantic notes on this database:\n\n" + c.notesText
 	}
