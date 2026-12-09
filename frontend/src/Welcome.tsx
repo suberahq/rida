@@ -1,6 +1,15 @@
 import { Browser } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
-import { api, Environment, savedForm, TLSMode, type Connection, type ConnectResult } from "./api";
+import {
+  api,
+  baseName,
+  Environment,
+  isFileDriver,
+  savedForm,
+  TLSMode,
+  type Connection,
+  type ConnectResult,
+} from "./api";
 import { fmtLastRun } from "./saved";
 import { MOD } from "./TabView";
 
@@ -47,7 +56,8 @@ const RECENT = 6;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 /** The label the workspace header shows for a connection. */
-export const connectionLabel = (c: { name: string; user: string; host: string }) => `${c.name} · ${c.user}@${c.host}`;
+export const connectionLabel = (c: { name: string; user: string; host: string; driver?: string; database?: string }) =>
+  isFileDriver(c.driver) ? `${c.name} · ${baseName(c.database ?? "")}` : `${c.name} · ${c.user}@${c.host}`;
 
 /**
  * parseURL reads "postgres://user:password@host:5432/database". It returns
@@ -114,7 +124,8 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
     api.drivers().then(setDrivers, () => {});
   }, []);
 
-  const driver = drivers[0] ?? "postgres";
+  // A pasted URL is PostgreSQL's.
+  const driver = drivers.includes("postgres") ? "postgres" : (drivers[0] ?? "postgres");
   const lastUsed = (c: Connection) => (c.lastUsed ? Date.parse(c.lastUsed) : 0);
   const recent = [...(saved ?? [])]
     .sort((a, b) => lastUsed(b) - lastUsed(a) || a.name.localeCompare(b.name))
@@ -270,9 +281,15 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
                 <span className="welcome-recent-name">
                   <span style={{ fontWeight: 600 }}>{c.name}</span>
                   <span className="m muted">
-                    {c.host}
-                    {c.port && c.port !== 5432 ? `:${c.port}` : ""} · {c.database || "default database"}
-                    {c.ssh && " · via SSH"}
+                    {isFileDriver(c.driver) ? (
+                      <>{c.database} · SQLite</>
+                    ) : (
+                      <>
+                        {c.host}
+                        {c.port && c.port !== 5432 ? `:${c.port}` : ""} · {c.database || "default database"}
+                        {c.ssh && " · via SSH"}
+                      </>
+                    )}
                     {c.environment === "production" && " · production"}
                   </span>
                 </span>

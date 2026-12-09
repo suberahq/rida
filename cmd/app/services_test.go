@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -314,5 +315,68 @@ func TestSaveKeepsCertificateFiles(t *testing.T) {
 	}
 	if c, _ := conns.Get(c.ID); c.TLSCA != "" {
 		t.Errorf("TLS off kept %q", c.TLSCA)
+	}
+}
+
+func TestSQLiteConnection(t *testing.T) {
+	s, conns, secrets := newTestService(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shop.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	notDB := filepath.Join(dir, "notes.txt")
+	_ = os.WriteFile(notDB, []byte(strings.Repeat("not a database ", 100)), 0o600)
+
+	ctx := context.Background()
+	for _, c := range []struct {
+		file, title string
+	}{
+		{"", "Choose the database file"},
+		{filepath.Join(dir, "missing.db"), "There is no file at this path"},
+		{dir, "This is a folder"},
+		{notDB, "This file is not a database"},
+	} {
+		r, err := s.Test(ctx, ConnectForm{Driver: "sqlite", Database: c.file}, "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.OK || r.Advice == nil || r.Advice.Title != c.title || r.Advice.Fix != driver.FixChooseFile {
+			t.Errorf("%s: %+v %+v", filepath.Base(c.file), r, r.Advice)
+		}
+	}
+	r, err := s.Test(ctx, ConnectForm{Driver: "sqlite", Database: path}, "t")
+	if err != nil || !r.OK || len(r.Steps) != 2 || r.ServerVersion == "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+
+	// Host settings the form still holds are not kept, nor is a password.
+	form := ConnectForm{
+		Name: "shop", Driver: "sqlite", Environment: store.EnvLocal, Database: " " + path + " ",
+		Host: "db.example.com", Port: 5432, User: "rida", Password: "pw", TLS: driver.TLSVerify, TLSCA: "/nowhere.pem",
+		SSH: &store.SSHTunnel{Host: "bastion", User: "deploy"},
+	}
+	res, err := s.Connect(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.mgr.Disconnect(ctx, res.Session.ID)
+	c, _ := conns.Get(res.ConnectionID)
+	if c.Database != path || c.Host != "" || c.Port != 0 || c.User != "" || c.TLS != "" || c.TLSCA != "" || c.SSH != nil {
+		t.Errorf("saved %+v", c)
+	}
+	if _, err := secrets.Get(c.SecretKey()); !errors.Is(err, store.ErrSecretNotFound) {
+		t.Errorf("a password was saved for a file: %v", err)
+	}
+	if !res.Session.Capabilities.File || res.Session.Driver != "sqlite" {
+		t.Errorf("session %+v", res.Session)
+	}
+	if e := s.Engines(); len(e) < 2 || e[0].Driver != "postgres" || e[0].Label != "PostgreSQL" || e[0].File {
+		t.Errorf("engines %+v", e)
 	}
 }

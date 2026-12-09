@@ -13,6 +13,7 @@
   <a href="https://github.com/suberahq/rida/actions/workflows/ci.yml"><img src="https://github.com/suberahq/rida/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E6BA8" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/PostgreSQL-supported-336791" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
 
@@ -35,7 +36,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL** and **SQLite** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -105,6 +106,22 @@ trust it. Trusted keys go to Rida's own `known_hosts` file; Rida also reads
 `~/.ssh/known_hosts` and never writes to it. A key that changed stops the
 connection. Queries, cancelling a query, backups and restores all go
 through the tunnel; it closes when you disconnect.
+
+#### An SQLite file
+
+<img src="docs/screenshots/sqlite.png" alt="A new SQLite connection: the engine switched to SQLite, the database file chosen, and the test finding the file and opening it" width="900">
+
+Switch **Engine** to SQLite and choose the database file. There is no host,
+login or password, and nothing goes to the keychain. Rida opens the file
+where it is, and never makes an empty one by mistake: the test says when
+there is no file at the path, it is a folder or it is not a database, and
+**Choose the file…** picks another. A new connection takes its name from the
+file.
+
+Tables, views, the schema diagram, queries, saved queries, boards, Ask
+Rida, history and agents work as they do for PostgreSQL. Structure is shown
+to read; change it with a statement in a query tab. Health, Activity,
+Backup and Restore, which are PostgreSQL's, are not offered.
 
 ### Browse tables without waiting
 
@@ -890,6 +907,7 @@ cmd/app/           the application: services the interface calls
 internal/core/     sessions, running queries, row spooling, parameters
 internal/driver/   the driver interface and its capabilities
 internal/driver/postgres/   the PostgreSQL driver (pgx)
+internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
 internal/store/    connections, history, saved queries and settings on disk
 internal/ai/       the model interface, and clients for Anthropic and
@@ -905,7 +923,8 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines,** starting with SQLite.
+- **More for SQLite:** query plans, and editing structure and rows.
+- **More engines.**
 
 ## Contributing
 

@@ -1,7 +1,8 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   api,
   onSavedChanged,
+  engineLabel,
   onAgentOpen,
   onAgentRequest,
   onAgents,
@@ -40,7 +41,7 @@ import { BackupView } from "./BackupView";
 import { RestoreView } from "./RestoreView";
 import { ObjectsView } from "./ObjectsView";
 import { ObjectsSidebar } from "./ObjectsSidebar";
-import { Rail, type Section } from "./Rail";
+import { Rail, unusedSections, type Section } from "./Rail";
 import { initialValues } from "./saved";
 import { SavedEditor, SavedView } from "./SavedView";
 import { BoardsView } from "./BoardsView";
@@ -82,7 +83,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
       id: newTabId(),
       kind: "query",
       title: "Query 1",
-      initialSql: "SELECT * FROM big_table",
+      initialSql: "",
     },
   ]);
   const [activeId, setActiveId] = useState(() => tabs[0].id);
@@ -204,6 +205,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   // Tabs in the order they were last shown, latest last.
   const shownOrder = useRef<string[]>([]);
   const commandBar = useRef<CommandBarHandle>(null);
+  const unused = useMemo(() => unusedSections(session), [session]);
 
   const active = tabs.find((t) => t.id === activeId) ?? null;
   // Another tab shown, or a new one opened, hides the import page.
@@ -273,6 +275,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
 
   /** Shows a section; Tables and Query bring forward their latest tab. */
   function show(s: Section) {
+    if (unused.has(s)) return;
     if (s === "tables" || s === "query") {
       const wanted = (t: TabSpec) => (s === "query" ? t.kind === "query" : t.kind !== "query");
       const latest = [...shownOrder.current].reverse().find((id) => tabs.some((t) => t.id === id && wanted(t)));
@@ -507,6 +510,8 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
           environment={environment}
           version={session.serverVersion}
           processId={session.processId}
+          engine={engineLabel(session.driver)}
+          unused={unused}
           onDisconnect={onDisconnect}
           onSection={show}
         />
@@ -523,6 +528,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
             setSection("saved");
           }}
           onSection={show}
+          hidden={unused}
         />
         <button className="btn wide-only" onClick={() => newQuery()}>
           New query
@@ -563,7 +569,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
             Review change
           </button>
         )}
-        {onTabs && active?.kind === "query" && (
+        {onTabs && active?.kind === "query" && session.capabilities.Explain && (
           <button
             className="btn"
             onClick={() => activeHandle()?.explain()}
@@ -588,7 +594,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
         )}
       </header>
       <div className="app-body">
-        <Rail current={section} onSelect={show} badges={{ agents: waiting }} />
+        <Rail current={section} onSelect={show} badges={{ agents: waiting }} hidden={unused} />
         <div className="workspace">
           <div className="sections-row">
             <div className="sections">
@@ -1115,6 +1121,8 @@ function ConnectionMenu({
   environment,
   version,
   processId,
+  engine,
+  unused,
   onDisconnect,
   onSection,
 }: {
@@ -1122,6 +1130,9 @@ function ConnectionMenu({
   environment: Environment | "";
   version: string;
   processId: number;
+  /** The engine's name, such as PostgreSQL. */
+  engine: string;
+  unused: Set<Section>;
   onDisconnect: () => void;
   onSection: (s: Section) => void;
 }) {
@@ -1150,32 +1161,40 @@ function ConnectionMenu({
       >
         <span className={`dot ${environment}`} aria-hidden="true" />
         <span style={{ fontWeight: 500 }}>{name}</span>
-        <span className="muted">PostgreSQL {version}</span>
+        <span className="muted">
+          {engine} {version}
+        </span>
       </button>
       {open && (
         <div className="conn-popover" role="dialog" aria-label="Connection">
           {address && <div className="m conn-address">{address}</div>}
           <div className="muted">
-            {environment ? `${envLabel(environment)} · ` : ""}PostgreSQL {version} · server process {processId}
+            {environment ? `${envLabel(environment)} · ` : ""}
+            {engine} {version}
+            {processId ? ` · server process ${processId}` : ""}
           </div>
-          <button
-            className="btn"
-            onClick={() => {
-              setOpen(false);
-              onSection("backup");
-            }}
-          >
-            Back up…
-          </button>
-          <button
-            className="btn"
-            onClick={() => {
-              setOpen(false);
-              onSection("restore");
-            }}
-          >
-            Restore…
-          </button>
+          {!unused.has("backup") && (
+            <button
+              className="btn"
+              onClick={() => {
+                setOpen(false);
+                onSection("backup");
+              }}
+            >
+              Back up…
+            </button>
+          )}
+          {!unused.has("restore") && (
+            <button
+              className="btn"
+              onClick={() => {
+                setOpen(false);
+                onSection("restore");
+              }}
+            >
+              Restore…
+            </button>
+          )}
           <button className="btn" onClick={onDisconnect}>
             Disconnect and choose another
           </button>

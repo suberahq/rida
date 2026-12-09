@@ -407,6 +407,8 @@ export function savedForm(c: Connection): ConnectForm {
 
 export const api = {
   drivers: async () => (await Connections.Drivers()) ?? [],
+  /** The engines the connect form offers, PostgreSQL first. */
+  engines: async () => (await Connections.Engines()) ?? [],
   saved: async () => (await Connections.Saved()) ?? [],
   connect: (f: ConnectForm) => Connections.Connect(f),
   /** Saves the connection without connecting; an empty password keeps the saved one. */
@@ -421,6 +423,8 @@ export const api = {
   trustHost: (t: SSHTunnel, fingerprint: string) => Connections.TrustHost(t, fingerprint),
   /** Asks for an SSH private key; "" when cancelled. */
   chooseKeyFile: () => Connections.ChooseKeyFile(),
+  /** Asks for a database file, such as an SQLite one; "" when none is chosen. */
+  chooseDatabaseFile: () => Connections.ChooseDatabaseFile(),
   /** Asks for a CA certificate, a client certificate or its key; "" when none is chosen. */
   chooseCertFile: (kind: "ca" | "cert" | "key") => Connections.ChooseCertFile(kind),
   /** Saves a copy of a connection, password included, named "<name> copy". */
@@ -1376,3 +1380,17 @@ export { Actor, Check };
 
 export type StagingRunData = Omit<StagingRun, "checks"> & { checks: ChangeCheck[] };
 export type { ChangeOutcome, ChangeProgress, ChangeReview, StagingTarget };
+
+/** Engines whose database is a file on this computer, with no host or login. */
+export const isFileDriver = (driver: string | undefined) => driver === "sqlite";
+
+/** An engine's name for people. */
+export const engineLabel = (driver: string | undefined) =>
+  driver === "sqlite" ? "SQLite" : !driver || driver === "postgres" ? "PostgreSQL" : driver;
+
+/** The last part of a path: "shop.db" for "~/data/shop.db". */
+export const baseName = (path: string) =>
+  path
+    .replace(/[/\\]+$/, "")
+    .split(/[/\\]/)
+    .pop() || path;

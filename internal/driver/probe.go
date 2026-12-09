@@ -50,6 +50,8 @@ const (
 	FixTrustHost Fix = "trustHost"
 	// FixChooseCA asks for the CA certificate that signs the server's.
 	FixChooseCA Fix = "chooseCA"
+	// FixChooseFile: choose the database file.
+	FixChooseFile Fix = "chooseFile"
 )
 
 // Advice explains a failed connection in words a person can act on.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -244,12 +245,72 @@ func (s *ConnectionService) copySecrets(from, to store.Connection) string {
 // Drivers lists the registered database drivers.
 func (s *ConnectionService) Drivers() []string { return driver.Names() }
 
+// Engine is a driver as the connect form offers it.
+type Engine struct {
+	// Driver is its name, such as "postgres".
+	Driver string `json:"driver"`
+	// Label names it for people, such as "PostgreSQL".
+	Label string `json:"label"`
+	// File is true when the database is a file on this computer, with no
+	// host, user, password, TLS or tunnel.
+	File bool `json:"file"`
+}
+
+// engineLabels name the drivers for people.
+var engineLabels = map[string]string{"postgres": "PostgreSQL", "sqlite": "SQLite"}
+
+// Engines lists the drivers the connect form offers, PostgreSQL first.
+func (s *ConnectionService) Engines() []Engine {
+	var out []Engine
+	for _, name := range driver.Names() {
+		d, err := driver.Lookup(name)
+		if err != nil {
+			continue
+		}
+		label := engineLabels[name]
+		if label == "" {
+			label = name
+		}
+		out = append(out, Engine{Driver: name, Label: label, File: d.Capabilities().File})
+	}
+	slices.SortStableFunc(out, func(a, b Engine) int {
+		if (a.Driver == "postgres") != (b.Driver == "postgres") {
+			if a.Driver == "postgres" {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// fileDriver reports whether the driver opens a file on this computer.
+func fileDriver(name string) bool {
+	d, err := driver.Lookup(name)
+	return err == nil && d.Capabilities().File
+}
+
+// normalized is f without what a database file does not use: a host,
+// port, user, password, TLS and an SSH tunnel. The path is trimmed.
+func (f ConnectForm) normalized() ConnectForm {
+	if !fileDriver(f.Driver) {
+		return f
+	}
+	f.Host, f.Port, f.User, f.Password = "", 0, "", ""
+	f.TLS, f.TLSCA, f.TLSCert, f.TLSKey = driver.TLSPrefer, "", "", ""
+	f.SSH, f.SSHSecret = nil, ""
+	f.Database = strings.TrimSpace(f.Database)
+	return f
+}
+
 // Saved lists saved connections, without passwords.
 func (s *ConnectionService) Saved() ([]store.Connection, error) { return s.conns.List() }
 
 // Connect opens a session and saves the connection, with its password in the
 // OS keychain.
 func (s *ConnectionService) Connect(ctx context.Context, f ConnectForm) (ConnectResult, error) {
+	f = f.normalized()
 	if err := f.check(); err != nil {
 		return ConnectResult{}, err
 	}
@@ -281,6 +342,7 @@ func (s *ConnectionService) Connect(ctx context.Context, f ConnectForm) (Connect
 // password, when given, replaces the one in the keychain; an empty password
 // leaves it as it is.
 func (s *ConnectionService) Save(f ConnectForm) (SaveResult, error) {
+	f = f.normalized()
 	if err := f.check(); err != nil {
 		return SaveResult{}, err
 	}
@@ -320,6 +382,7 @@ func (s *ConnectionService) connConfig(f ConnectForm) (driver.ConnConfig, error)
 // Test tests the form's settings one step at a time, saving nothing. The
 // steps arrive as EventConnectionTest events with testID as they run.
 func (s *ConnectionService) Test(ctx context.Context, f ConnectForm, testID string) (core.ConnTest, error) {
+	f = f.normalized()
 	if f.Driver == "" {
 		return core.ConnTest{}, errors.New("choose a driver")
 	}

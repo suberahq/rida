@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api,
+  baseName,
+  engineLabel,
   Environment,
+  isFileDriver,
   onTestProgress,
   StepState,
   TLSMode,
@@ -52,6 +55,8 @@ export const TLS_MODES: { mode: TLSMode; label: string; hint: string }[] = [
 const empty = {
   name: "",
   environment: "" as Environment | "",
+  /** The engine; for a file one, database is the file's path. */
+  driver: "postgres",
   host: "localhost",
   port: "5432",
   database: "",
@@ -72,6 +77,7 @@ const empty = {
 const testKey = (f: typeof empty, savedId: string) =>
   JSON.stringify([
     savedId,
+    f.driver,
     f.host,
     f.port,
     f.database,
@@ -111,6 +117,13 @@ export function sshText(t: SSHTunnel | null | undefined): string {
 
 /** The steps a test will take, before it runs. */
 function plannedSteps(f: typeof empty): TestStep[] {
+  if (isFileDriver(f.driver))
+    return ["Find the file", "Open the database"].map((name) => ({
+      name,
+      state: StepState.StepWaiting,
+      detail: "",
+      ms: 0,
+    }));
   const ssh = parseSSH(f.ssh);
   return [
     ...(ssh
@@ -136,7 +149,7 @@ type Busy = "connect" | "save" | "test" | "duplicate" | "delete";
 export function matches(c: Connection, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [c.name, c.host, c.database, c.user].some((v) => v.toLowerCase().includes(q));
+  return [c.name, c.host, c.database, c.user, engineLabel(c.driver)].some((v) => v.toLowerCase().includes(q));
 }
 
 /**
@@ -145,7 +158,7 @@ export function matches(c: Connection, query: string): boolean {
  */
 export function ConnectForm({ onConnected, start, onBack }: Props) {
   const [saved, setSaved] = useState<Connection[]>([]);
-  const [drivers, setDrivers] = useState<string[]>([]);
+  const [engines, setEngines] = useState<Awaited<ReturnType<typeof api.engines>>>([]);
   const [savedId, setSavedId] = useState("");
   const [form, setForm] = useState(empty);
   const [query, setQuery] = useState("");
@@ -170,8 +183,8 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
 
   useEffect(() => {
     api
-      .drivers()
-      .then(setDrivers)
+      .engines()
+      .then(setEngines)
       .catch((e) => setError(String(e)));
     api
       .saved()
@@ -202,6 +215,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     setForm({
       name: c.name,
       environment: c.environment,
+      driver: c.driver || "postgres",
       host: c.host,
       port: String(c.port || ""),
       database: c.database,
@@ -220,7 +234,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
   const payload = (): Form => ({
     connectionId: savedId,
     name: form.name.trim(),
-    driver: drivers[0] ?? "postgres",
+    driver: form.driver,
     environment: form.environment as Environment,
     host: form.host,
     port: Number(form.port) || 0,
@@ -265,6 +279,8 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
           name: form.name.trim(),
           user: form.user,
           host: form.host,
+          driver: form.driver,
+          database: form.database,
         }),
         form.environment as Environment,
       );
@@ -300,6 +316,8 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       const result = await api.test(
         {
           ...payload(),
+          driver: f.driver,
+          database: f.database,
           host: f.host,
           port: Number(f.port) || 0,
           tls: f.tls,
@@ -334,6 +352,23 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       if (!path) return null;
       const key = kind === "ca" ? "tlsCa" : kind === "cert" ? "tlsCert" : "tlsKey";
       const next = { ...form, [key]: path };
+      setForm(next);
+      setStatus("");
+      return next;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }
+
+  /** Asks for the database file and tests it; returns the form with it, or null. */
+  async function chooseDatabase(): Promise<typeof form | null> {
+    try {
+      const path = await api.chooseDatabaseFile();
+      if (!path) return null;
+      const next = { ...form, database: path };
+      // Name a new connection after its file.
+      if (!savedId && !form.name.trim()) next.name = baseName(path).replace(/\.(db|sqlite3?|db3)$/i, "");
       setForm(next);
       setStatus("");
       return next;
@@ -437,7 +472,9 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
   const failed = current?.result && !current.result.ok ? current.result : null;
   // The host is what failed when the name or the port did; the SSH
   // server, when the tunnel did, which is the first step.
-  const tunnel = parseSSH(form.ssh) !== null;
+  const file = isFileDriver(form.driver);
+  const fileFailed = file && !!failed;
+  const tunnel = !file && parseSSH(form.ssh) !== null;
   const first = tunnel ? 1 : 0;
   const hostFailed = failed?.steps.find((st, i) => i >= first && i <= first + 1 && st.state === StepState.StepFailed);
   const sshFailed = tunnel && failed?.steps[0]?.state === StepState.StepFailed;
@@ -522,10 +559,10 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                 <span>{c.name}</span>
                 <span className="sub">
                   <span className="m">
-                    {c.host}
+                    {isFileDriver(c.driver) ? baseName(c.database) : c.host}
                     {c.port ? `:${c.port}` : ""}
                   </span>{" "}
-                  · {c.ssh ? "via SSH" : "PostgreSQL"}
+                  · {c.ssh ? "via SSH" : engineLabel(c.driver)}
                 </span>
               </button>
             ))}
@@ -547,19 +584,21 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
           <h1>{title}</h1>
           {form.environment && <span className={`env-badge ${form.environment}`}>{envLabel(form.environment)}</span>}
           <div className="spacer" />
-          <button
-            type="button"
-            className="btn"
-            aria-expanded={pasting}
-            onClick={() => {
-              setPasting(!pasting);
-              setPasteError("");
-            }}
-          >
-            Paste a URL
-          </button>
+          {!file && (
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={pasting}
+              onClick={() => {
+                setPasting(!pasting);
+                setPasteError("");
+              }}
+            >
+              Paste a URL
+            </button>
+          )}
         </header>
-        {pasting && (
+        {pasting && !file && (
           <div className="conn-paste">
             <input
               className="m"
@@ -618,117 +657,170 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                 </select>
                 <span className="hint">Shown beside the connection while you work</span>
               </label>
-              {field(
-                "host",
-                "Host",
-                {
-                  required: true,
-                  className: hostFailed ? "m invalid" : "m",
-                  spellCheck: false,
-                  "aria-invalid": !!hostFailed,
-                },
-                hostFailed ? "Could not reach this host" : undefined,
-                "hint bad-text",
-              )}
-              {field("port", "Port", { inputMode: "numeric", className: "m" })}
-              {field("database", "Database", {
-                className: "m",
-                spellCheck: false,
-              })}
-              {field("user", "User", { className: "m", spellCheck: false })}
-              {field(
-                "password",
-                "Password",
-                { type: "password", autoComplete: "off" },
-                savedId ? "Leave empty to use the one saved in the system keychain" : "Saved in the system keychain",
-              )}
-              <label className="field">
-                TLS
-                <select
-                  value={form.tls}
-                  onChange={(e) => {
-                    setForm({ ...form, tls: e.target.value as TLSMode });
-                    setStatus("");
-                  }}
-                >
-                  {TLS_MODES.map((m) => (
-                    <option key={m.label} value={m.mode}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-                <span className={form.tls === TLSMode.TLSOff ? "hint warn-text" : "hint"}>{tlsHint}</span>
-              </label>
-              {(form.tls === TLSMode.TLSRequire || form.tls === TLSMode.TLSVerify) &&
-                fileField(
-                  "tlsCa",
-                  "ca",
-                  "CA certificate",
-                  "None · e.g. ~/.postgresql/root.crt",
-                  form.tls === TLSMode.TLSVerify
-                    ? "The authority that signs the server's certificate, such as your cloud provider's bundle. Empty trusts this computer's authorities"
-                    : "With one, Require also checks the server's certificate is signed by it",
-                )}
-              {form.tls !== TLSMode.TLSOff && (
-                <>
-                  {fileField(
-                    "tlsCert",
-                    "cert",
-                    "Client certificate",
-                    "None",
-                    "For servers that ask who connects by certificate",
-                  )}
-                  {(form.tlsCert.trim() || form.tlsKey.trim()) &&
-                    fileField(
-                      "tlsKey",
-                      "key",
-                      "Client key",
-                      "e.g. ~/.postgresql/postgresql.key",
-                      "The client certificate's private key, without a passphrase",
-                    )}
-                </>
-              )}
-              {field(
-                "ssh",
-                "SSH tunnel",
-                {
-                  className: sshFailed ? "m invalid" : "m",
-                  spellCheck: false,
-                  placeholder: "None · e.g. deploy@bastion.example.com:22",
-                  "aria-invalid": !!sshFailed,
-                },
-                tunnel
-                  ? "The host above is as the SSH server sees it"
-                  : "Connect through an SSH server, such as a bastion",
-              )}
-              {tunnel && (
-                <>
-                  <label className="field">
-                    SSH key
-                    <span className="input-with-button">
-                      <input
-                        className="m"
-                        value={form.sshKey}
-                        spellCheck={false}
-                        placeholder="~/.ssh/id_ed25519"
-                        onChange={(e) => {
-                          setForm({ ...form, sshKey: e.target.value });
+              {engines.length > 1 && (
+                <div className="field engine-field">
+                  <span id="engine-label">Engine</span>
+                  <div className="segmented" role="group" aria-labelledby="engine-label">
+                    {engines.map((e) => (
+                      <button
+                        key={e.driver}
+                        type="button"
+                        aria-pressed={form.driver === e.driver}
+                        onClick={() => {
+                          if (form.driver === e.driver) return;
+                          // The database field means a file for one, a name for the other.
+                          setForm({ ...form, driver: e.driver, database: "" });
                           setStatus("");
                         }}
-                      />
-                      <button type="button" className="btn" onClick={() => void chooseKey()}>
-                        Choose…
+                      >
+                        {e.label}
                       </button>
-                    </span>
-                    <span className="hint">Empty tries the SSH agent, then the usual keys in ~/.ssh</span>
-                  </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {file && (
+                <label className="field engine-file">
+                  Database file
+                  <span className="input-with-button">
+                    <input
+                      className={fileFailed ? "m invalid" : "m"}
+                      required
+                      value={form.database}
+                      spellCheck={false}
+                      placeholder="e.g. ~/data/shop.db"
+                      aria-invalid={fileFailed}
+                      onChange={(e) => {
+                        setForm({ ...form, database: e.target.value });
+                        setStatus("");
+                      }}
+                    />
+                    <button type="button" className="btn" onClick={() => void chooseDatabase()}>
+                      Choose…
+                    </button>
+                  </span>
+                  <span className="hint">
+                    An SQLite file on this computer. Rida opens it where it is; there is no host, login or password
+                  </span>
+                </label>
+              )}
+              {!file && (
+                <>
                   {field(
-                    "sshSecret",
-                    "SSH passphrase or password",
+                    "host",
+                    "Host",
+                    {
+                      required: true,
+                      className: hostFailed ? "m invalid" : "m",
+                      spellCheck: false,
+                      "aria-invalid": !!hostFailed,
+                    },
+                    hostFailed ? "Could not reach this host" : undefined,
+                    "hint bad-text",
+                  )}
+                  {field("port", "Port", { inputMode: "numeric", className: "m" })}
+                  {field("database", "Database", {
+                    className: "m",
+                    spellCheck: false,
+                  })}
+                  {field("user", "User", { className: "m", spellCheck: false })}
+                  {field(
+                    "password",
+                    "Password",
                     { type: "password", autoComplete: "off" },
                     savedId
-                      ? "Leave empty to use the one in the keychain, if any"
-                      : "For an encrypted key, or a server that asks for a password",
+                      ? "Leave empty to use the one saved in the system keychain"
+                      : "Saved in the system keychain",
+                  )}
+                  <label className="field">
+                    TLS
+                    <select
+                      value={form.tls}
+                      onChange={(e) => {
+                        setForm({ ...form, tls: e.target.value as TLSMode });
+                        setStatus("");
+                      }}
+                    >
+                      {TLS_MODES.map((m) => (
+                        <option key={m.label} value={m.mode}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className={form.tls === TLSMode.TLSOff ? "hint warn-text" : "hint"}>{tlsHint}</span>
+                  </label>
+                  {(form.tls === TLSMode.TLSRequire || form.tls === TLSMode.TLSVerify) &&
+                    fileField(
+                      "tlsCa",
+                      "ca",
+                      "CA certificate",
+                      "None · e.g. ~/.postgresql/root.crt",
+                      form.tls === TLSMode.TLSVerify
+                        ? "The authority that signs the server's certificate, such as your cloud provider's bundle. Empty trusts this computer's authorities"
+                        : "With one, Require also checks the server's certificate is signed by it",
+                    )}
+                  {form.tls !== TLSMode.TLSOff && (
+                    <>
+                      {fileField(
+                        "tlsCert",
+                        "cert",
+                        "Client certificate",
+                        "None",
+                        "For servers that ask who connects by certificate",
+                      )}
+                      {(form.tlsCert.trim() || form.tlsKey.trim()) &&
+                        fileField(
+                          "tlsKey",
+                          "key",
+                          "Client key",
+                          "e.g. ~/.postgresql/postgresql.key",
+                          "The client certificate's private key, without a passphrase",
+                        )}
+                    </>
+                  )}
+                  {field(
+                    "ssh",
+                    "SSH tunnel",
+                    {
+                      className: sshFailed ? "m invalid" : "m",
+                      spellCheck: false,
+                      placeholder: "None · e.g. deploy@bastion.example.com:22",
+                      "aria-invalid": !!sshFailed,
+                    },
+                    tunnel
+                      ? "The host above is as the SSH server sees it"
+                      : "Connect through an SSH server, such as a bastion",
+                  )}
+                  {tunnel && (
+                    <>
+                      <label className="field">
+                        SSH key
+                        <span className="input-with-button">
+                          <input
+                            className="m"
+                            value={form.sshKey}
+                            spellCheck={false}
+                            placeholder="~/.ssh/id_ed25519"
+                            onChange={(e) => {
+                              setForm({ ...form, sshKey: e.target.value });
+                              setStatus("");
+                            }}
+                          />
+                          <button type="button" className="btn" onClick={() => void chooseKey()}>
+                            Choose…
+                          </button>
+                        </span>
+                        <span className="hint">Empty tries the SSH agent, then the usual keys in ~/.ssh</span>
+                      </label>
+                      {field(
+                        "sshSecret",
+                        "SSH passphrase or password",
+                        { type: "password", autoComplete: "off" },
+                        savedId
+                          ? "Leave empty to use the one in the keychain, if any"
+                          : "For an encrypted key, or a server that asks for a password",
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -766,6 +858,10 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
             onTrust={(fingerprint) => void trust(fingerprint)}
             onChooseCA={async () => {
               const next = await chooseCert("ca");
+              if (next) void test(next);
+            }}
+            onChooseFile={async () => {
+              const next = await chooseDatabase();
               if (next) void test(next);
             }}
           />
@@ -831,6 +927,7 @@ function TestPanel({
   onFix,
   onTrust,
   onChooseCA,
+  onChooseFile,
 }: {
   steps: TestStep[];
   result: ConnTestData | null;
@@ -839,6 +936,7 @@ function TestPanel({
   onFix: (tls: TLSMode) => void;
   onTrust: (fingerprint: string) => void;
   onChooseCA: () => void;
+  onChooseFile: () => void;
 }) {
   const advice = result?.advice ?? null;
   const fix =
@@ -886,6 +984,11 @@ function TestPanel({
             {fix && (
               <button type="button" className="btn" onClick={() => onFix(fix.tls)}>
                 {fix.label}
+              </button>
+            )}
+            {advice.fix === "chooseFile" && (
+              <button type="button" className="btn" onClick={onChooseFile}>
+                Choose the file…
               </button>
             )}
             {advice.fix === "chooseCA" && (

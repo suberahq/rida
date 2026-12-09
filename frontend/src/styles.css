@@ -9542,3 +9542,15 @@ button.link.danger-link {
   flex: 1;
   min-width: 0;
 }
+/* The connect form's engine switch spans the row; the file field too. */
+.engine-field,
+.engine-file {
+  grid-column: 1 / -1;
+}
+.engine-field .segmented {
+  align-self: flex-start;
+}
+.engine-field .segmented button {
+  padding: 6px 16px;
+  font-size: 13px;
+}

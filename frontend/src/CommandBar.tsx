@@ -16,6 +16,8 @@ interface Props {
   onObject: (o: DbObject) => void;
   onSaved: (q: SavedQueryData) => void;
   onSection: (s: Section) => void;
+  /** Sections the session has no use for. */
+  hidden?: Set<Section>;
 }
 
 export interface CommandBarHandle {
@@ -64,7 +66,7 @@ export const CommandBar = forwardRef<CommandBarHandle, Props>(function CommandBa
     const q = text.trim().toLowerCase();
     if (!q) return [];
     const all: Target[] = [
-      ...SECTIONS.map((s): Target => ({
+      ...SECTIONS.filter((s) => !props.hidden?.has(s.section)).map((s): Target => ({
         kind: "section",
         section: s.section,
         label: s.label,
@@ -80,7 +82,7 @@ export const CommandBar = forwardRef<CommandBarHandle, Props>(function CommandBa
       .sort((a, b) => a.r - b.r || order(a.t) - order(b.t) || label(a.t).length - label(b.t).length)
       .slice(0, MAX)
       .map((x) => x.t);
-  }, [text, props.objects, props.saved]);
+  }, [text, props.objects, props.saved, props.hidden]);
 
   function go(t: Target | undefined) {
     if (!t) return;

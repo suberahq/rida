@@ -114,6 +114,22 @@ const ICONS: Record<Section, React.ReactNode> = {
   ),
 };
 
+/**
+ * Sections a session's engine has no use for: Health and Activity read the
+ * server's statistics and connections, and Backup and Restore run pg_dump
+ * and pg_restore.
+ */
+export function unusedSections(session: { driver: string; capabilities: { Health: boolean; Activity: boolean } }) {
+  const out = new Set<Section>();
+  if (!session.capabilities.Health && !session.capabilities.Activity) out.add("health");
+  if (!session.capabilities.Activity) out.add("activity");
+  if (session.driver !== "postgres") {
+    out.add("backup");
+    out.add("restore");
+  }
+  return out;
+}
+
 /** Sections on the rail; the rest open from the command bar and menus. */
 export const SECTIONS: { section: Section; label: string; title: string; rail?: false }[] = [
   { section: "tables", label: "Tables", title: "Browse tables and views" },
@@ -183,9 +199,12 @@ export function Rail({
   current,
   onSelect,
   badges = {},
+  hidden,
 }: {
   current: Section;
   onSelect: (s: Section) => void;
+  /** Sections the session has no use for. */
+  hidden?: Set<Section>;
   /** A count to show on a section, such as requests waiting under Agents. */
   badges?: Partial<Record<Section, number>>;
 }) {
@@ -194,7 +213,7 @@ export function Rail({
       <span className="rail-mark">
         <WolfMark size={34} />
       </span>
-      {SECTIONS.filter((s) => s.rail !== false).map((s) => {
+      {SECTIONS.filter((s) => s.rail !== false && !hidden?.has(s.section)).map((s) => {
         // The activity monitor is under Health, as in the design.
         const on =
           s.section === current ||

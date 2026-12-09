@@ -170,3 +170,20 @@ func (s *ConnectionService) ChooseCertFile(kind string) (string, error) {
 	}
 	return shownPath(path), nil
 }
+
+// ChooseDatabaseFile asks for a database file, such as an SQLite one. Any
+// file can be chosen, since their names end in .db, .sqlite, .sqlite3 or
+// nothing at all; opening it says when it is not a database. It returns ""
+// when nothing is chosen.
+func (s *ConnectionService) ChooseDatabaseFile() (string, error) {
+	home, _ := os.UserHomeDir()
+	path, err := application.Get().Dialog.OpenFile().
+		SetTitle("Choose a database file").
+		SetDirectory(home).
+		CanChooseFiles(true).
+		PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+	return shownPath(path), nil
+}

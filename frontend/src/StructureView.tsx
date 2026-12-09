@@ -120,6 +120,8 @@ export function StructureView(props: Props) {
   const newKey = useRef(0);
   const lastFocus = useRef<HTMLInputElement | null>(null);
   const production = environment === "production";
+  // Engines Rida cannot change structure on show it to read.
+  const editable = session.capabilities.EditStructure;
 
   useEffect(() => {
     if (busyElsewhere) {
@@ -264,6 +266,20 @@ export function StructureView(props: Props) {
     body = (
       <div className="empty">{waiting ? "Waiting for the running query to finish…" : "Reading the structure…"}</div>
     );
+  else if (pane === "columns" && !editable)
+    body = (
+      <ReadList
+        empty={`${table.name} has no columns.`}
+        head={["Name", "Type", "Default", "Null", "Keys and checks"]}
+        rows={st.columns.map((c) => [
+          c.name,
+          c.type,
+          c.identity ? `identity, ${c.identity}` : c.generated ? `generated: ${c.generated}` : c.default,
+          c.notNull ? "not null" : "",
+          c.keys.join(", "),
+        ])}
+      />
+    );
   else if (pane === "columns")
     body = (
       <ColumnsEditor
@@ -351,7 +367,7 @@ export function StructureView(props: Props) {
           </button>
         ))}
         <div className="spacer" />
-        {pane === "columns" && st && (
+        {pane === "columns" && st && editable && (
           <button className="btn small" onClick={addColumn}>
             Add column
           </button>
@@ -359,7 +375,7 @@ export function StructureView(props: Props) {
       </div>
       <div className="struct-body">
         <main className="struct-main">{body}</main>
-        {pane === "columns" && st && (
+        {pane === "columns" && st && editable && (
           <aside className="struct-plan" aria-label="Pending structure change">
             <h2>What will run</h2>
             {changes.length === 0 ? (
@@ -410,7 +426,7 @@ export function StructureView(props: Props) {
           </aside>
         )}
       </div>
-      {pane === "columns" && st && (
+      {pane === "columns" && st && editable && (
         <footer className="struct-foot">
           {plan && changes.length > 0 && !planError && <span className="pill ok">{plan.summary}</span>}
           {confirm && plan && (

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -62,6 +64,9 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 	drv, err := driver.Lookup(driverName)
 	if err != nil {
 		return ConnTest{}, err
+	}
+	if drv.Capabilities().File {
+		return diagnoseFile(ctx, drv, cfg, onStep), nil
 	}
 	port := cfg.Port
 	if port == 0 {
@@ -229,6 +234,109 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 	end(stepLogin, StepDone, "Done · version "+t.ServerVersion)
 	t.OK = true
 	return t, nil
+}
+
+// diagnoseFile tests a database that is a file on this computer: finding
+// the file, then opening it.
+func diagnoseFile(ctx context.Context, drv driver.Driver, cfg driver.ConnConfig, onStep func([]TestStep)) ConnTest {
+	t := ConnTest{Steps: []TestStep{
+		{Name: "Find the file", State: StepWaiting},
+		{Name: "Open the database", State: StepWaiting},
+	}}
+	report := func() {
+		if onStep != nil {
+			onStep(append([]TestStep(nil), t.Steps...))
+		}
+	}
+	var started time.Time
+	begin := func(i int) {
+		t.Steps[i].State = StepRunning
+		started = time.Now()
+		report()
+	}
+	end := func(i int, st StepState, detail string) {
+		t.Steps[i].State, t.Steps[i].Detail = st, detail
+		t.Steps[i].Ms = float64(time.Since(started).Microseconds()) / 1000
+		report()
+	}
+	fail := func(i int, detail string, a driver.Advice) ConnTest {
+		end(i, StepFailed, detail)
+		for j := i + 1; j < len(t.Steps); j++ {
+			t.Steps[j].State = StepNotReached
+		}
+		t.Advice = &a
+		report()
+		return t
+	}
+
+	begin(0)
+	name := strings.TrimSpace(cfg.Database)
+	if name == "" {
+		return fail(0, "No file chosen", driver.Advice{
+			Title: "Choose the database file", Detail: "An SQLite database is one file on this computer.", Fix: driver.FixChooseFile,
+		})
+	}
+	path, err := filepath.Abs(driver.ExpandHome(name))
+	if err != nil {
+		return fail(0, "Failed", driver.Advice{Title: "The path is not valid", Detail: err.Error(), Fix: driver.FixChooseFile})
+	}
+	st, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fail(0, "No such file", driver.Advice{
+			Title:  "There is no file at this path",
+			Detail: fmt.Sprintf("Nothing is at %s. Check the path, or choose the file. Rida opens databases that exist; it does not make an empty one.", path),
+			Fix:    driver.FixChooseFile,
+		})
+	case errors.Is(err, os.ErrPermission):
+		return fail(0, "Not allowed", driver.Advice{
+			Title:  "Rida may not read this folder",
+			Detail: fmt.Sprintf("%s. Choosing the file with Choose… lets macOS grant access to it.", err),
+			Fix:    driver.FixChooseFile,
+		})
+	case err != nil:
+		return fail(0, "Failed", driver.Advice{Title: "Could not read the file", Detail: err.Error(), Fix: driver.FixChooseFile})
+	case st.IsDir():
+		return fail(0, "A folder", driver.Advice{Title: "This is a folder", Detail: path + " is a folder. Choose the database file inside it.", Fix: driver.FixChooseFile})
+	}
+	end(0, StepDone, "Done · "+fileSize(st.Size()))
+
+	begin(1)
+	octx, cancel := context.WithTimeout(ctx, loginTimeout)
+	conn, err := drv.Open(octx, cfg)
+	cancel()
+	if err != nil {
+		title := "Could not open the database"
+		if strings.Contains(err.Error(), "not an SQLite database") {
+			title = "This file is not a database"
+		}
+		return fail(1, "Failed", driver.Advice{Title: title, Detail: err.Error(), Fix: driver.FixChooseFile})
+	}
+	t.ServerVersion = conn.ServerVersion()
+	closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	_ = conn.Close(closeCtx)
+	cancelClose()
+	end(1, StepDone, "Done · version "+t.ServerVersion)
+	t.OK = true
+	return t
+}
+
+// fileSize writes n bytes as 12 kB or 3.4 MB.
+func fileSize(n int64) string {
+	const unit = 1000
+	if n < unit {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	v := float64(n) / float64(div)
+	if v < 10 {
+		return fmt.Sprintf("%.1f %cB", v, "kMGT"[exp])
+	}
+	return fmt.Sprintf("%.0f %cB", v, "kMGT"[exp])
 }
 
 // pickAddr prefers an IPv4 address, which is what most people recognise.
