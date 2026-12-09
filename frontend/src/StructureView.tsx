@@ -65,6 +65,20 @@ const COMMON_TYPES = [
   "inet",
 ];
 
+/** SQLite's types: what a STRICT table takes, and the usual names. */
+const SQLITE_TYPES = [
+  "INTEGER",
+  "REAL",
+  "TEXT",
+  "BLOB",
+  "ANY",
+  "NUMERIC",
+  "DATE",
+  "DATETIME",
+  "BOOLEAN",
+  "VARCHAR(255)",
+];
+
 const isBusy = (err: unknown) => String(err instanceof Error ? err.message : err).includes("already running");
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -283,6 +297,7 @@ export function StructureView(props: Props) {
   else if (pane === "columns")
     body = (
       <ColumnsEditor
+        sqlite={session.driver === "sqlite"}
         rows={rows}
         onChange={update}
         onRemoveNew={(key) => setRows((rs) => rs.filter((r) => r.key !== key))}
@@ -467,11 +482,13 @@ export function StructureView(props: Props) {
 }
 
 function ColumnsEditor({
+  sqlite,
   rows,
   onChange,
   onRemoveNew,
   inputRef,
 }: {
+  sqlite: boolean;
   rows: Draft[];
   onChange: (key: string, patch: Partial<Draft>) => void;
   onRemoveNew: (key: string) => void;
@@ -578,14 +595,22 @@ function ColumnsEditor({
         </tbody>
       </table>
       <datalist id="struct-types">
-        {COMMON_TYPES.map((t) => (
+        {(sqlite ? SQLITE_TYPES : COMMON_TYPES).map((t) => (
           <option key={t} value={t} />
         ))}
       </datalist>
-      <p className="muted struct-hint">
-        Defaults are SQL: <span className="m">'pending'</span>, <span className="m">0</span>,{" "}
-        <span className="m">now()</span>. PostgreSQL keeps columns in the order they were added, so new ones go last.
-      </p>
+      {sqlite ? (
+        <p className="muted struct-hint">
+          Defaults are SQL: <span className="m">'pending'</span>, <span className="m">0</span>,{" "}
+          <span className="m">CURRENT_TIMESTAMP</span>. SQLite changes a type, a default or NULL only by making the
+          table again, which Rida does in one transaction; new columns go last.
+        </p>
+      ) : (
+        <p className="muted struct-hint">
+          Defaults are SQL: <span className="m">'pending'</span>, <span className="m">0</span>,{" "}
+          <span className="m">now()</span>. PostgreSQL keeps columns in the order they were added, so new ones go last.
+        </p>
+      )}
     </div>
   );
 }

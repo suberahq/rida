@@ -48,6 +48,7 @@ func (sqliteDriver) Capabilities() driver.Capabilities {
 		TransactionalDDL: true,
 		EditRows:         true,
 		Explain:          true,
+		EditStructure:    true,
 		File:             true,
 	}
 }
@@ -359,17 +360,6 @@ func (c *sqliteConn) Routine(context.Context, driver.Object) (driver.RoutineInfo
 
 func (c *sqliteConn) TryRoutine(context.Context, driver.Object, []*string, int) (driver.TryResult, error) {
 	return driver.TryResult{}, driver.ErrNotCallable
-}
-
-// The structure editor and row editing are not built for SQLite yet; the
-// capabilities say so, and these refuse.
-
-func (c *sqliteConn) PlanStructure(context.Context, driver.Object, []driver.ColumnChange) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *sqliteConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
 }
 
 // CountRows counts each select's rows up to max+1, each with a short time

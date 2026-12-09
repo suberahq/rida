@@ -126,8 +126,12 @@ customer that does not exist is named before anything is saved, and the
 commit takes all the changes or none. **Explain** lists the steps SQLite
 takes, in its order, and names a table read whole inside a join or an index
 it builds every time, with the index to review; SQLite does not time each
-step, so there are no shares. Structure is shown to read; change it with a
-statement in a query tab. Health, Activity, Backup and Restore, which
+step, so there are no shares. **Structure** renames, adds and drops columns
+in place where SQLite can; a new type, default or NOT NULL makes the table
+again, as SQLite's documentation lays out, in one transaction: the rows are
+copied, the indexes and triggers made again, the AUTOINCREMENT count kept,
+and every view that reads the table and every foreign key checked before the
+commit. Health, Activity, Backup and Restore, which
 are PostgreSQL's, are not offered.
 
 ### Browse tables without waiting
@@ -930,7 +934,6 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More for SQLite:** editing structure.
 - **More engines.**
 
 ## Contributing

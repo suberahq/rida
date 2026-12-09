@@ -2922,6 +2922,10 @@ button.link:hover {
 .struct-plan .sql-text {
   margin: 0;
 }
+/* Many statements scroll the aside rather than squeeze each other. */
+.struct-plan > * {
+  flex-shrink: 0;
+}
 .kv-list {
   margin: 0;
 }

@@ -537,7 +537,8 @@ func hasPrimary(list []driver.IndexInfo) bool {
 
 // Structure describes a table for the structure page, read-only.
 func (c *sqliteConn) Structure(ctx context.Context, o driver.Object) (driver.TableStructure, error) {
-	if _, err := c.kind(ctx, o.Name); err != nil {
+	kind, err := c.kind(ctx, o.Name)
+	if err != nil {
 		return driver.TableStructure{}, err
 	}
 	cols, err := c.columnInfo(ctx, o.Name)
@@ -552,12 +553,49 @@ func (c *sqliteConn) Structure(ctx context.Context, o driver.Object) (driver.Tab
 	if err != nil {
 		return driver.TableStructure{}, err
 	}
-	st := driver.TableStructure{RowEstimate: -1}
+	st := driver.TableStructure{RowEstimate: -1, Constraints: []driver.StructConstraint{}, Triggers: []driver.StructTrigger{}, Views: []string{}}
 	if n, ok := c.estimates(ctx)[o.Name]; ok {
 		st.RowEstimate = n
 	}
+	var ts tableSchema
+	if kind == "table" {
+		if ts, err = c.tableSchema(ctx, o.Name); err != nil {
+			return driver.TableStructure{}, err
+		}
+		for _, v := range ts.views {
+			st.Views = append(st.Views, v.name)
+		}
+		for _, t := range ts.triggers {
+			st.Triggers = append(st.Triggers, driver.StructTrigger{Name: t.name, Definition: t.sql, Enabled: true})
+		}
+		kinds := map[string]string{"PRIMARY": "primary key", "UNIQUE": "unique", "CHECK": "check", "FOREIGN": "foreign key"}
+		for _, part := range ts.def.parts {
+			if part.column == "" {
+				k := driver.StructConstraint{Definition: part.raw, Validated: true}
+				toks := part.tokens
+				if toks[0].is("CONSTRAINT") && len(toks) > 2 {
+					k.Name = toks[1].name()
+					k.Definition = part.raw[toks[2].start-toks[0].start:]
+					toks = toks[2:]
+				}
+				k.Kind = kinds[strings.ToUpper(toks[0].text)]
+				st.Constraints = append(st.Constraints, k)
+				continue
+			}
+			for _, cl := range part.clauses {
+				if cl.kind == "CHECK" {
+					st.Constraints = append(st.Constraints, driver.StructConstraint{Name: part.column, Kind: "check", Definition: cl.raw, Validated: true})
+				}
+			}
+		}
+	}
 	for _, col := range cols {
-		sc := driver.StructColumn{Name: col.name, Type: col.typ, NotNull: col.notNull, Default: col.dflt.String}
+		sc := driver.StructColumn{Name: col.name, Type: col.typ, NotNull: col.notNull, Default: col.dflt.String, Views: []string{}}
+		for _, v := range ts.views {
+			if mentions(v.toks, col.name) {
+				sc.Views = append(sc.Views, v.name)
+			}
+		}
 		if col.hidden >= 2 {
 			sc.Generated = "generated"
 		}
