@@ -34,6 +34,7 @@ type ConnectionService struct {
 	// follows its new name; empty skips them.
 	migrationsDir string
 	backupsDir    string
+	notes         *store.NotesStore
 }
 
 // saveConnection saves c, and when it renames a saved connection, ties
@@ -60,6 +61,11 @@ func (s *ConnectionService) saveConnection(c store.Connection) error {
 	if s.migrationsDir != "" {
 		if err := store.MoveConnectionFolder(s.migrationsDir, old.Name, name); err != nil {
 			return fmt.Errorf("renamed, but the migration files are still in the folder of %s: %w", old.Name, err)
+		}
+	}
+	if s.notes != nil {
+		if err := s.notes.RenameConnection(old.Name, name); err != nil {
+			return fmt.Errorf("renamed, but the semantic notes are still in the folder of %s: %w", old.Name, err)
 		}
 	}
 	if s.backupsDir != "" {

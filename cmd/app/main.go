@@ -130,6 +130,10 @@ func main() {
 	})
 	ask := newAskService(mgr, aiSettings, recorder, func(c ChatState) { app.Event.Emit(EventAskChat, c) }, log)
 	ask.saved, ask.boards = saved, boards
+	notesDir, notesShown, _ := store.DefaultNotesDir()
+	notes := store.NewNotes(notesDir, notesShown)
+	termUses := store.NewTermUses(dir)
+	ask.notes, ask.uses = notes, termUses
 	bench := newBenchService(mgr, func() { app.Quit() })
 	imports := &ImportService{mgr: mgr, history: recorder}
 	backups := &BackupService{
@@ -145,7 +149,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(&ConnectionService{
 				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder, saved: saved, boards: boards,
-				migrationsDir: migrationsDir, backupsDir: backupsDir,
+				migrationsDir: migrationsDir, backupsDir: backupsDir, notes: notes,
 				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
 			}),
 			application.NewService(&QueryService{mgr: mgr, history: recorder}),
@@ -158,6 +162,9 @@ func main() {
 			application.NewService(settings),
 			application.NewService(aiSettings),
 			application.NewService(ask),
+			application.NewService(&NotesService{
+				mgr: mgr, history: recorder, notes: notes, uses: termUses, saved: saved, ai: aiSettings, log: log,
+			}),
 			application.NewService(&MonitorService{mgr: mgr, history: recorder, log: log}),
 			application.NewService(&HealthService{mgr: mgr, history: recorder, sizes: store.NewDatabaseSizes(dir), log: log}),
 			application.NewService(backups),

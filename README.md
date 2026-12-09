@@ -412,6 +412,30 @@ turned back into values by guessing.
 
 <img src="docs/screenshots/mask-column.png" alt="The Mask a column dialog: customers.email suggested as an email address, a real value beside the fake one a model sees" width="440">
 
+### Semantic notes: teach Rida your team's words
+
+<img src="docs/screenshots/notes.png" alt="Semantic notes: the term Paid revenue with its meaning, formula and other names, and Try it showing the SQL Ask Rida writes for revenue by month" width="900">
+
+**Semantic notes**, opened from Schema, keep the words your team uses about
+its data. A term is a metric, such as paid revenue, or a filter, such as
+active customer: what it means, the SQL that computes it, other names people
+say and the column that dates it. Column notes say what a name and type
+leave out: units, what each status means, traps to avoid. When a question to
+Ask Rida uses a term or one of its other names, Rida uses the term's SQL
+instead of guessing, and shows which terms it matched; when it reads a
+table, each column's note goes with it.
+
+**Try it** shows the SQL Ask Rida would write for a question with the term
+as you are editing it, checked by the database's planner without running,
+and asks about anything the term leaves open, such as amounts in several
+currencies. **Draft notes with Rida** writes notes and terms from the
+tables' structure, never rows; drafts are marked, Ask Rida ignores them, and
+nothing replaces a note you wrote until you keep it. The notes are a
+plain YAML file per connection, `~/rida/notes/<connection>/notes.yaml`, to
+review in git. Each term shows how many saved queries and Ask Rida questions
+used it in the last 30 days; only term names and times are counted, never
+the questions.
+
 ### Settings
 
 <img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">
@@ -552,7 +576,8 @@ connection, since its tables are not in other databases.
 
 Everything Rida keeps for a database lives in that connection's folder:
 saved queries in `~/rida/queries`, boards in `~/rida/boards`, backups in
-`~/rida/backups` and migration files in `~/rida/migrations`; its query
+`~/rida/backups`, migration files in `~/rida/migrations` and semantic notes
+in `~/rida/notes`; its query
 history and the commits kept for undo are kept apart too, beside Rida's
 settings. Renaming a connection moves its folders. Saved queries and boards from older versions
 move to the connection they were for when Rida starts; those tied to none

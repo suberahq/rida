@@ -65,6 +65,12 @@ func TestSaveRenamesWithoutConnecting(t *testing.T) {
 		t.Fatalf("keychain has %q, want the typed password", p)
 	}
 
+	// Its semantic notes follow it when it is renamed.
+	s.notes = store.NewNotes(t.TempDir(), "~/rida/notes")
+	if err := s.notes.Save("Local", store.Notes{Terms: []store.Term{{Name: "Revenue", SQL: "sum(1)"}}}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Rename. An empty password keeps the saved one.
 	form.ConnectionID, form.Name, form.Password = id, "  Renamed  ", ""
 	res, err = s.Save(form)
@@ -83,6 +89,12 @@ func TestSaveRenamesWithoutConnecting(t *testing.T) {
 	}
 	if p, _ := secrets.Get(res.Connection.SecretKey()); p != "pw" {
 		t.Errorf("keychain has %q after a rename, want the original password", p)
+	}
+	if n, _ := s.notes.Load("Renamed"); len(n.Terms) != 1 {
+		t.Errorf("notes after a rename %+v", n)
+	}
+	if n, _ := s.notes.Load("Local"); !n.Empty() {
+		t.Errorf("notes left under the old name %+v", n)
 	}
 }
 

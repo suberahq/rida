@@ -11,6 +11,7 @@ export type Section =
   | "logs"
   | "activity"
   | "health"
+  | "notes"
   | "settings"
   | "backup"
   | "restore";
@@ -53,6 +54,12 @@ const ICONS: Record<Section, React.ReactNode> = {
     </>
   ),
   health: <path d="M3 12h4l2-6 4 12 2-6h6" />,
+  notes: (
+    <>
+      <path d="M5 4h10l4 4v12H5z" />
+      <path d="M9 12h6M9 16h4" />
+    </>
+  ),
   backup: (
     <>
       <rect x="3" y="4" width="18" height="5" rx="1.5" />
@@ -91,6 +98,12 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
     title: "Statements you have run on this connection",
   },
   { section: "logs", label: "Logs", title: "The server's log and Rida's own" },
+  {
+    section: "notes",
+    label: "Semantic notes",
+    title: "Your team's terms and column notes, which Ask Rida reads",
+    rail: false,
+  },
   { section: "health", label: "Health", title: "Checks on the database's statistics, and its largest tables" },
   {
     section: "activity",
@@ -112,7 +125,10 @@ export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Se
       </span>
       {SECTIONS.filter((s) => s.rail !== false).map((s) => {
         // The activity monitor is under Health, as in the design.
-        const on = s.section === current || (s.section === "health" && current === "activity");
+        const on =
+          s.section === current ||
+          (s.section === "health" && current === "activity") ||
+          (s.section === "schema" && current === "notes");
         return (
           <button
             key={s.section}

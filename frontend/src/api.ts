@@ -27,6 +27,7 @@ import * as ImportSvc from "../bindings/github.com/suberahq/rida/cmd/app/imports
 import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice";
 import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monitorservice";
 import * as HealthSvc from "../bindings/github.com/suberahq/rida/cmd/app/healthservice";
+import * as NotesSvc from "../bindings/github.com/suberahq/rida/cmd/app/notesservice";
 import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
 import * as SavedSvc from "../bindings/github.com/suberahq/rida/cmd/app/savedservice";
@@ -47,6 +48,13 @@ import type {
 import { AskStepState, ChatItemKind, UndoState } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { RowEvent, UndoColumn, UndoReview, UndoRow } from "../bindings/github.com/suberahq/rida/cmd/app/models";
 import type { HealthReport } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type { NotesView, TermOption, TermTry } from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type {
+  ColumnNote,
+  TableNotes as TableNotesModel,
+  Term as TermModel,
+} from "../bindings/github.com/suberahq/rida/internal/store/models";
+export { TermKind } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import type {
   HealthCheck as HealthCheckModel,
   HealthItem,
@@ -486,6 +494,28 @@ export const api = {
   },
   /** Row edits from the table browser. */
   /** Importing rows from a file into a table. Files are read in Go, on this computer. */
+  notes: {
+    /** The session's connection's semantic notes. */
+    get: async (sessionId: string): Promise<NotesData> => notesData(await NotesSvc.Get(sessionId)),
+    /** Saves a term as reviewed; previous is its saved name, "" for a new one. */
+    saveTerm: async (sessionId: string, previous: string, t: Term): Promise<NotesData> =>
+      notesData(await NotesSvc.SaveTerm(sessionId, previous, t)),
+    deleteTerm: async (sessionId: string, name: string): Promise<NotesData> =>
+      notesData(await NotesSvc.DeleteTerm(sessionId, name)),
+    /** Replaces a table's notes; table is schema.table. */
+    saveTable: async (sessionId: string, table: string, notes: TableNotes): Promise<NotesData> =>
+      notesData(await NotesSvc.SaveTable(sessionId, table, notes)),
+    /** Asks the model for draft notes on tables, or the least noted ones. */
+    draft: async (sessionId: string, tables: string[]) => {
+      const r = await NotesSvc.Draft(sessionId, tables);
+      return { ...r, notes: notesData(r.notes) };
+    },
+    /** The SQL Ask Rida would write for a question with the term as edited. Planned, not run. */
+    try: async (sessionId: string, previous: string, t: Term, question: string): Promise<TermTryData> => {
+      const r = await NotesSvc.Try(sessionId, previous, t, question);
+      return { ...r, options: r.options ?? [] };
+    },
+  },
   health: {
     /** Runs every health check on the monitor's own connection. */
     check: async (sessionId: string): Promise<HealthData> => {
@@ -728,6 +758,34 @@ export const api = {
     clear: () => HistorySvc.Clear(scopeSession),
   },
 };
+
+/** A term with its lists present. */
+export type Term = Omit<TermModel, "aliases"> & { aliases: string[] };
+/** A table's notes with its columns present. */
+export type TableNotes = Omit<TableNotesModel, "columns"> & { columns: Record<string, ColumnNote> };
+/** A connection's notes with every list present. */
+export type NotesData = Omit<NotesView, "terms" | "tables" | "asked" | "saved"> & {
+  terms: Term[];
+  tables: Record<string, TableNotes>;
+  asked: Record<string, number>;
+  saved: Record<string, number>;
+};
+export type TermTryData = Omit<TermTry, "options"> & { options: TermOption[] };
+export type { ColumnNote, TermOption };
+
+function notesData(v: NotesView): NotesData {
+  const tables: Record<string, TableNotes> = {};
+  for (const [k, t] of Object.entries(v.tables ?? {})) {
+    if (t) tables[k] = { ...t, columns: (t.columns ?? {}) as Record<string, ColumnNote> };
+  }
+  return {
+    ...v,
+    terms: (v.terms ?? []).map((t) => ({ ...t, aliases: t.aliases ?? [] })),
+    tables,
+    asked: (v.asked ?? {}) as Record<string, number>,
+    saved: (v.saved ?? {}) as Record<string, number>,
+  };
+}
 
 /** A health check with its items present. */
 export type HealthCheckData = Omit<HealthCheckModel, "items"> & { items: HealthItem[] };

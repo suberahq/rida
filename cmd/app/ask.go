@@ -138,6 +138,11 @@ type chat struct {
 	system   string
 	sentInit bool
 	queries  bool // saved queries' SQL may go to the model
+	// notes are the connection's reviewed semantic notes, also written
+	// into system as notesText.
+	notes     store.Notes
+	notesText string
+	connID    string
 }
 
 // AskService is Ask Rida: a model that reads the schema and runs read-only
@@ -152,6 +157,8 @@ type AskService struct {
 	masker    *masker
 	saved     *store.SavedQueries
 	boards    *store.Boards
+	notes     *store.NotesStore
+	uses      *store.TermUses
 	mu        sync.Mutex
 	chats     map[string]*chat
 	lastSent  *SentRequest
@@ -204,6 +211,17 @@ func (s *AskService) Start(sessionID string) (ChatState, error) {
 		env = string(conn.Environment)
 	}
 	c.system = systemPrompt(env)
+	if known && s.notes != nil {
+		// Notes that cannot be read are left out; the notes page says why.
+		if n, err := s.notes.Load(conn.Name); err == nil {
+			c.notes = n.Reviewed()
+			c.notesText = notesText(c.notes)
+			c.connID = conn.ID
+			if c.notesText != "" {
+				c.system += "\n\nThe team's semantic notes on this database:\n\n" + c.notesText
+			}
+		}
+	}
 	c.state = ChatState{
 		ID: s.newChatID(), SessionID: sessionID, Provider: p.Name, Model: p.Model, Local: local, Items: []ChatItem{},
 	}
@@ -257,6 +275,18 @@ func (s *AskService) Send(chatID, text, focus string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), chatTimeout)
 	c.cancel = cancel
 	c.history = append(c.history, ai.Message{Role: ai.RoleUser, Text: c.preamble(focus) + text})
+	// Terms the question uses are shown as a step, and counted for the
+	// notes page; the question itself is not kept.
+	if terms := matchTerms(c.notes.Terms, text); len(terms) > 0 {
+		c.state.Items = append(c.state.Items, ChatItem{
+			Kind: ItemStep, Tool: "terms", Summary: strings.Join(terms, ", "), State: AskStepDone, Detail: "from your notes",
+		})
+		if s.uses != nil {
+			if err := s.uses.Add(c.connID, time.Now(), terms); err != nil && s.log != nil {
+				s.log.Warn("counting term uses failed", "err", err)
+			}
+		}
+	}
 	state := c.state
 	s.mu.Unlock()
 	s.emit(cloneState(state))
@@ -401,8 +431,14 @@ func (c *chat) preamble(focus string) string {
 
 func (c *chat) contextLine() string {
 	what := "schema only"
+	if c.notesText != "" {
+		what = "schema and your notes only"
+	}
 	if c.rows {
 		what = "schema and rows it reads"
+		if c.notesText != "" {
+			what = "schema, your notes and rows it reads"
+		}
 		if len(c.masks) > 0 {
 			what += ", masked columns hidden"
 		}
@@ -823,6 +859,10 @@ func (s *AskService) describe(ctx context.Context, c *chat, names []string) (str
 		}
 		found = append(found, o.Name)
 		fmt.Fprintf(&b, "%s.%s (%s)\n", o.Schema, o.Name, o.Kind)
+		tn := c.notes.Tables[tableKey(o)]
+		if tn.Note != "" {
+			b.WriteString("  -- " + oneLine(tn.Note) + "\n")
+		}
 		for _, col := range st.Columns {
 			fmt.Fprintf(&b, "  %s %s", col.Name, col.Type)
 			if col.NotNull {
@@ -833,6 +873,9 @@ func (s *AskService) describe(ctx context.Context, c *chat, names []string) (str
 			}
 			if len(col.Choices) > 0 {
 				b.WriteString(" one of: " + strings.Join(col.Choices, ", "))
+			}
+			if cn, ok := tn.Columns[col.Name]; ok {
+				b.WriteString(" -- " + oneLine(cn.Note))
 			}
 			b.WriteString("\n")
 		}
@@ -958,7 +1001,14 @@ func resultForModel(cols []driver.Column, rows [][]*string, truncated, allowed b
 func (s *AskService) recordSent(c *chat, req ai.Request) {
 	tokens := func(text string) int { return (len(text) + 3) / 4 }
 	var parts []SentPart
-	parts = append(parts, SentPart{Label: "Instructions and tools", Tokens: tokens(req.System) + tokens(fmt.Sprint(req.Tools))})
+	notes := 0
+	if c.notesText != "" {
+		notes = tokens(c.notesText)
+	}
+	parts = append(parts, SentPart{Label: "Instructions and tools", Tokens: tokens(req.System) - notes + tokens(fmt.Sprint(req.Tools))})
+	if notes > 0 {
+		parts = append(parts, SentPart{Label: "Your semantic notes", Tokens: notes})
+	}
 	var question, schema, results, answers, queries int
 	var text strings.Builder
 	fmt.Fprintf(&text, "[system]\n%s\n\n", req.System)

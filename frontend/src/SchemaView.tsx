@@ -33,6 +33,8 @@ interface Props {
   focus?: { name: string; n: number } | null;
   /** Shows the objects page: views, functions, sequences, types and roles. */
   onObjects?: () => void;
+  /** Shows the semantic notes page. */
+  onNotes?: () => void;
 }
 
 const isBusy = (err: unknown) => String(err instanceof Error ? err.message : err).includes("already running");
@@ -320,6 +322,11 @@ export function SchemaView(props: Props) {
               title="Views, functions, sequences, types and roles"
             >
               Objects and roles
+            </button>
+          )}
+          {props.onNotes && (
+            <button className="btn small" onClick={props.onNotes} title="Your team's terms and column notes">
+              Semantic notes
             </button>
           )}
         </div>

@@ -7251,3 +7251,349 @@ html.resizing-row * {
 .health-how {
   background: var(--chrome-2);
 }
+
+/* Semantic notes: terms and column notes Ask Rida reads. */
+.notes-page {
+  display: flex;
+  flex-direction: column;
+}
+.notes-empty {
+  padding: 24px 16px;
+}
+.notes-conn {
+  padding: 3px 9px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  font-weight: 500;
+}
+.notes-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  overflow: auto;
+  position: relative;
+}
+.notes-nav {
+  flex: 1 1 230px;
+  max-width: 100%;
+  background: var(--chrome);
+  border-right: 1px solid var(--border);
+  padding: 12px 8px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.notes-nav > .input {
+  width: 100%;
+}
+.notes-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.notes-group > .g,
+.notes-group > p {
+  padding: 0 10px 4px;
+  margin: 0;
+}
+.notes-group > .g {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.notes-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.notes-item.m {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.notes-item.m > .muted {
+  font-family: var(--sans);
+  font-size: 12px;
+}
+.notes-item:hover {
+  background: var(--hover);
+}
+.notes-item.on {
+  background: var(--selected);
+  font-weight: 600;
+}
+.notes-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes-file {
+  padding: 0 10px;
+  margin: 0;
+  line-height: 1.45;
+}
+.notes-pending {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-tint);
+  box-shadow: 0 6px 20px var(--shadow);
+}
+.notes-main {
+  flex: 999 1 520px;
+  min-width: 0;
+  padding: 20px 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.notes-intro {
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.notes-intro h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.notes-intro p {
+  margin: 0;
+  line-height: 1.5;
+}
+.notes-intro-actions {
+  display: flex;
+  gap: 8px;
+}
+.notes-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.notes-name {
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: inherit;
+}
+.notes-name:hover {
+  border-color: var(--border);
+}
+.notes-name:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.notes-table-name {
+  font-size: 18px;
+  font-weight: 600;
+}
+.notes-badge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.notes-badge.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.notes-badge.draft {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.notes-kind {
+  align-self: flex-start;
+}
+.notes-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 500;
+}
+.notes-field > .input {
+  width: 100%;
+  font-weight: 400;
+}
+.notes-field > textarea.input {
+  resize: vertical;
+  line-height: 1.45;
+}
+.notes-sql {
+  background: var(--chrome-2);
+}
+.notes-hint {
+  font-weight: 400;
+}
+.notes-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+.notes-used {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.notes-used-head {
+  font-weight: 600;
+}
+.notes-used-head .muted {
+  font-weight: 400;
+  margin-left: 6px;
+}
+.notes-kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-cell);
+}
+.notes-kv:last-child {
+  border-bottom: 0;
+}
+.notes-col {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 4px 0;
+}
+.notes-col-name {
+  padding-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes-col-name .muted {
+  font-size: 11px;
+}
+.notes-col.draft .input {
+  background: var(--warn-tint);
+  border-color: var(--warn-line);
+}
+.notes-col-note {
+  resize: none;
+  overflow: hidden;
+  line-height: 1.45;
+}
+.notes-col-draft {
+  grid-column: 2;
+  margin-top: -4px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.notes-side {
+  flex: 1 1 340px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.notes-side > p {
+  margin: 0;
+  line-height: 1.45;
+}
+.notes-side > .btn {
+  align-self: flex-start;
+}
+.notes-side-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+.notes-try {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.notes-try > .notes-field {
+  align-self: stretch;
+}
+.notes-try-sql .sql-code pre {
+  border-radius: 8px;
+  line-height: 1.6;
+}
+.notes-try-sql.ok .sql-code pre {
+  border-color: var(--ok-line);
+  background: var(--ok-soft);
+}
+.notes-try-sql.bad .sql-code pre {
+  border-color: var(--danger-line);
+  background: var(--danger-tint);
+}
+.notes-try-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.notes-try-why {
+  margin: 0;
+  line-height: 1.45;
+}
+.notes-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chrome-2);
+  line-height: 1.45;
+}
+.notes-decide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-tint);
+  line-height: 1.45;
+}
+.notes-decide b {
+  color: var(--warn-text);
+}
+.notes-decide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

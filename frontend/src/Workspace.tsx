@@ -19,6 +19,7 @@ import { HistoryView } from "./HistoryView";
 import { LogsView } from "./LogsView";
 import { ActivityView } from "./ActivityView";
 import { HealthView } from "./HealthView";
+import { NotesView } from "./NotesView";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
@@ -725,6 +726,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   onEditStructure={(o) => setStructure(objectsRef.current.find((x) => sameObject(x, o)) ?? o)}
                   onToast={setToast}
                   onObjects={() => setObjectsPage(true)}
+                  onNotes={() => show("notes")}
                 />
               )}
               {showObjects && (
@@ -776,6 +778,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 onOpenSql={(sql) => newQuery(sql)}
               />
               <ActivityView id="activity" active={section === "activity"} session={session} environment={environment} />
+              <NotesView
+                id="notes"
+                active={section === "notes"}
+                session={session}
+                connection={label}
+                objects={objects}
+                busyElsewhere={busy}
+                onOpenSQL={(sql) => newQuery(sql, false, "Notes")}
+                onToast={setToast}
+              />
               <HealthView
                 id="health"
                 active={section === "health"}
