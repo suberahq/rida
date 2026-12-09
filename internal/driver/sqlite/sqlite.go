@@ -46,6 +46,7 @@ func (sqliteDriver) Capabilities() driver.Capabilities {
 		Transactions:     true,
 		ServerCancel:     true,
 		TransactionalDDL: true,
+		EditRows:         true,
 		File:             true,
 	}
 }
@@ -368,14 +369,6 @@ func (c *sqliteConn) PlanStructure(context.Context, driver.Object, []driver.Colu
 
 func (c *sqliteConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *sqliteConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *sqliteConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
 }
 
 // CountRows counts each select's rows up to max+1, each with a short time

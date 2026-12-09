@@ -119,9 +119,13 @@ there is no file at the path, it is a folder or it is not a database, and
 file.
 
 Tables, views, the schema diagram, queries, saved queries, boards, Ask
-Rida, history and agents work as they do for PostgreSQL. Structure is shown
-to read; change it with a statement in a query tab. Health, Activity,
-Backup and Restore, which are PostgreSQL's, are not offered.
+Rida, history and agents work as they do for PostgreSQL, and so does editing
+rows: each change is tried against the file in a transaction that is rolled
+back, so a NULL where none is allowed, a duplicate, a broken check or a
+customer that does not exist is named before anything is saved, and the
+commit takes all the changes or none. Structure is shown to read; change it
+with a statement in a query tab. Health, Activity, Backup and Restore, which
+are PostgreSQL's, are not offered.
 
 ### Browse tables without waiting
 
@@ -923,7 +927,7 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More for SQLite:** query plans, and editing structure and rows.
+- **More for SQLite:** query plans, and editing structure.
 - **More engines.**
 
 ## Contributing
