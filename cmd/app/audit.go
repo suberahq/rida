@@ -199,7 +199,7 @@ func historyAudit(e store.HistoryEntry, byEntry map[string]store.Approval) Audit
 	a := AuditEntry{
 		ID: e.ID, At: e.At, RunBy: e.RunBy, ConnectionID: e.ConnectionID, Connection: e.Connection,
 		Environment: e.Environment, Action: sqlAction(e.SQL), SQL: e.SQL, State: e.State, Rows: e.Rows,
-		Write: e.Write || isChange(e.SQL), Error: e.Error, Policy: e.Policy, Request: e.Request,
+		Write: e.Write || isChange(e.Driver, e.SQL), Error: e.Error, Policy: e.Policy, Request: e.Request,
 	}
 	a.Who, a.Via, a.Agent = whoRan(e.RunBy)
 	if e.Undoable {

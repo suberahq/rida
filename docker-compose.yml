@@ -147,6 +147,33 @@ services:
     volumes:
       - ./scripts/seed-weaviate.sh:/seed/seed-weaviate.sh:ro
 
+  # Redis, for its driver. Opt in: make db-redis-up, which seeds it with
+  # scripts/seed-redis.sh the first time. The ACL user rida/rida may run
+  # any command; the default user's password is Rida-dev-1.
+  redis:
+    image: redis:8.2
+    profiles: ["redis"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "Rida-dev-1",
+      "--user", "rida", "on", ">rida", "~*", "&*", "+@all"]
+    ports:
+      - "127.0.0.1:${RIDA_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--user", "rida", "--pass", "rida", "--no-auth-warning", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis-seed:
+    image: redis:8.2
+    profiles: ["redis-seed"]
+    depends_on:
+      redis: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/seed/seed-redis.sh"]
+    volumes:
+      - ./scripts/seed-redis.sh:/seed/seed-redis.sh:ro
+
 volumes:
   pgdata:
   mysqldata:
@@ -154,3 +181,4 @@ volumes:
   mssqldata:
   weaviatedata:
   mongodata:
+  redisdata:

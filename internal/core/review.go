@@ -358,7 +358,7 @@ func (m *Manager) RunReviewed(ctx context.Context, sessionID, sql, token string,
 		return out, ErrNoSession
 	}
 	d := s.drv.Dialect()
-	stmts := policy.Classify(sql)
+	stmts := m.Classify(sessionID, sql)
 	if len(stmts) != 1 {
 		return out, errors.New("a reviewed write is one statement")
 	}

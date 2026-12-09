@@ -82,7 +82,7 @@ func (t *agentTools) savedTools(a store.Agent, conns []store.Connection) []saved
 				continue
 			}
 			reads := true
-			for _, st := range policy.Classify(q.SQL) {
+			for _, st := range core.ClassifyFor(c.Driver, q.SQL) {
 				reads = reads && st.Kind == policy.KindRead
 			}
 			if !reads {
@@ -611,7 +611,11 @@ func (t *agentTools) proposeWrite(ctx context.Context, a store.Agent, sql, reaso
 // proposeWriteID is proposeWrite, with the ID of the request it made.
 func (t *agentTools) proposeWriteID(ctx context.Context, a store.Agent, sql, reason string, open func() (string, store.Connection, error)) (string, string, error) {
 	sql = strings.TrimSpace(sql)
-	stmts := policy.Classify(sql)
+	sid, c, err := open()
+	if err != nil {
+		return "", "", err
+	}
+	stmts := t.svc.mgr.Classify(sid, sql)
 	switch {
 	case len(stmts) != 1:
 		return "", "", toolError("Propose one statement at a time.")
@@ -619,10 +623,6 @@ func (t *agentTools) proposeWriteID(ctx context.Context, a store.Agent, sql, rea
 		return "", "", toolError("This statement only reads; use run_readonly.")
 	case stmts[0].Kind == policy.KindSchema:
 		return "", "", toolError("This is a schema change; use propose_schema_change.")
-	}
-	sid, c, err := open()
-	if err != nil {
-		return "", "", err
 	}
 	runBy := a.Name + " (agent)"
 	g, diff, noDiff, err := t.svc.mgr.GateDiff(ctx, sid, sql)
@@ -668,16 +668,16 @@ func (t *agentTools) proposeSchema(ctx context.Context, a store.Agent, sql, reas
 // proposeSchemaID is proposeSchema, with the ID of the request it made.
 func (t *agentTools) proposeSchemaID(ctx context.Context, a store.Agent, sql, reason string, open func() (string, store.Connection, error)) (string, string, error) {
 	sql = strings.TrimSpace(sql)
-	stmts := policy.Classify(sql)
+	sid, c, err := open()
+	if err != nil {
+		return "", "", err
+	}
+	stmts := t.svc.mgr.Classify(sid, sql)
 	if len(stmts) != 1 {
 		return "", "", toolError("Propose one statement at a time.")
 	}
 	if k := stmts[0].Kind; k != policy.KindSchema && k != policy.KindMaintenance {
 		return "", "", toolError("This is not a schema change; use propose_write or run_readonly.")
-	}
-	sid, c, err := open()
-	if err != nil {
-		return "", "", err
 	}
 	g, err := t.svc.mgr.Gate(ctx, sid, sql, nil, nil)
 	if err != nil {

@@ -38,12 +38,12 @@ export interface Competitor {
 export const rida = {
   license: "Free, Apache 2.0",
   openSource: "All of it",
-  databases: "7: PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB, Weaviate",
+  databases: "8: PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB, Redis, Weaviate",
   ai: "Ask Rida: reads and charts your data; changes come back as SQL you run",
   mcp: "Built in; reads masked, writes dry-run and wait for your approval",
 };
 
-const ridaDatabases = "PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB and Weaviate. Redis is next.";
+const ridaDatabases = "PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB, Redis and Weaviate.";
 const ridaAI =
   "Ask Rida, with Ollama on your computer, Anthropic, OpenAI or any OpenAI-compatible gateway. It runs read-only queries, draws charts, and writes saved queries and boards; a change comes back as SQL for you to run.";
 const ridaMCP =
@@ -57,7 +57,7 @@ export const competitors: Competitor[] = [
     summary: "A polished native client for many databases, with an AI assistant and an MCP server.",
     license: "Paid licence",
     openSource: "No",
-    databases: "25+, including Redis, Oracle and Snowflake",
+    databases: "25+, including Oracle, Snowflake and BigQuery",
     ai: "AI assistant: OpenAI, Anthropic, Google AI, Ollama or your coding agent",
     mcp: "MCP server, with safe mode per connection",
     rows: [
@@ -85,7 +85,7 @@ export const competitors: Competitor[] = [
       },
     ],
     theyLead: [
-      "Far more databases, Redis, Oracle and the cloud warehouses among them.",
+      "Far more databases, Oracle and the cloud warehouses among them.",
       "A mature, native app on Mac and Windows, and an iOS app for your phone.",
       "Years of polish on the everyday work of browsing and editing.",
     ],
@@ -99,7 +99,7 @@ export const competitors: Competitor[] = [
     chooseThem:
       "You work across many kinds of databases, Rida does not support yours yet, or you want a client on your phone.",
     chooseRida:
-      "You work in PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB or Weaviate, want AI and agents near production without handing them the keys, and want a client you can read and change.",
+      "You work in PostgreSQL, MySQL, ClickHouse, SQL Server, SQLite, MongoDB, Redis or Weaviate, want AI and agents near production without handing them the keys, and want a client you can read and change.",
     sources: [
       { label: "tableplus.com", href: "https://tableplus.com" },
       { label: "TablePlus pricing", href: "https://tableplus.com/pricing" },

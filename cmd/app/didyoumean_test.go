@@ -41,11 +41,11 @@ func TestUndefinedNames(t *testing.T) {
 }
 
 func TestStatements(t *testing.T) {
-	got := (&QueryService{}).Statements("SELECT 1;\nUPDATE t SET a = ';' WHERE id = 1;\n-- done\n")
+	got := (&QueryService{}).Statements("", "SELECT 1;\nUPDATE t SET a = ';' WHERE id = 1;\n-- done\n")
 	if len(got) != 2 || got[0].Command != "SELECT" || !got[0].Reads || got[1].Command != "UPDATE" || got[1].Reads || got[1].SQL != "UPDATE t SET a = ';' WHERE id = 1" {
 		t.Fatalf("%+v", got)
 	}
-	if got := (&QueryService{}).Statements("  -- nothing\n"); len(got) != 0 {
+	if got := (&QueryService{}).Statements("", "  -- nothing\n"); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
 }

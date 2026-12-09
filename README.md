@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/SQL%20Server-supported-CC2927" alt="SQL Server">
   <img src="https://img.shields.io/badge/Weaviate-supported-00C9A7" alt="Weaviate">
   <img src="https://img.shields.io/badge/MongoDB-supported-47A248" alt="MongoDB">
+  <img src="https://img.shields.io/badge/Redis-supported-DC382D" alt="Redis">
   <img src="https://img.shields.io/badge/SQLite-supported-0F80CC" alt="SQLite">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1A1D21" alt="macOS, Windows and Linux">
 </p>
@@ -41,7 +42,7 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server**, **SQLite**, **MongoDB** and **Weaviate** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server**, **SQLite**, **MongoDB**, **Redis** and **Weaviate** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
@@ -255,6 +256,46 @@ sessions and Ask Rida refuse any statement that writes, and an agent's
 writes wait for your approval. Explain,
 editing documents in the grid, Import, Health and Activity are not built
 for MongoDB yet.
+
+#### A Redis database
+
+Switch **Engine** to Redis, or paste a URL such as `redis://host:6379/0`;
+`rediss://` and servers that take TLS work too. Leave **User** empty to log
+in as the default user, or fill it in for an ACL user; **Database** is the
+database's number, 0 when empty. The command line reads the password from
+`REDISCLI_AUTH`, as `redis-cli` does. The connection test says when the
+password is wrong or missing, or the database does not exist.
+
+Redis keeps keys, not tables, so Rida groups them by the pattern of their
+names: parts between colons that look like an ID become `*`, so
+`customer:42` is a row of the table `customer:*`, and `customer:42:tags`
+of `customer:*:tags`. Each table lists how many keys it holds. Its columns
+are `key`, `type` and `ttl`, then the fields of its hashes and of the JSON
+in its strings and JSON documents, read from a sample of keys; lists, sets,
+sorted sets and streams show their length and first items. Rows come in
+the order of their keys, `customer:2` before `customer:10`. Filters and
+sorting in the grid read up to 10,000 keys and compare each value as a
+number when it is one. **Schema** shows each table's keys and the memory a
+sample of them takes.
+
+Commands are written as in `redis-cli`, one a line:
+
+```
+HGETALL customer:42
+SCAN 0 MATCH order:* COUNT 100
+ZREVRANGE leaderboard 0 9 WITHSCORES
+BROWSE "order:*" FIELDS "status" "total" WHERE "status" = "paid" SORT "total" DESC LIMIT 20
+```
+
+`BROWSE` is Rida's own: it reads a table's keys as rows, as the grid does,
+and only reads. Policies know which commands read, write, delete or change
+the whole database, such as `FLUSHDB`; a command they do not know counts as
+a call that may change anything. Redis cannot try a write first and roll
+it back, so writes run as reviewed, and read-only sessions and Ask Rida
+refuse any command that is not a read. `SELECT`, `MULTI` and `SUBSCRIBE`
+are refused: each connection stays on its database and runs one command
+at a time. Editing keys in the grid, Import, Health and Activity are not
+built for Redis yet.
 
 #### A Weaviate server
 
@@ -1036,7 +1077,9 @@ db-mssql-up` starts SQL Server 2022 with the same shop
 `make test-mssql` runs its tests; on Apple silicon, Docker Desktop runs it
 with Rosetta. `make db-mongo-up` starts MongoDB 8 with the shop
 (`mongodb://rida@localhost:27017/rida`, password `rida`), and `make
-test-mongo` runs its tests. `make db-weaviate-up` starts Weaviate with a small magazine
+test-mongo` runs its tests. `make db-redis-up` starts Redis 8 with the
+shop's keys (`redis://rida@localhost:6379/0`, password `rida`), and `make
+test-redis` runs its tests. `make db-weaviate-up` starts Weaviate with a small magazine
 (`weaviate://localhost:8080`, API key `rida`), and `make test-weaviate` runs
 its tests.
 
@@ -1119,6 +1162,7 @@ internal/driver/mysql/      the MySQL and MariaDB driver (go-sql-driver/mysql)
 internal/driver/clickhouse/ the ClickHouse driver (its HTTP interface, no library)
 internal/driver/mssql/      the SQL Server driver (microsoft/go-mssqldb)
 internal/driver/mongo/      the MongoDB driver (mongo-driver), and the mongosh statements it reads
+internal/driver/redis/      the Redis driver (go-redis), keys grouped into tables, and BROWSE
 internal/driver/weaviate/   the Weaviate driver (its REST and GraphQL API, no library)
 internal/driver/sqlite/     the SQLite driver (modernc.org/sqlite, no C compiler)
 internal/sshtunnel/  SSH tunnels to databases behind a bastion host
@@ -1136,12 +1180,13 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **More engines:** Redis.
+- **More engines:** as people ask for them; the driver interface keeps
+  each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
   structure, editing ClickHouse and SQL Server rows, Health and Activity,
   and Explain on ClickHouse and SQL Server.
-- **More of MongoDB:** editing documents in the grid, Explain, and
-  Health and Activity.
+- **More of MongoDB and Redis:** editing documents and keys in the grid,
+  Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by
   meaning from the grid.
 

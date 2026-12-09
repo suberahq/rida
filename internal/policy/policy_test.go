@@ -251,3 +251,23 @@ func TestClassifyMongoShell(t *testing.T) {
 		t.Errorf("SQL naming db: %+v", st)
 	}
 }
+
+func TestClassifyRedis(t *testing.T) {
+	st := ClassifyIn(Redis, "# users\nGET user:1\n\nHSET user:1 name Ann\nset x 1\nDEL a b\nFLUSHDB\nSELECT 2\nCONFIG GET maxmemory\nCONFIG SET maxmemory 1\nEVAL 'x' 0\nSCAN 0 MATCH user:*")
+	want := []Kind{KindRead, KindWrite, KindWrite, KindWrite, KindSchema, KindSession, KindRead, KindMaintenance, KindCall, KindRead}
+	if len(st) != len(want) {
+		t.Fatalf("%d statements: %+v", len(st), st)
+	}
+	for i, k := range want {
+		if st[i].Kind != k {
+			t.Errorf("%q: %s, want %s", st[i].Text, st[i].Kind, k)
+		}
+	}
+	if st[3].Verb != "DELETE" || !st[3].Where || st[2].Words != "SET" {
+		t.Errorf("DEL %+v, SET %+v", st[3], st[2])
+	}
+	// The same text in SQL is SQL.
+	if s := ClassifyIn("", "SET x 1"); s[0].Kind != KindSession {
+		t.Errorf("SQL SET: %+v", s)
+	}
+}

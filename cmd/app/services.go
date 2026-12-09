@@ -14,7 +14,6 @@ import (
 	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/driver"
-	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -519,11 +518,11 @@ type StatementPart struct {
 }
 
 // Statements splits text into its statements, as the editor runs them one
-// at a time. Semicolons in quotes, comments and dollar-quoted bodies do not
-// split.
-func (s *QueryService) Statements(text string) []StatementPart {
+// at a time, read in the language of the session's engine. In SQL,
+// semicolons in quotes, comments and dollar-quoted bodies do not split.
+func (s *QueryService) Statements(sessionID, text string) []StatementPart {
 	out := []StatementPart{}
-	for _, st := range policy.Classify(text) {
+	for _, st := range s.mgr.Classify(sessionID, text) {
 		cmd, _, _ := strings.Cut(st.Words, " ")
 		out = append(out, StatementPart{SQL: st.Text, Command: cmd, Reads: !st.Changes()})
 	}

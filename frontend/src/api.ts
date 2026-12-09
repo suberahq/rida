@@ -442,8 +442,8 @@ export const api = {
    * planned otherwise. values bind :names; null when there are none. The
    * promise's cancel() stops it on the server.
    */
-  /** The editor's text split into statements, as the editor runs them one at a time. */
-  statements: async (text: string) => (await Queries.Statements(text)) ?? [],
+  /** The editor's text split into statements, as the editor runs them one at a time, in the session engine's language. */
+  statements: async (sessionId: string, text: string) => (await Queries.Statements(sessionId, text)) ?? [],
   /** Saves a query's whole result as CSV or JSON, to a file the user picks; path is "" when they cancel. */
   exportResult: (queryId: string, name: string, format: "csv" | "json") => Queries.ExportResult(queryId, name, format),
   /** The name a statement that failed on an unknown column or table most likely meant, or null. */

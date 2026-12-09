@@ -684,7 +684,12 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 		}
 		item := ChatItem{Kind: ItemProposal, Text: strings.TrimSpace(in.Summary), SQL: strings.TrimSpace(in.SQL)}
 		check := "The database planned it without errors."
-		if err := plannable(in.SQL); err != nil {
+		err := plannable(in.SQL)
+		if c.note != "" {
+			// Only SQL is planned; other engines' statements run as written.
+			err = fmt.Errorf("%s statements are not planned before they run", c.engine)
+		}
+		if err != nil {
 			item.Unchecked, item.CheckDetail = true, err.Error()
 			check = "It was not checked: " + err.Error()
 		} else {
@@ -700,7 +705,7 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 		// Run as proposed, it follows the policy's rule for AI writes.
 		s.mgr.Proposed(c.state.SessionID, in.SQL)
 		if p, ok := s.policies.forSession(c.state.SessionID); ok {
-			v := p.Check(policy.Classify(in.SQL), policy.ActorAI)
+			v := p.Check(s.mgr.Classify(c.state.SessionID, in.SQL), policy.ActorAI)
 			switch {
 			case v.Review:
 				item.PolicyNote = "Runs from Review change, after you approve it (policy " + p.Name + ")"

@@ -143,7 +143,7 @@ func (r *historyRecorder) add(sessionID string, e store.HistoryEntry, started ti
 		return ""
 	}
 	e.ID = cmp.Or(e.ID, newHistoryID())
-	e.At, e.ConnectionID, e.Connection, e.Environment = started.UTC(), c.ID, c.Name, c.Environment
+	e.At, e.ConnectionID, e.Connection, e.Environment, e.Driver = started.UTC(), c.ID, c.Name, c.Environment, c.Driver
 	e.SQL = maskPasswords(e.SQL)
 	e.ElapsedMs = float64(time.Since(started).Microseconds()) / 1000
 	if e.State == "" {
@@ -157,7 +157,7 @@ func (r *historyRecorder) add(sessionID string, e store.HistoryEntry, started ti
 		}
 	}
 	if !e.Write && e.State == "done" {
-		e.Write = isChange(e.SQL)
+		e.Write = isChange(e.Driver, e.SQL)
 	}
 	if err := r.h.Add(e); err != nil {
 		r.log.Error("save history", "err", err)
@@ -278,10 +278,10 @@ func newHistoryID() string {
 	return "h" + hex.EncodeToString(b)
 }
 
-// isChange says whether sql changes data or schema, for a statement whose
-// tag is not known.
-func isChange(sql string) bool {
-	for _, st := range policy.Classify(sql) {
+// isChange says whether sql, run on the engine drv, changes data or
+// schema, for a statement whose tag is not known.
+func isChange(drv, sql string) bool {
+	for _, st := range core.ClassifyFor(drv, sql) {
 		if st.Kind == policy.KindWrite || st.Kind == policy.KindSchema {
 			return true
 		}

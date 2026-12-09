@@ -407,7 +407,7 @@ func (a *cliApp) query(ctx context.Context, raw []string) (int, error) {
 	} else if sql, err = statement(args, 1); err != nil {
 		return exitError, err
 	}
-	for _, st := range policy.Classify(sql) {
+	for _, st := range a.mgr.Classify(sid, sql) {
 		if st.Kind != policy.KindRead {
 			return exitError, errors.New("rida query only reads; use rida diff to see what a write changes, and rida apply to run it")
 		}
@@ -636,15 +636,15 @@ func (a *cliApp) diff(ctx context.Context, raw []string) (int, error) {
 	if err != nil {
 		return exitError, err
 	}
-	stmts := policy.Classify(sql)
-	if len(stmts) != 1 || stmts[0].Kind != policy.KindWrite {
-		return exitError, errors.New("rida diff dry-runs one INSERT, UPDATE or DELETE")
-	}
 	sid, _, err := a.connect(ctx, args.pos[0], args.flags["env"])
 	if err != nil {
 		return exitError, err
 	}
 	defer a.mgr.Disconnect(context.Background(), sid)
+	stmts := a.mgr.Classify(sid, sql)
+	if len(stmts) != 1 || stmts[0].Kind != policy.KindWrite {
+		return exitError, errors.New("rida diff dry-runs one INSERT, UPDATE or DELETE")
+	}
 	g, d, why, err := a.mgr.DryRunDiff(ctx, sid, sql)
 	if err != nil {
 		return exitError, err
@@ -742,8 +742,7 @@ func (a *cliApp) apply(ctx context.Context, raw []string) (int, error) {
 	if err != nil {
 		return exitError, err
 	}
-	stmts := policy.Classify(sql)
-	if len(stmts) == 0 {
+	if strings.TrimSpace(sql) == "" {
 		return exitError, errors.New("there is no statement to run")
 	}
 	sid, c, err := a.connect(ctx, args.pos[0], args.flags["env"])
@@ -751,6 +750,10 @@ func (a *cliApp) apply(ctx context.Context, raw []string) (int, error) {
 		return exitError, err
 	}
 	defer a.mgr.Disconnect(context.Background(), sid)
+	stmts := a.mgr.Classify(sid, sql)
+	if len(stmts) == 0 {
+		return exitError, errors.New("there is no statement to run")
+	}
 	for i, st := range stmts {
 		if len(stmts) > 1 {
 			fmt.Fprintln(a.out, a.paint(fmt.Sprintf("-- %d of %d: %s", i+1, len(stmts), sqlLine(st.Text)), "gray"))

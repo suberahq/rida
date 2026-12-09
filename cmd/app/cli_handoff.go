@@ -9,6 +9,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/mcp"
 	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
@@ -86,7 +87,7 @@ func (s *AgentService) serveCLI(br *bufio.Reader, c net.Conn) {
 	}()
 	t := &agentTools{svc: s, agent: cliAgent.ID}
 	propose := t.proposeWriteID
-	if st := policy.Classify(req.SQL); len(st) == 1 && (st[0].Kind == policy.KindSchema || st[0].Kind == policy.KindMaintenance) {
+	if st := core.ClassifyFor(conn.Driver, req.SQL); len(st) == 1 && (st[0].Kind == policy.KindSchema || st[0].Kind == policy.KindMaintenance) {
 		propose = t.proposeSchemaID
 	}
 	text, id, err := propose(ctx, cliAgent, req.SQL, req.Reason, open)

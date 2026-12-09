@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/mcp"
 	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
@@ -126,7 +127,7 @@ func (t *agentTools) organize(a store.Agent, name string, c store.Connection, ra
 		return b.String(), nil
 
 	case "save_query":
-		q, err := t.saveQuery(a, saved, in.Name, in.SQL, in.Description, in.Folder)
+		q, err := t.saveQuery(a, c.Driver, saved, in.Name, in.SQL, in.Description, in.Folder)
 		if err != nil {
 			return "", err
 		}
@@ -168,13 +169,13 @@ func (t *agentTools) organize(a store.Agent, name string, c store.Connection, ra
 		// nothing behind.
 		names := map[string]bool{}
 		for i, ta := range in.Tiles {
-			if err := checkTile(list, ta, names); err != nil {
+			if err := checkTile(c.Driver, list, ta, names); err != nil {
 				return "", toolError(fmt.Sprintf("Tile %d: %s Nothing was saved.", i+1, err.Error()))
 			}
 		}
 		var added []string
 		for i, ta := range in.Tiles {
-			tile, err := t.tile(a, saved, &list, ta)
+			tile, err := t.tile(a, c.Driver, saved, &list, ta)
 			if err != nil {
 				return "", toolError(fmt.Sprintf("Tile %d: %s Nothing was saved.", i+1, err.Error()))
 			}
@@ -202,7 +203,7 @@ func (t *agentTools) organize(a store.Agent, name string, c store.Connection, ra
 // saveQuery saves sql, which must only read, as a new saved query tagged
 // with the agent's ID. A name already taken is refused, so the user's
 // queries are never replaced.
-func (t *agentTools) saveQuery(a store.Agent, saved *store.SavedQueries, name, sql, description, folder string) (store.SavedQuery, error) {
+func (t *agentTools) saveQuery(a store.Agent, drv string, saved *store.SavedQueries, name, sql, description, folder string) (store.SavedQuery, error) {
 	name, sql = strings.TrimSpace(name), strings.TrimSpace(sql)
 	if name == "" {
 		return store.SavedQuery{}, toolError("Name the query.")
@@ -211,7 +212,7 @@ func (t *agentTools) saveQuery(a store.Agent, saved *store.SavedQueries, name, s
 	if err != nil {
 		return store.SavedQuery{}, err
 	}
-	if err := checkQuery(list, name, sql); err != nil {
+	if err := checkQuery(drv, list, name, sql); err != nil {
 		return store.SavedQuery{}, err
 	}
 	q := store.SavedQuery{Name: name, SQL: sql, Description: strings.TrimSpace(description), Folder: strings.Trim(strings.TrimSpace(folder), "/"),
@@ -224,13 +225,13 @@ func (t *agentTools) saveQuery(a store.Agent, saved *store.SavedQueries, name, s
 	return q, nil
 }
 
-// checkQuery says what keeps sql from being saved as name: SQL that does
-// not only read, or a name already taken.
-func checkQuery(list store.SavedList, name, sql string) error {
+// checkQuery says what keeps sql, for the engine drv, from being saved as
+// name: a statement that does not only read, or a name already taken.
+func checkQuery(drv string, list store.SavedList, name, sql string) error {
 	if sql == "" {
 		return toolError("Give the query's SQL.")
 	}
-	stmts := policy.Classify(sql)
+	stmts := core.ClassifyFor(drv, sql)
 	if len(stmts) != 1 {
 		return toolError("Save one statement at a time.")
 	}
@@ -247,7 +248,7 @@ func checkQuery(list store.SavedList, name, sql string) error {
 
 // checkTile says what is wrong with a tile before anything is saved.
 // names collects the titles of tiles that save SQL, which must differ.
-func checkTile(list store.SavedList, ta tileArg, names map[string]bool) error {
+func checkTile(drv string, list store.SavedList, ta tileArg, names map[string]bool) error {
 	query, sql, title := strings.TrimSpace(ta.Query), strings.TrimSpace(ta.SQL), strings.TrimSpace(ta.Title)
 	switch {
 	case query != "" && sql != "":
@@ -264,7 +265,7 @@ func checkTile(list store.SavedList, ta tileArg, names map[string]bool) error {
 			return toolError(fmt.Sprintf("Two tiles would save a query called %q.", title))
 		}
 		names[strings.ToLower(title)] = true
-		return checkQuery(list, title, sql)
+		return checkQuery(drv, list, title, sql)
 	default:
 		return toolError("Give the tile a saved query, or sql.")
 	}
@@ -283,7 +284,7 @@ func findQuery(list store.SavedList, want string) (store.SavedQuery, bool) {
 
 // tile is a tile argument as a board tile, saving its SQL first when it
 // gives SQL rather than a saved query.
-func (t *agentTools) tile(a store.Agent, saved *store.SavedQueries, list *store.SavedList, ta tileArg) (store.BoardTile, error) {
+func (t *agentTools) tile(a store.Agent, drv string, saved *store.SavedQueries, list *store.SavedList, ta tileArg) (store.BoardTile, error) {
 	tile := store.BoardTile{Title: strings.TrimSpace(ta.Title), Show: store.TileShow(ta.Show), Size: store.TileSize(ta.Size), Prefix: ta.Prefix, Suffix: ta.Suffix, LowerIsBetter: ta.Lower}
 	switch {
 	case strings.TrimSpace(ta.Query) != "" && strings.TrimSpace(ta.SQL) != "":
@@ -299,7 +300,7 @@ func (t *agentTools) tile(a store.Agent, saved *store.SavedQueries, list *store.
 		if tile.Title == "" {
 			return tile, toolError("A tile with sql needs a title, to name the saved query.")
 		}
-		q, err := t.saveQuery(a, saved, tile.Title, ta.SQL, "", "")
+		q, err := t.saveQuery(a, drv, saved, tile.Title, ta.SQL, "", "")
 		if err != nil {
 			return tile, err
 		}

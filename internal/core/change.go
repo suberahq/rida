@@ -68,7 +68,7 @@ func (m *Manager) RunChange(ctx context.Context, sessionID, statement string) (d
 // a policy that asks for a staging run first lets it run elsewhere.
 func (m *Manager) RunChangeOn(ctx context.Context, driverName string, cfg driver.ConnConfig, statement string, pol *policy.Policy) (driver.ChangeReview, driver.ChangeRun, error) {
 	if pol != nil {
-		if err := changeAllowed(*pol, statement, true); err != nil {
+		if err := changeAllowed(*pol, ClassifyFor(driverName, statement), true); err != nil {
 			return driver.ChangeReview{}, driver.ChangeRun{}, err
 		}
 	}

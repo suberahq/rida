@@ -24,6 +24,9 @@ type HistoryEntry struct {
 	ConnectionID string      `json:"connectionId"`
 	Connection   string      `json:"connection"`
 	Environment  Environment `json:"environment"`
+	// Driver is the connection's engine, which says how SQL is read; ""
+	// in entries kept before it was recorded.
+	Driver string `json:"driver,omitempty"`
 	// RunBy is who ran it: "you" for now; AI and agents come later.
 	RunBy string `json:"runBy"`
 	// Browse marks rows read by opening a table rather than typed SQL.

@@ -62,6 +62,29 @@ type queryGuard struct {
 }
 
 // policyFor is the policy of the session's connection.
+// Classify splits text into its statements and says what each does, read
+// in the language of the session's engine; SQL without a session.
+func (m *Manager) Classify(sessionID, text string) []policy.Statement {
+	if m == nil {
+		return policy.Classify(text)
+	}
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return policy.Classify(text)
+	}
+	return policy.ClassifyIn(s.drv.Info().QueryLanguage, text)
+}
+
+// ClassifyFor is Classify for an engine by its driver's name.
+func ClassifyFor(driverName, text string) []policy.Statement {
+	if d, err := driver.Lookup(driverName); err == nil {
+		return policy.ClassifyIn(d.Info().QueryLanguage, text)
+	}
+	return policy.Classify(text)
+}
+
 func (m *Manager) policyFor(sessionID string) (policy.Policy, bool) {
 	if m.opts.Policy == nil {
 		return policy.Policy{}, false
@@ -168,7 +191,7 @@ func (m *Manager) admit(sessionID, typed string, args []any, token string) (*que
 	if !ok || typed == "" {
 		return nil, nil
 	}
-	stmts := policy.Classify(typed)
+	stmts := m.Classify(sessionID, typed)
 	v := pol.Check(stmts, m.Actor(sessionID, typed))
 	if v.Blocked != "" {
 		return nil, &PolicyError{Policy: pol.Name, Check: v.Check, Reason: v.Blocked, Review: v.Review}
@@ -251,7 +274,7 @@ func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[st
 	}
 	g.Policy, g.MaxRows, g.MaxCost = pol.Name, pol.MaxRows, pol.MaxCost
 	g.Actor = m.Actor(sessionID, sql)
-	stmts := policy.Classify(sql)
+	stmts := m.Classify(sessionID, sql)
 	v := pol.Check(stmts, g.Actor)
 	if v.Blocked != "" {
 		g.Blocked, g.Check, g.Review = v.Blocked, v.Check, v.Review
@@ -466,10 +489,10 @@ func (m *Manager) ChangeAllowed(sessionID, statement string) error {
 	if !ok {
 		return nil
 	}
-	return changeAllowed(pol, statement, m.WasStaged(statement))
+	return changeAllowed(pol, m.Classify(sessionID, statement), m.WasStaged(statement))
 }
 
-func changeAllowed(pol policy.Policy, statement string, staged bool) error {
+func changeAllowed(pol policy.Policy, stmts []policy.Statement, staged bool) error {
 	refuse := func(why string, c policy.Check) error {
 		return &PolicyError{Policy: pol.Name, Check: c, Reason: why}
 	}
@@ -479,7 +502,7 @@ func changeAllowed(pol policy.Policy, statement string, staged bool) error {
 	if pol.Schema == policy.SchemaBlocked {
 		return refuse(fmt.Sprintf("The policy %s blocks schema changes on this connection.", pol.Name), policy.CheckType)
 	}
-	for _, s := range policy.Classify(statement) {
+	for _, s := range stmts {
 		for _, b := range pol.Blocked {
 			if s.Matches(b) {
 				return refuse(fmt.Sprintf("%s is always blocked on this connection; no approval can override it.", b), policy.CheckBlocked)

@@ -201,7 +201,7 @@ func (s *AskService) inlineAnswer(c *chat, sql, note string) InlineAnswer {
 	if sql == "" {
 		return a
 	}
-	for _, st := range policy.Classify(sql) {
+	for _, st := range s.mgr.Classify(c.state.SessionID, sql) {
 		if st.Kind != policy.KindRead {
 			a.ReadOnly = false
 		}

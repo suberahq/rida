@@ -124,6 +124,11 @@ db-mssql-up: ## Start the local SQL Server (seeds a small shop on first start)
 db-mongo-up: ## Start the local MongoDB (seeds a shop on first start)
 	docker compose --profile mongo up -d --wait mongo
 
+.PHONY: db-redis-up
+db-redis-up: ## Start the local Redis (seeds a shop's keys on first start)
+	docker compose --profile redis up -d --wait redis
+	docker compose --profile redis --profile redis-seed run --rm redis-seed
+
 .PHONY: db-weaviate-up
 db-weaviate-up: ## Start the local Weaviate (seeds authors and articles on first start)
 	docker compose --profile weaviate up -d --wait weaviate
@@ -170,6 +175,10 @@ test-mssql: db-mssql-up ## Run the SQL Server driver's tests against the local S
 .PHONY: test-mongo
 test-mongo: db-mongo-up ## Run the MongoDB driver's tests against the local MongoDB
 	RIDA_TEST_MONGO=1 go test -race -count=1 ./internal/driver/mongo/...
+
+.PHONY: test-redis
+test-redis: db-redis-up ## Run the Redis driver's tests against the local Redis
+	RIDA_TEST_REDIS=1 go test -race -count=1 ./internal/driver/redis/...
 
 .PHONY: test-weaviate
 test-weaviate: db-weaviate-up ## Run the Weaviate driver's tests against the local Weaviate

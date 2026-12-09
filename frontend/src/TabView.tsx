@@ -657,7 +657,7 @@ export const TabView = forwardRef<TabHandle, Props>(
       // Selected text runs instead of the whole editor.
       const chosen = selectedSql();
       const text = chosen.trim() ? chosen : sql;
-      const parts = await api.statements(text).catch(() => []);
+      const parts = await api.statements(session.id, text).catch(() => []);
       if (parts.length === 0) return run(text === sql ? undefined : text);
       clearRuns();
       const seq = runSeq.current;
@@ -855,7 +855,7 @@ export const TabView = forwardRef<TabHandle, Props>(
     async function explainTarget(): Promise<string> {
       const sel = selectedSql();
       if (sel.trim()) return sel;
-      const parts = await api.statements(sql).catch(() => []);
+      const parts = await api.statements(session.id, sql).catch(() => []);
       if (parts.length <= 1) return sql;
       const ta = editorRef.current;
       const cursor =

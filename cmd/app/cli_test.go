@@ -273,7 +273,7 @@ func TestCLIURLs(t *testing.T) {
 	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
 	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
 	a := &cliApp{mgr: mgr, getenv: func(string) string { return "" }}
-	if _, _, err := a.connect(ctx, "redis://localhost", ""); err == nil || !strings.Contains(err.Error(), "does not read redis:// URLs") || !strings.Contains(err.Error(), "mysql://") {
+	if _, _, err := a.connect(ctx, "oracle://localhost", ""); err == nil || !strings.Contains(err.Error(), "does not read oracle:// URLs") || !strings.Contains(err.Error(), "mysql://") {
 		t.Errorf("unknown scheme: %v", err)
 	}
 	if os.Getenv("RIDA_TEST_MYSQL") != "1" {
@@ -357,5 +357,26 @@ func TestCLIMongoURL(t *testing.T) {
 	}
 	if c.Driver != "mongodb" || c.Port != 27017 || c.Database != "rida" || sid == "" {
 		t.Errorf("connection %+v", c)
+	}
+}
+
+// TestCLIRedisURL reads a redis:// URL with an ACL user.
+func TestCLIRedisURL(t *testing.T) {
+	if os.Getenv("RIDA_TEST_REDIS") != "1" {
+		t.Skip("set RIDA_TEST_REDIS=1 to open a redis:// URL")
+	}
+	ctx := context.Background()
+	mgr := core.NewManager(core.Options{SpoolDir: t.TempDir()})
+	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+	a := &cliApp{mgr: mgr, getenv: func(string) string { return "" }}
+	sid, c, err := a.connect(ctx, "redis://rida:rida@127.0.0.1/0", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Driver != "redis" || c.Port != 6379 || c.Database != "0" || sid == "" {
+		t.Errorf("connection %+v", c)
+	}
+	if st := a.mgr.Classify(sid, "HSET a b c\nGET a"); len(st) != 2 || st[1].Kind != "read" {
+		t.Errorf("classified %+v", st)
 	}
 }

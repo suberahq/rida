@@ -359,6 +359,9 @@ func (s *PolicyService) Test(ctx context.Context, t PolicyTest) (PolicyTestResul
 		return PolicyTestResult{}, err
 	}
 	stmts := policy.Classify(t.SQL)
+	if t.SessionID != "" && s.mgr != nil {
+		stmts = s.mgr.Classify(t.SessionID, t.SQL)
+	}
 	if len(stmts) == 0 {
 		return PolicyTestResult{}, errors.New("write a statement to test")
 	}
