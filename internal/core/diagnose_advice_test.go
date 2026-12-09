@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -27,7 +29,12 @@ func TestDialAdvice(t *testing.T) {
 
 func TestTLSAdvice(t *testing.T) {
 	err := fmt.Errorf("handshake: %w", x509.UnknownAuthorityError{})
-	if a := tlsAdvice("db", err); a.Fix != driver.FixTLSRequire || tlsFailure(err) != "Certificate not trusted" {
+	if a := tlsAdvice("db", driver.ConnConfig{}, err); a.Fix != driver.FixChooseCA || tlsFailure(err) != "Certificate not trusted" {
 		t.Errorf("%+v", a)
+	}
+	// macOS's own verifier says it in words.
+	mac := &tls.CertificateVerificationError{Err: errors.New(`x509: "localhost" certificate is not trusted`)}
+	if a := tlsAdvice("db", driver.ConnConfig{CAFile: "~/ca.pem"}, mac); a.Title != "The CA certificate did not sign it" || tlsFailure(mac) != "Certificate not trusted" {
+		t.Errorf("macOS: %+v", a)
 	}
 }

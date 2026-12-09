@@ -392,6 +392,9 @@ export function savedForm(c: Connection): ConnectForm {
     driver: c.driver || "postgres",
     environment: c.environment,
     tls: (c.tls ?? "") as TLSMode,
+    tlsCa: c.tlsCa ?? "",
+    tlsCert: c.tlsCert ?? "",
+    tlsKey: c.tlsKey ?? "",
     host: c.host,
     port: c.port,
     database: c.database,
@@ -418,6 +421,8 @@ export const api = {
   trustHost: (t: SSHTunnel, fingerprint: string) => Connections.TrustHost(t, fingerprint),
   /** Asks for an SSH private key; "" when cancelled. */
   chooseKeyFile: () => Connections.ChooseKeyFile(),
+  /** Asks for a CA certificate, a client certificate or its key; "" when none is chosen. */
+  chooseCertFile: (kind: "ca" | "cert" | "key") => Connections.ChooseCertFile(kind),
   /** Saves a copy of a connection, password included, named "<name> copy". */
   duplicate: (id: string) => Connections.Duplicate(id),
   /** Saves a copy of the session's connection for another database on its server. */

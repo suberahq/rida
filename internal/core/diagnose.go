@@ -199,7 +199,7 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 					Fix:    driver.FixTLSPrefer,
 				})
 			case err != nil:
-				return fail(stepTLS, tlsFailure(err), tlsAdvice(host, err))
+				return fail(stepTLS, tlsFailure(err), tlsAdvice(host, cfg, err))
 			default:
 				detail := "Done · " + tls.VersionName(state.Version)
 				if cfg.TLS != driver.TLSVerify {
@@ -322,12 +322,23 @@ func isTimeout(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
 
-func tlsFailure(err error) string {
+// untrusted reports whether err says the certificate's authority is not
+// trusted. On macOS, Go asks the system to verify certificates, and the
+// system says so in words rather than with UnknownAuthorityError.
+func untrusted(err error) bool {
 	var ua x509.UnknownAuthorityError
+	if errors.As(err, &ua) {
+		return true
+	}
+	var cve *tls.CertificateVerificationError
+	return errors.As(err, &cve) && cve.Err != nil && strings.Contains(cve.Err.Error(), "is not trusted")
+}
+
+func tlsFailure(err error) string {
 	var he x509.HostnameError
 	var ce x509.CertificateInvalidError
 	switch {
-	case errors.As(err, &ua):
+	case untrusted(err):
 		return "Certificate not trusted"
 	case errors.As(err, &he):
 		return "Certificate is for another name"
@@ -339,16 +350,21 @@ func tlsFailure(err error) string {
 	return "Failed"
 }
 
-func tlsAdvice(host string, err error) driver.Advice {
-	var ua x509.UnknownAuthorityError
+func tlsAdvice(host string, cfg driver.ConnConfig, err error) driver.Advice {
 	var he x509.HostnameError
 	var ce x509.CertificateInvalidError
 	switch {
-	case errors.As(err, &ua):
+	case untrusted(err) && cfg.CAFile != "":
+		return driver.Advice{
+			Title:  "The CA certificate did not sign it",
+			Detail: fmt.Sprintf("The server's certificate is not signed by an authority in %s. Choose the bundle the server's provider gives for this region or instance.", cfg.CAFile),
+			Fix:    driver.FixChooseCA,
+		}
+	case untrusted(err):
 		return driver.Advice{
 			Title:  "The server's certificate is not trusted",
-			Detail: "It is signed by an authority this computer does not trust, often the cloud provider's own. Add that authority to the system keychain, or choose Require to encrypt without checking the certificate.",
-			Fix:    driver.FixTLSRequire,
+			Detail: "It is signed by an authority this computer does not trust, often the cloud provider's own. Choose that authority's certificate, such as the provider's CA bundle, or choose Require to encrypt without checking the certificate.",
+			Fix:    driver.FixChooseCA,
 		}
 	case errors.As(err, &he):
 		names := strings.Join(he.Certificate.DNSNames, ", ")

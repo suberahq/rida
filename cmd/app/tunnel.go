@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"os"
@@ -59,7 +60,8 @@ func tunnelFor(secrets store.Secrets, c store.Connection, secret string) (driver
 // password and tunnel from the keychain. The caller closes the tunnel,
 // or hands it to a session that does.
 func savedConnConfig(secrets store.Secrets, c store.Connection, password string) (driver.ConnConfig, error) {
-	cfg := driver.ConnConfig{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: password, TLS: driver.TLSMode(c.TLS)}
+	cfg := driver.ConnConfig{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: password, TLS: driver.TLSMode(c.TLS),
+		CAFile: c.TLSCA, CertFile: c.TLSCert, KeyFile: c.TLSKey}
 	t, err := tunnelFor(secrets, c, "")
 	if err != nil {
 		return cfg, err
@@ -129,6 +131,36 @@ func (s *ConnectionService) ChooseKeyFile() (string, error) {
 	}
 	path, err := application.Get().Dialog.OpenFile().
 		SetTitle("Choose an SSH private key").
+		SetDirectory(start).
+		CanChooseFiles(true).
+		ShowHiddenFiles(true).
+		PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+	return shownPath(path), nil
+}
+
+// ChooseCertFile asks for a certificate file: kind is "ca" for the
+// authority that signs the server's certificate, "cert" for a client
+// certificate, or "key" for its key. It starts in ~/.postgresql, where
+// libpq looks, when there is one. It returns "" when nothing is chosen.
+func (s *ConnectionService) ChooseCertFile(kind string) (string, error) {
+	title := map[string]string{
+		"ca":   "Choose the CA certificate that signs the server's",
+		"cert": "Choose the client certificate",
+		"key":  "Choose the client certificate's key",
+	}[kind]
+	if title == "" {
+		return "", fmt.Errorf("unknown certificate kind %q", kind)
+	}
+	home, _ := os.UserHomeDir()
+	start := filepath.Join(home, ".postgresql")
+	if st, err := os.Stat(start); err != nil || !st.IsDir() {
+		start = home
+	}
+	path, err := application.Get().Dialog.OpenFile().
+		SetTitle(title).
 		SetDirectory(start).
 		CanChooseFiles(true).
 		ShowHiddenFiles(true).

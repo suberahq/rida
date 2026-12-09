@@ -34,6 +34,13 @@ type Connection struct {
 	// TLS is the driver's TLS mode: "" (when the server offers it),
 	// "require", "verify" or "off".
 	TLS string `json:"tls,omitempty"`
+	// TLSCA is a PEM file of the authorities that may sign the server's
+	// certificate, such as a cloud provider's bundle. TLSCert and TLSKey
+	// are a client certificate. They are paths on this computer; ~ is the
+	// home folder.
+	TLSCA   string `json:"tlsCa,omitempty"`
+	TLSCert string `json:"tlsCert,omitempty"`
+	TLSKey  string `json:"tlsKey,omitempty"`
 	// SSH, when set, is the SSH server the connection goes through, such
 	// as a bastion in front of a private network.
 	SSH *SSHTunnel `json:"ssh,omitempty"`

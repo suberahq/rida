@@ -24,6 +24,11 @@ type ConnConfig struct {
 	// TLS says whether to encrypt the connection, and whether to check
 	// the server's certificate.
 	TLS TLSMode
+	// CAFile, when set, is a PEM file of the authorities that may sign
+	// the server's certificate: checked with TLSVerify, and with
+	// TLSRequire as libpq's verify-ca. CertFile and KeyFile are a client
+	// certificate, for servers that ask for one. ~ is the home folder.
+	CAFile, CertFile, KeyFile string
 	// Options carries engine-specific settings, such as sslmode for Postgres.
 	// They win over TLS.
 	Options map[string]string

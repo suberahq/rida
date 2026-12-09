@@ -2,11 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/driver"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -265,5 +276,43 @@ func TestSSHTunnelSaved(t *testing.T) {
 	}
 	if _, err := secrets.Get(c.SSHSecretKey()); !errors.Is(err, store.ErrSecretNotFound) {
 		t.Fatalf("SSH secret after Delete: %v", err)
+	}
+}
+
+func TestSaveKeepsCertificateFiles(t *testing.T) {
+	s, conns, _ := newTestService(t)
+	dir := t.TempDir()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "CA"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	ca := filepath.Join(dir, "root.crt")
+	_ = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	bad := filepath.Join(dir, "notes.txt")
+	_ = os.WriteFile(bad, []byte("not a certificate"), 0o600)
+
+	form := ConnectForm{Name: "Cloud", Driver: "postgres", Environment: store.EnvStaging, Host: "db.example.com", TLS: driver.TLSVerify, TLSCA: bad}
+	if _, err := s.Save(form); err == nil || !strings.Contains(err.Error(), "holds no PEM certificates") {
+		t.Fatalf("saved a CA file that is not one: %v", err)
+	}
+	form.TLSCA = ca
+	r, err := s.Save(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := conns.Get(r.Connection.ID)
+	if c.TLSCA != ca {
+		t.Fatalf("saved CA %q", c.TLSCA)
+	}
+	cfg, _ := savedConnConfig(&store.MemorySecrets{}, c, "")
+	if cfg.CAFile != ca || cfg.TLS != driver.TLSVerify {
+		t.Errorf("config %+v", cfg)
+	}
+	// With TLS off, the files are dropped, not kept unused.
+	form.ConnectionID, form.TLS, form.TLSCA = c.ID, driver.TLSOff, bad
+	if _, err := s.Save(form); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := conns.Get(c.ID); c.TLSCA != "" {
+		t.Errorf("TLS off kept %q", c.TLSCA)
 	}
 }

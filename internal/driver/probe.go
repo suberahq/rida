@@ -48,6 +48,8 @@ const (
 	// FixTrustHost trusts the SSH server's host key, whose fingerprint
 	// the advice gives.
 	FixTrustHost Fix = "trustHost"
+	// FixChooseCA asks for the CA certificate that signs the server's.
+	FixChooseCA Fix = "chooseCA"
 )
 
 // Advice explains a failed connection in words a person can act on.

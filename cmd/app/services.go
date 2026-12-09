@@ -107,6 +107,11 @@ type ConnectForm struct {
 	Password string `json:"password"`
 	// TLS says whether to encrypt, and whether to check the certificate.
 	TLS driver.TLSMode `json:"tls"`
+	// TLSCA, TLSCert and TLSKey are the CA certificate that signs the
+	// server's, and a client certificate and its key; each may be empty.
+	TLSCA   string `json:"tlsCa"`
+	TLSCert string `json:"tlsCert"`
+	TLSKey  string `json:"tlsKey"`
 	// SSH, when set, is the SSH server to connect through.
 	SSH *store.SSHTunnel `json:"ssh"`
 	// SSHSecret is the SSH key's passphrase or the SSH password. When
@@ -137,7 +142,23 @@ func (f ConnectForm) check() error {
 	if !f.TLS.Valid() {
 		return fmt.Errorf("unknown TLS mode %q", f.TLS)
 	}
-	return nil
+	return f.checkTLSFiles()
+}
+
+// checkTLSFiles reads the form's certificate files, unless TLS is off.
+func (f ConnectForm) checkTLSFiles() error {
+	if f.TLS == driver.TLSOff {
+		return nil
+	}
+	return driver.CheckTLSFiles(strings.TrimSpace(f.TLSCA), strings.TrimSpace(f.TLSCert), strings.TrimSpace(f.TLSKey))
+}
+
+// tlsFiles are the form's certificate files, or none when TLS is off.
+func (f ConnectForm) tlsFiles() (ca, cert, key string) {
+	if f.TLS == driver.TLSOff {
+		return "", "", ""
+	}
+	return strings.TrimSpace(f.TLSCA), strings.TrimSpace(f.TLSCert), strings.TrimSpace(f.TLSKey)
 }
 
 // DeleteResult describes a deleted connection.
@@ -170,6 +191,7 @@ func (f ConnectForm) connection() store.Connection {
 		ID: f.ConnectionID, Name: f.Name, Driver: f.Driver, Host: f.Host, Port: f.Port, Database: f.Database, User: f.User,
 		Environment: f.Environment, TLS: string(f.TLS), SSH: f.ssh(),
 	}
+	c.TLSCA, c.TLSCert, c.TLSKey = f.tlsFiles()
 	if c.ID == "" {
 		c.ID = newConnectionID()
 	}
@@ -286,6 +308,7 @@ func (s *ConnectionService) connConfig(f ConnectForm) (driver.ConnConfig, error)
 		password = p
 	}
 	cfg := driver.ConnConfig{Host: f.Host, Port: f.Port, Database: f.Database, User: f.User, Password: password, TLS: f.TLS}
+	cfg.CAFile, cfg.CertFile, cfg.KeyFile = f.tlsFiles()
 	t, err := tunnelFor(s.secrets, store.Connection{ID: f.ConnectionID, SSH: f.ssh()}, f.SSHSecret)
 	if err != nil {
 		return driver.ConnConfig{}, err
@@ -302,6 +325,9 @@ func (s *ConnectionService) Test(ctx context.Context, f ConnectForm, testID stri
 	}
 	if !f.TLS.Valid() {
 		return core.ConnTest{}, fmt.Errorf("unknown TLS mode %q", f.TLS)
+	}
+	if err := f.checkTLSFiles(); err != nil {
+		return core.ConnTest{}, err
 	}
 	cfg, err := s.connConfig(f)
 	if err != nil {

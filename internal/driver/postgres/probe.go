@@ -51,11 +51,11 @@ func (pgDriver) StartTLS(ctx context.Context, c net.Conn, cfg driver.ConnConfig)
 	default:
 		return tls.ConnectionState{}, fmt.Errorf("the server answered the TLS request with %q; is it PostgreSQL?", reply[0])
 	}
-	tc := tls.Client(c, &tls.Config{
-		ServerName: cfg.Host,
-		// Require encrypts without checking who answers, as libpq does.
-		InsecureSkipVerify: cfg.TLS != driver.TLSVerify,
-	})
+	conf, err := cfg.TLSConfig()
+	if err != nil {
+		return tls.ConnectionState{}, err
+	}
+	tc := tls.Client(c, conf)
 	if err := tc.HandshakeContext(ctx); err != nil {
 		return tls.ConnectionState{}, err
 	}

@@ -74,7 +74,19 @@ the test runs by itself.
 
 Choose how a connection uses TLS: when the server offers it (the default),
 always, always with the certificate checked, or never. **Paste a URL** fills
-in the form from a `postgres://` URL, its `sslmode` included.
+in the form from a `postgres://` URL, its `sslmode`, `sslrootcert`,
+`sslcert` and `sslkey` included.
+
+Managed databases such as Amazon RDS, Google Cloud SQL and Azure sign their
+certificates with their own authority. Choose its file, such as the
+provider's CA bundle, as the **CA certificate**: **Verify** then checks the
+server's certificate against it, host name included, and **Require** checks
+it is signed by it, as libpq's `verify-ca` does. When the test finds a
+certificate this computer does not trust, **Choose CA certificate…** picks
+the file and tests again. A **Client certificate** and its key are for
+servers that ask who connects by certificate. The files stay where they
+are; the connection keeps their paths, and backups and restores use them
+too.
 
 #### Through an SSH tunnel
 

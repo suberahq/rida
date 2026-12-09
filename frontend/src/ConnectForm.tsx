@@ -58,6 +58,10 @@ const empty = {
   user: "",
   password: "",
   tls: TLSMode.TLSPrefer as TLSMode,
+  /** The CA certificate that signs the server's, and a client certificate and key. */
+  tlsCa: "",
+  tlsCert: "",
+  tlsKey: "",
   /** The SSH server as user@host:port; empty connects directly. */
   ssh: "",
   sshKey: "",
@@ -66,7 +70,21 @@ const empty = {
 
 /** The settings a test depends on, to tell whether a result still applies. */
 const testKey = (f: typeof empty, savedId: string) =>
-  JSON.stringify([savedId, f.host, f.port, f.database, f.user, f.password, f.tls, f.ssh, f.sshKey, f.sshSecret]);
+  JSON.stringify([
+    savedId,
+    f.host,
+    f.port,
+    f.database,
+    f.user,
+    f.password,
+    f.tls,
+    f.tlsCa,
+    f.tlsCert,
+    f.tlsKey,
+    f.ssh,
+    f.sshKey,
+    f.sshSecret,
+  ]);
 
 /** Reads "user@host:port" as a tunnel; null when empty. The user and port are optional. */
 export function parseSSH(text: string, keyFile = ""): SSHTunnel | null {
@@ -190,6 +208,9 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       user: c.user,
       password: "",
       tls: (c.tls ?? "") as TLSMode,
+      tlsCa: c.tlsCa ?? "",
+      tlsCert: c.tlsCert ?? "",
+      tlsKey: c.tlsKey ?? "",
       ssh: sshText(c.ssh),
       sshKey: c.ssh?.keyFile ?? "",
       sshSecret: "",
@@ -207,6 +228,9 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     user: form.user,
     password: form.password,
     tls: form.tls,
+    tlsCa: form.tls === TLSMode.TLSOff ? "" : form.tlsCa.trim(),
+    tlsCert: form.tls === TLSMode.TLSOff ? "" : form.tlsCert.trim(),
+    tlsKey: form.tls === TLSMode.TLSOff ? "" : form.tlsKey.trim(),
     ssh: parseSSH(form.ssh, form.sshKey),
     sshSecret: form.ssh.trim() ? form.sshSecret : "",
   });
@@ -271,7 +295,20 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     setRun({ id, key, steps: plannedSteps(f), result: null });
     setBusy("test");
     try {
-      const result = await api.test({ ...payload(), host: f.host, port: Number(f.port) || 0, tls: f.tls }, id);
+      const files =
+        f.tls === TLSMode.TLSOff ? { ca: "", cert: "", key: "" } : { ca: f.tlsCa, cert: f.tlsCert, key: f.tlsKey };
+      const result = await api.test(
+        {
+          ...payload(),
+          host: f.host,
+          port: Number(f.port) || 0,
+          tls: f.tls,
+          tlsCa: files.ca.trim(),
+          tlsCert: files.cert.trim(),
+          tlsKey: files.key.trim(),
+        },
+        id,
+      );
       if (runId.current === id) setRun({ id, key, steps: result.steps, result });
     } catch (err) {
       if (runId.current === id) {
@@ -288,6 +325,22 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     const t = parseSSH(form.ssh, form.sshKey);
     if (!t) return;
     if (await act("test", () => api.trustHost(t, fingerprint))) void test();
+  }
+
+  /** Asks for a certificate file and puts it in its field; returns the form with it, or null. */
+  async function chooseCert(kind: "ca" | "cert" | "key"): Promise<typeof form | null> {
+    try {
+      const path = await api.chooseCertFile(kind);
+      if (!path) return null;
+      const key = kind === "ca" ? "tlsCa" : kind === "cert" ? "tlsCert" : "tlsKey";
+      const next = { ...form, [key]: path };
+      setForm(next);
+      setStatus("");
+      return next;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
   }
 
   async function chooseKey() {
@@ -318,6 +371,9 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       user: p.user,
       password: p.password,
       tls: p.tls ?? TLSMode.TLSPrefer,
+      tlsCa: p.tlsCa || f.tlsCa,
+      tlsCert: p.tlsCert || f.tlsCert,
+      tlsKey: p.tlsKey || f.tlsKey,
     }));
     setPasting(false);
     setPasteError("");
@@ -385,7 +441,38 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
   const first = tunnel ? 1 : 0;
   const hostFailed = failed?.steps.find((st, i) => i >= first && i <= first + 1 && st.state === StepState.StepFailed);
   const sshFailed = tunnel && failed?.steps[0]?.state === StepState.StepFailed;
-  const tlsHint = TLS_MODES.find((m) => m.mode === form.tls)?.hint ?? "";
+  const tlsHint =
+    form.tls === TLSMode.TLSRequire && form.tlsCa.trim()
+      ? "Always encrypts, and checks the certificate is signed by the CA below"
+      : (TLS_MODES.find((m) => m.mode === form.tls)?.hint ?? "");
+  // A file field with Choose…, for the TLS certificates.
+  const fileField = (
+    key: "tlsCa" | "tlsCert" | "tlsKey",
+    kind: "ca" | "cert" | "key",
+    label: string,
+    placeholder: string,
+    hint: string,
+  ) => (
+    <label className="field">
+      {label}
+      <span className="input-with-button">
+        <input
+          className="m"
+          value={form[key]}
+          spellCheck={false}
+          placeholder={placeholder}
+          onChange={(e) => {
+            setForm({ ...form, [key]: e.target.value });
+            setStatus("");
+          }}
+        />
+        <button type="button" className="btn" onClick={() => void chooseCert(kind)}>
+          Choose…
+        </button>
+      </span>
+      <span className="hint">{hint}</span>
+    </label>
+  );
 
   const title = savedId ? form.name.trim() || "Unnamed connection" : "New connection";
   const shown = saved.filter((c) => matches(c, query));
@@ -572,6 +659,35 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                 </select>
                 <span className={form.tls === TLSMode.TLSOff ? "hint warn-text" : "hint"}>{tlsHint}</span>
               </label>
+              {(form.tls === TLSMode.TLSRequire || form.tls === TLSMode.TLSVerify) &&
+                fileField(
+                  "tlsCa",
+                  "ca",
+                  "CA certificate",
+                  "None · e.g. ~/.postgresql/root.crt",
+                  form.tls === TLSMode.TLSVerify
+                    ? "The authority that signs the server's certificate, such as your cloud provider's bundle. Empty trusts this computer's authorities"
+                    : "With one, Require also checks the server's certificate is signed by it",
+                )}
+              {form.tls !== TLSMode.TLSOff && (
+                <>
+                  {fileField(
+                    "tlsCert",
+                    "cert",
+                    "Client certificate",
+                    "None",
+                    "For servers that ask who connects by certificate",
+                  )}
+                  {(form.tlsCert.trim() || form.tlsKey.trim()) &&
+                    fileField(
+                      "tlsKey",
+                      "key",
+                      "Client key",
+                      "e.g. ~/.postgresql/postgresql.key",
+                      "The client certificate's private key, without a passphrase",
+                    )}
+                </>
+              )}
               {field(
                 "ssh",
                 "SSH tunnel",
@@ -648,6 +764,10 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
               void test(next);
             }}
             onTrust={(fingerprint) => void trust(fingerprint)}
+            onChooseCA={async () => {
+              const next = await chooseCert("ca");
+              if (next) void test(next);
+            }}
           />
         </div>
         <footer className="conn-foot">
@@ -710,6 +830,7 @@ function TestPanel({
   running,
   onFix,
   onTrust,
+  onChooseCA,
 }: {
   steps: TestStep[];
   result: ConnTestData | null;
@@ -717,6 +838,7 @@ function TestPanel({
   running: boolean;
   onFix: (tls: TLSMode) => void;
   onTrust: (fingerprint: string) => void;
+  onChooseCA: () => void;
 }) {
   const advice = result?.advice ?? null;
   const fix =
@@ -764,6 +886,11 @@ function TestPanel({
             {fix && (
               <button type="button" className="btn" onClick={() => onFix(fix.tls)}>
                 {fix.label}
+              </button>
+            )}
+            {advice.fix === "chooseCA" && (
+              <button type="button" className="btn" onClick={onChooseCA}>
+                Choose CA certificate…
               </button>
             )}
             {advice.fix === "trustHost" && advice.fingerprint && (

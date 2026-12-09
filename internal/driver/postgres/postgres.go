@@ -196,6 +196,11 @@ func connConfig(cfg driver.ConnConfig) (*pgx.ConnConfig, error) {
 	if _, ok := cfg.Options["sslmode"]; !ok && cfg.TLS != driver.TLSPrefer {
 		kv("sslmode", sslmode(cfg.TLS))
 	}
+	for k, v := range map[string]string{"sslrootcert": cfg.CAFile, "sslcert": cfg.CertFile, "sslkey": cfg.KeyFile} {
+		if _, ok := cfg.Options[k]; !ok && v != "" && cfg.TLS != driver.TLSOff {
+			kv(k, driver.ExpandHome(v))
+		}
+	}
 	for k, v := range cfg.Options {
 		if k == "password" {
 			continue

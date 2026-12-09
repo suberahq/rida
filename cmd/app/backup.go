@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -84,7 +85,19 @@ func (s *BackupService) target(sessionID string) (backup.Target, string, error) 
 	if name != "postgres" {
 		return backup.Target{}, "", errors.New("backups use pg_dump, which is for PostgreSQL")
 	}
-	t := backup.Target{Host: cfg.Host, Port: cfg.Port, Database: cfg.Database, User: cfg.User, Options: cfg.Options}
+	t := backup.Target{Host: cfg.Host, Port: cfg.Port, Database: cfg.Database, User: cfg.User, Options: maps.Clone(cfg.Options)}
+	// The certificate files go to pg_dump and pg_restore as they went to
+	// the session, unless the connection's options name their own.
+	if cfg.TLS != driver.TLSOff {
+		for k, v := range map[string]string{"sslrootcert": cfg.CAFile, "sslcert": cfg.CertFile, "sslkey": cfg.KeyFile} {
+			if _, ok := t.Options[k]; !ok && v != "" {
+				if t.Options == nil {
+					t.Options = map[string]string{}
+				}
+				t.Options[k] = driver.ExpandHome(v)
+			}
+		}
+	}
 	if _, ok := cfg.Options["sslmode"]; !ok {
 		switch cfg.TLS {
 		case driver.TLSRequire:

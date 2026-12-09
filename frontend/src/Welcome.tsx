@@ -14,6 +14,10 @@ export interface Prefill {
   name: string;
   /** From sslmode in a URL; the default when absent. */
   tls?: TLSMode;
+  /** From sslrootcert, sslcert and sslkey in a URL. */
+  tlsCa?: string;
+  tlsCert?: string;
+  tlsKey?: string;
 }
 
 /** TLS modes by libpq's sslmode names. */
@@ -70,6 +74,9 @@ export function parseURL(text: string): Prefill | null {
     password: decodeURIComponent(u.password),
     name: database ? `${database} on ${host}` : host,
     tls: SSLMODES[u.searchParams.get("sslmode") ?? ""] ?? TLSMode.TLSPrefer,
+    tlsCa: u.searchParams.get("sslrootcert") ?? "",
+    tlsCert: u.searchParams.get("sslcert") ?? "",
+    tlsKey: u.searchParams.get("sslkey") ?? "",
   };
 }
 
@@ -163,6 +170,9 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
         driver,
         environment: Environment.EnvLocal,
         tls: p.tls ?? TLSMode.TLSPrefer,
+        tlsCa: p.tlsCa ?? "",
+        tlsCert: p.tlsCert ?? "",
+        tlsKey: p.tlsKey ?? "",
         host: p.host,
         port: Number(p.port) || 5432,
         database: p.database,
