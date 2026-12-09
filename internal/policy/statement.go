@@ -285,3 +285,84 @@ var dollarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z_0-9]*)?\$`)
 func dollarTag(s string) string {
 	return dollarRe.FindString(s)
 }
+
+// Target is the table a single-table write changes.
+type Target struct {
+	// Schema is empty when the statement does not name one.
+	Schema string
+	Name   string
+	// Verb is INSERT, UPDATE or DELETE.
+	Verb string
+}
+
+var (
+	identPart  = `(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`
+	targetRe   = regexp.MustCompile(`(?is)^(insert\s+into|update(?:\s+only)?|delete\s+from(?:\s+only)?)\s+(` + identPart + `)(?:\s*\.\s*(` + identPart + `))?`)
+	returnWord = regexp.MustCompile(`(?i)\breturning\b`)
+)
+
+// Target is the table an INSERT, UPDATE or DELETE changes, when the
+// statement is one Rida can read the changed rows of: it starts with the
+// verb, not WITH, and has no RETURNING of its own.
+func (s Statement) Target() (Target, bool) {
+	if s.Kind != KindWrite || (s.Verb != "INSERT" && s.Verb != "UPDATE" && s.Verb != "DELETE") {
+		return Target{}, false
+	}
+	if returnWord.MatchString(s.clean) {
+		return Target{}, false
+	}
+	m := targetRe.FindStringSubmatch(skipComments(s.Text))
+	if m == nil {
+		return Target{}, false
+	}
+	t := Target{Verb: s.Verb, Name: unquote(m[2])}
+	if m[3] != "" {
+		t.Schema, t.Name = t.Name, unquote(m[3])
+	}
+	return t, true
+}
+
+// skipComments drops the whitespace and comments a statement starts with.
+func skipComments(sql string) string {
+	for {
+		sql = strings.TrimLeft(sql, " \t\r\n")
+		switch {
+		case strings.HasPrefix(sql, "--"):
+			i := strings.IndexByte(sql, '\n')
+			if i < 0 {
+				return ""
+			}
+			sql = sql[i+1:]
+		case strings.HasPrefix(sql, "/*"):
+			depth, j := 1, 2
+			for j < len(sql) && depth > 0 {
+				switch {
+				case strings.HasPrefix(sql[j:], "/*"):
+					depth, j = depth+1, j+2
+				case strings.HasPrefix(sql[j:], "*/"):
+					depth, j = depth-1, j+2
+				default:
+					j++
+				}
+			}
+			sql = sql[j:]
+		default:
+			return sql
+		}
+	}
+}
+
+// unquote is a name as the catalog has it: quoted names as written,
+// others folded to lower case.
+func unquote(name string) string {
+	if strings.HasPrefix(name, `"`) {
+		return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+	}
+	return strings.ToLower(name)
+}
+
+// Returning is the statement with RETURNING * added, so it returns the
+// rows it changed. A newline ends a trailing line comment first.
+func (s Statement) Returning() string {
+	return s.Text + "\nRETURNING *"
+}

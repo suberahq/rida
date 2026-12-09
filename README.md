@@ -502,6 +502,42 @@ connection without running it. Policies are one YAML file,
 `~/rida/policies.yaml`, to review in git; **Import** adds policies from
 another file.
 
+### Agents and MCP: database access for coding agents
+
+<img src="docs/screenshots/agents.png" alt="Agents and MCP: Claude Code, Cursor and a paused nightly job, today's reads, writes and blocked statements, a write waiting for review, and the settings to connect Claude Code" width="900">
+
+Coding agents such as Claude Code, Cursor and Codex reach your databases
+through Rida, over the Model Context Protocol, never with a password of
+their own. **Agents** lists each agent, the connections and tools it may
+use, the policy its writes follow, and what it did today. **Add agent**
+gives it a token, valid for 30 days, and the settings to paste into its MCP
+configuration; they run `rida mcp --agent <id>`, a small bridge to the
+running app over a local socket, so Rida must be open while the agent
+works. Nothing listens on the network.
+
+- **Tools:** `list_connections`, `list_tables` and `describe`, `sample`,
+  `run_readonly` and `explain`, `propose_write`, `propose_schema_change`,
+  `request_status`, and your saved queries tagged `agent` that only read.
+  Each can be turned off per agent.
+- **Reads are read-only on the server,** with a 10 second limit and at most
+  200 rows. Columns that look personal or secret, such as emails, phones,
+  names and tokens, and those masked under Settings › AI, reach the agent
+  masked.
+- **Writes are proposed, not run.** Rida checks a proposed write against
+  the policy, dry-runs it in a transaction that is rolled back, and asks
+  you. A paused agent, or **Stop all agents**, is cut off at once.
+
+<img src="docs/screenshots/agent-review.png" alt="Reviewing an UPDATE Claude Code proposed on shop-prod: the plan, the SQL, 512 rows with their values before and after, the safety checks and a trigger that fires for each row" width="900">
+
+**Review** shows the agent's reason, the SQL, every row it changes with its
+values before and after, the safety checks, and the triggers that will
+fire. The values are read on your machine and are not sent to the agent.
+**Approve** runs the write again on exactly the rows you reviewed; if they
+changed since, nothing is written and the review shows the new dry run.
+Each approved write is in History as the agent's, approved by you, with an
+undo script in `~/rida/undo/<connection>`. A schema change opens in
+**Review change**.
+
 ### Settings
 
 <img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">
@@ -573,8 +609,9 @@ code:
 - **Nothing logs query text, parameters, passwords or connection strings.**
 - **No telemetry.** Rida makes no network calls except to your databases,
   and to the AI providers you add, only when you use Ask Rida.
-- **AI reads, you write.** Ask Rida runs only read-only statements, and
-  proposes changes for you to run. Prompts and API keys are never logged.
+- **AI reads, you write.** Ask Rida and agents run only read-only
+  statements, and propose changes for you to approve. Prompts, API keys and
+  agent tokens are never logged.
 - **Parameters are bound,** never spliced into SQL.
 - **Structure changes show their SQL and cost first,** run all-or-nothing, and
   ask once more on production.
@@ -697,7 +734,8 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **Inline SQL help** in the query editor: generate, explain and fix.
-- **Agents with guarded access,** and approvals for writes on production.
+- **Approvals** across agents and teammates, a **CLI**, and an **audit**
+  log.
 - **SSH tunnels,** for databases only reachable through a bastion host.
 - **Export** of results to CSV and JSON files.
 - **More engines,** starting with SQLite.

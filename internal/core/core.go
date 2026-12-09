@@ -201,6 +201,7 @@ func (m *Manager) Disconnect(ctx context.Context, sessionID string) error {
 	if !ok {
 		return ErrNoSession
 	}
+	m.forgetPolicy(sessionID)
 	m.mu.Lock()
 	if q := s.running; q != nil {
 		q.cancel()

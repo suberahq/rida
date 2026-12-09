@@ -153,3 +153,30 @@ func TestFor(t *testing.T) {
 		t.Error("no environment and not named: none")
 	}
 }
+
+func TestTarget(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want Target
+		ok   bool
+	}{
+		{"UPDATE orders SET a = 1 WHERE id = 2", Target{Name: "orders", Verb: "UPDATE"}, true},
+		{"-- fix\n/* x */ update only Shop.\"Order Lines\" set a = 1", Target{Schema: "shop", Name: "Order Lines", Verb: "UPDATE"}, true},
+		{"DELETE FROM public.sessions WHERE expires < now()", Target{Schema: "public", Name: "sessions", Verb: "DELETE"}, true},
+		{"insert into t (a) values (1)", Target{Name: "t", Verb: "INSERT"}, true},
+		{"UPDATE t SET a = 1 RETURNING id", Target{}, false},
+		{"UPDATE t SET a = 'returning'", Target{Name: "t", Verb: "UPDATE"}, true},
+		{"WITH x AS (SELECT 1) UPDATE t SET a = 1", Target{}, false},
+		{"MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE", Target{}, false},
+		{"SELECT 1", Target{}, false},
+	}
+	for _, c := range cases {
+		got, ok := Classify(c.sql)[0].Target()
+		if ok != c.ok || got != c.want {
+			t.Errorf("%q: got %+v %v, want %+v %v", c.sql, got, ok, c.want, c.ok)
+		}
+	}
+	if s := Classify("UPDATE t SET a = 1 -- note")[0].Returning(); s != "UPDATE t SET a = 1 -- note\nRETURNING *" {
+		t.Errorf("Returning: %q", s)
+	}
+}

@@ -45,6 +45,7 @@ const dryRunTimeout = 30 * time.Second
 type policies struct {
 	mu        sync.Mutex
 	proposed  map[string]map[string]time.Time // session → statement key → when
+	agents    map[string]bool                 // sessions agents run
 	approvals map[string]approval             // token → approval
 	staged    map[string]time.Time            // statement key → when
 }
@@ -98,6 +99,9 @@ func (m *Manager) Proposed(sessionID, sql string) {
 func (m *Manager) Actor(sessionID, sql string) policy.Actor {
 	m.pol.mu.Lock()
 	defer m.pol.mu.Unlock()
+	if m.pol.agents[sessionID] {
+		return policy.ActorAI
+	}
 	if _, ok := m.pol.proposed[sessionID][statementKey(sql)]; ok {
 		return policy.ActorAI
 	}
@@ -227,6 +231,14 @@ type Gate struct {
 // to count the rows it changes; when that passes, Gate.Approval lets
 // RunApproved run it.
 func (m *Manager) Gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string) (Gate, error) {
+	return m.gate(ctx, sessionID, sql, values, types, nil)
+}
+
+// dryRunFunc runs a write inside the guard of a dry run, which is rolled
+// back after it (it may roll back sooner itself).
+type dryRunFunc func(ctx context.Context, c driver.Conn, d driver.Dialect, st policy.Statement, guard driver.Guarded) (driver.Result, error)
+
+func (m *Manager) gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string, run dryRunFunc) (Gate, error) {
 	pol, ok := m.policyFor(sessionID)
 	g := Gate{Cost: -1}
 	if !ok {
@@ -249,11 +261,27 @@ func (m *Manager) Gate(ctx context.Context, sessionID, sql string, values map[st
 	if !ok {
 		return g, ErrNoSession
 	}
+	dialect := s.drv.Dialect()
 	bound, args := sql, []any(nil)
 	if values != nil {
 		var err error
-		if bound, args, err = BindParams(sql, values, types, s.drv.Dialect()); err != nil {
+		if bound, args, err = BindParams(sql, values, types, dialect); err != nil {
 			return g, err
+		}
+	}
+	if run == nil {
+		run = func(ctx context.Context, c driver.Conn, _ driver.Dialect, _ policy.Statement, _ driver.Guarded) (driver.Result, error) {
+			st, err := c.Query(ctx, bound, args...)
+			if err != nil {
+				return driver.Result{}, err
+			}
+			for st.Next() {
+			}
+			err = st.Err()
+			if cerr := st.Close(); err == nil {
+				err = cerr
+			}
+			return st.Result(), err
 		}
 	}
 	timeout := pol.TimeoutDuration()
@@ -282,23 +310,12 @@ func (m *Manager) Gate(ctx context.Context, sessionID, sql string, values map[st
 			return err
 		}
 		defer guard.Rollback(ctx)
-		st, err := c.Query(ctx, bound, args...)
-		if err != nil {
-			g.Blocked, g.Check = "The dry run failed: "+err.Error(), policy.CheckRows
-			return nil
-		}
-		for st.Next() {
-		}
-		err = st.Err()
-		if cerr := st.Close(); err == nil {
-			err = cerr
-		}
+		res, err := run(ctx, c, dialect, stmts[0], guard)
 		g.DryRun, g.DryRunMs = true, float64(time.Since(started).Microseconds())/1000
 		if err != nil {
 			g.Blocked, g.Check = "The dry run failed: "+err.Error(), policy.CheckRows
 			return nil
 		}
-		res := st.Result()
 		g.Rows, g.Tag = max(res.RowsAffected, 0), res.Tag
 		if pol.MaxRows > 0 && g.Rows > pol.MaxRows {
 			g.Blocked, g.Check = fmt.Sprintf("It would change %s rows, over the limit of %s.", policy.Count(g.Rows), policy.Count(pol.MaxRows)), policy.CheckRows

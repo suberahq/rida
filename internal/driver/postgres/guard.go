@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,6 +34,9 @@ const guardSavepoint = "rida_policy"
 type pgGuard struct {
 	c   *pgConn
 	own bool
+	// ended is true once committed or rolled back: ending twice does
+	// nothing, so a savepoint is never rolled back after its release.
+	ended bool
 }
 
 // Guard begins a transaction for a write, with statement_timeout set for
@@ -58,6 +62,10 @@ func (c *pgConn) Guard(ctx context.Context, timeout time.Duration) (driver.Guard
 }
 
 func (g *pgGuard) Commit(ctx context.Context) error {
+	if g.ended {
+		return errors.New("the write already ended")
+	}
+	g.ended = true
 	sql := "COMMIT"
 	if !g.own {
 		sql = "RELEASE SAVEPOINT " + guardSavepoint
@@ -71,6 +79,10 @@ func (g *pgGuard) Commit(ctx context.Context) error {
 }
 
 func (g *pgGuard) Rollback(ctx context.Context) error {
+	if g.ended {
+		return nil
+	}
+	g.ended = true
 	if g.c.conn.IsClosed() {
 		return nil // the server rolled back when the connection ended
 	}

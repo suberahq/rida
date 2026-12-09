@@ -22,7 +22,8 @@ type GuardConn interface {
 	Guard(ctx context.Context, timeout time.Duration) (Guarded, error)
 }
 
-// Guarded is a write in progress, kept or undone at its end.
+// Guarded is a write in progress, kept or undone at its end. Rollback
+// after it ended does nothing.
 type Guarded interface {
 	Commit(ctx context.Context) error
 	Rollback(ctx context.Context) error

@@ -29,6 +29,16 @@ import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monito
 import * as HealthSvc from "../bindings/github.com/suberahq/rida/cmd/app/healthservice";
 import * as ChangeSvc from "../bindings/github.com/suberahq/rida/cmd/app/changeservice";
 import * as PolicySvc from "../bindings/github.com/suberahq/rida/cmd/app/policyservice";
+import * as AgentSvc from "../bindings/github.com/suberahq/rida/cmd/app/agentservice";
+import type {
+  AgentChange,
+  AgentConn,
+  AgentView,
+  AgentsOverview,
+  WriteRequest,
+} from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type { RowDiff } from "../bindings/github.com/suberahq/rida/internal/core/models";
+import type { AgentCounts, AgentTools } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import type {
   PoliciesView,
   PolicyConn,
@@ -187,6 +197,8 @@ import {
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import type { Settings } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import {
+  AgentsChanged,
+  AgentsRequest,
   AppCloseBlocked,
   AskChat,
   BackupProgress as BackupProgressEvent,
@@ -593,6 +605,37 @@ export const api = {
     },
     /** The policy the session's connection uses; its name is "" when none does. */
     forSession: async (sessionId: string): Promise<Policy> => tidyPolicy(await PolicySvc.SessionPolicy(sessionId)),
+  },
+  agents: {
+    /** The agents, what they did today, and the connections and policies they may be given. */
+    overview: async (): Promise<AgentsData> => {
+      const v = await AgentSvc.Overview();
+      return {
+        ...v,
+        agents: (v.agents ?? []).map(agentData),
+        connections: v.connections ?? [],
+        policies: v.policies ?? [],
+      };
+    },
+    /** Adds an agent, with a new token, using the connections that are not production. */
+    add: async (name: string): Promise<AgentData> => agentData(await AgentSvc.Add(name)),
+    /** Changes an agent's name, tools, connections, policy, or pauses it. */
+    save: async (id: string, change: AgentChange): Promise<AgentData> => agentData(await AgentSvc.Save(id, change)),
+    /** Gives an agent a new token; its old settings stop working. */
+    rotate: async (id: string): Promise<AgentData> => agentData(await AgentSvc.Rotate(id)),
+    remove: (id: string) => AgentSvc.Remove(id),
+    /** Pauses every agent and closes their connections. */
+    stopAll: () => AgentSvc.StopAll(),
+    /** Agents' requests, newest first, without their rows. */
+    requests: async (): Promise<WriteRequestData[]> => ((await AgentSvc.Requests()) ?? []).map(requestData),
+    /** One request, with the rows its dry run changed. */
+    request: async (id: string): Promise<WriteRequestData> => requestData(await AgentSvc.Request(id)),
+    /** Runs a write after a fresh dry run on the rows reviewed. */
+    approve: async (id: string): Promise<WriteRequestData> => requestData(await AgentSvc.Approve(id)),
+    reject: async (id: string, why: string): Promise<WriteRequestData> => requestData(await AgentSvc.Reject(id, why)),
+    /** Records how a proposed schema change ended in Review change. */
+    resolve: async (id: string, ran: boolean, outcome: string): Promise<WriteRequestData> =>
+      requestData(await AgentSvc.Resolve(id, ran, outcome)),
   },
   /**
    * Checks a statement against the connection's policy. A write that needs
@@ -1185,6 +1228,43 @@ export type PoliciesData = Omit<PoliciesView, "policies" | "connections"> & {
   connections: PolicyConn[];
 };
 export type PolicyTestData = Omit<PolicyTestResult, "steps"> & { steps: PolicyStep[] };
+
+export type AgentData = Omit<AgentView, "connections"> & { connections: string[] };
+export type AgentsData = Omit<AgentsOverview, "agents" | "connections" | "policies"> & {
+  agents: AgentData[];
+  connections: AgentConn[];
+  policies: string[];
+};
+export type DiffData = Omit<RowDiff, "key" | "columns" | "changes"> & {
+  key: string[];
+  columns: string[];
+  changes: RowChange[];
+};
+export type WriteRequestData = Omit<WriteRequest, "diff" | "triggers"> & { diff: DiffData | null; triggers: string[] };
+export type { AgentChange, AgentConn, AgentCounts, AgentTools };
+
+function agentData(a: AgentView): AgentData {
+  return { ...a, connections: a.connections ?? [] };
+}
+
+function requestData(r: WriteRequest): WriteRequestData {
+  const d = r.diff;
+  return {
+    ...r,
+    triggers: r.triggers ?? [],
+    diff: d ? { ...d, key: d.key ?? [], columns: d.columns ?? [], changes: d.changes ?? [] } : null,
+  };
+}
+
+/** Hears how many agents' requests wait for approval, each time agents change. */
+export function onAgents(l: (waiting: number) => void): () => void {
+  return Events.On(AgentsChanged, (ev) => l(ev.data as number));
+}
+
+/** Hears each new request an agent makes. */
+export function onAgentRequest(l: (r: WriteRequestData) => void): () => void {
+  return Events.On(AgentsRequest, (ev) => l(requestData(ev.data as WriteRequest)));
+}
 export type { Gate, Policy, PolicyConn, PolicyStep };
 export { Actor, Check };
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -26,6 +27,48 @@ type PolicyService struct {
 	history *historyRecorder
 	mgr     *core.Manager
 	log     *slog.Logger
+
+	// agents are the sessions agents run: each follows its agent's policy,
+	// by name, or its connection's when the name is empty.
+	agentMu sync.Mutex
+	agents  map[string]string
+}
+
+// agentFallback is the policy of an agent's session when its connection
+// has none: writes wait for a dry run and approval.
+var agentFallback = policy.Policy{
+	Name: "agents", You: policy.YouCommit, AI: policy.AIApprove, Schema: policy.SchemaApproval,
+	RequireWhere: true, Timeout: "30s",
+}
+
+// setAgent ties a session to an agent's policy; forgetAgent unties it.
+func (s *PolicyService) setAgent(sessionID, policyName string) {
+	s.agentMu.Lock()
+	defer s.agentMu.Unlock()
+	if s.agents == nil {
+		s.agents = map[string]string{}
+	}
+	s.agents[sessionID] = policyName
+}
+
+func (s *PolicyService) forgetAgent(sessionID string) {
+	s.agentMu.Lock()
+	defer s.agentMu.Unlock()
+	delete(s.agents, sessionID)
+}
+
+// named is the policy called name, from the file or the defaults.
+func (s *PolicyService) named(name string) (policy.Policy, bool) {
+	ps, err := s.store.Load()
+	if err != nil {
+		ps = policy.Defaults()
+	}
+	for _, p := range ps {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return policy.Policy{}, false
 }
 
 // forConnection is the policy a saved connection uses. When the file
@@ -51,8 +94,23 @@ func (s *PolicyService) forSession(sessionID string) (policy.Policy, bool) {
 	if s == nil {
 		return policy.Policy{}, false
 	}
+	s.agentMu.Lock()
+	agentPolicy, agent := s.agents[sessionID]
+	s.agentMu.Unlock()
+	if agent && agentPolicy != "" {
+		if p, ok := s.named(agentPolicy); ok {
+			return p, true
+		}
+		// A policy that is gone is refused, never loosened.
+		p := agentFallback
+		p.Name, p.AI = agentPolicy, policy.ReadOnly
+		return p, true
+	}
 	c, ok := s.history.connection(sessionID)
 	if !ok {
+		if agent {
+			return agentFallback, true
+		}
 		return policy.Policy{}, false
 	}
 	if s.conns != nil {
@@ -60,7 +118,11 @@ func (s *PolicyService) forSession(sessionID string) (policy.Policy, bool) {
 			c = now // its name or environment may have changed since
 		}
 	}
-	return s.forConnection(c)
+	p, ok := s.forConnection(c)
+	if !ok && agent {
+		return agentFallback, true
+	}
+	return p, ok
 }
 
 // PolicyConn is a saved connection and the policy it uses.

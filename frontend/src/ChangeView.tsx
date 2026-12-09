@@ -18,6 +18,8 @@ export interface ChangeOpen {
   context?: string;
   /** Where it came from, in words: "a query tab", "the Health dashboard". */
   source: string;
+  /** The agent's request it answers, resolved when it runs. */
+  agentRequest?: string;
   at: number;
   n: number;
 }
@@ -171,6 +173,11 @@ export function ChangeView({
         else {
           setRun({ state: "done", ms: out.ms });
           onToast(`${review.summary}: done`);
+          if (request?.agentRequest) {
+            api.agents
+              .resolve(request.agentRequest, true, `Ran from Review change in ${Math.round(out.ms)} ms.`)
+              .catch(() => {});
+          }
         }
         onChanged();
       },

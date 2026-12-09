@@ -14,6 +14,8 @@ export type Section =
   | "notes"
   | "change"
   | "policies"
+  | "agents"
+  | "review"
   | "settings"
   | "backup"
   | "restore";
@@ -81,7 +83,14 @@ const ICONS: Record<Section, React.ReactNode> = {
       <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M12 18v-6M9.5 14.5 12 12l2.5 2.5" />
     </>
   ),
-  policies: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
+  agents: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
+  review: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
+  policies: (
+    <>
+      <path d="M10 6h10M10 12h10M10 18h10" />
+      <path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17" />
+    </>
+  ),
   settings: (
     <>
       <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
@@ -128,6 +137,12 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
     rail: false,
   },
   {
+    section: "agents",
+    label: "Agents",
+    title: "Agents that use Rida over MCP, what they may do, and their writes waiting for you",
+  },
+  { section: "review", label: "Review", title: "An agent's write, before it runs", rail: false },
+  {
     section: "policies",
     label: "Policies",
     title: "Who may write to each connection, and the limits on every write",
@@ -138,7 +153,16 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
 ];
 
 /** The dark rail down the left edge: the mark, then one button per section. */
-export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Section) => void }) {
+export function Rail({
+  current,
+  onSelect,
+  badges = {},
+}: {
+  current: Section;
+  onSelect: (s: Section) => void;
+  /** A count to show on a section, such as requests waiting under Agents. */
+  badges?: Partial<Record<Section, number>>;
+}) {
   return (
     <nav className="rail" aria-label="Main">
       <span className="rail-mark">
@@ -149,12 +173,15 @@ export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Se
         const on =
           s.section === current ||
           (s.section === "health" && current === "activity") ||
+          (s.section === "agents" && current === "review") ||
           (s.section === "schema" && (current === "notes" || current === "change"));
+        const badge = badges[s.section] ?? 0;
         return (
           <button
             key={s.section}
             className={`rail-button${on ? " on" : ""}`}
             aria-current={on ? "page" : undefined}
+            aria-label={badge > 0 ? `${s.label}, ${badge} waiting` : undefined}
             title={s.title}
             onClick={() => onSelect(s.section)}
           >
@@ -172,6 +199,11 @@ export function Rail({ current, onSelect }: { current: Section; onSelect: (s: Se
               {ICONS[s.section]}
             </svg>
             <span>{s.label}</span>
+            {badge > 0 && (
+              <span className="rail-badge" aria-hidden="true">
+                {badge > 99 ? "99+" : badge}
+              </span>
+            )}
           </button>
         );
       })}

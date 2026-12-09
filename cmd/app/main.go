@@ -29,6 +29,8 @@ func init() {
 	application.RegisterEvent[bool](EventFullscreen)
 	application.RegisterEvent[BackupProgress](EventBackupProgress)
 	application.RegisterEvent[RestoreProgress](EventRestoreProgress)
+	application.RegisterEvent[int](EventAgents)
+	application.RegisterEvent[WriteRequest](EventAgentRequest)
 }
 
 // EventFullscreen tells the page the window went full screen (true) or
@@ -49,6 +51,10 @@ type ImportDropped struct {
 const importDropTarget = "import-drop"
 
 func main() {
+	// `rida mcp` bridges an agent to the running app, and opens no window.
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	// Logs carry IDs, states and timings only: never SQL text, parameters,
 	// passwords or connection strings.
 	// The log viewer shows Rida's latest lines.
@@ -152,6 +158,19 @@ func main() {
 		mgr: mgr, history: recorder, log: log,
 		emit: func(p BackupProgress) { app.Event.Emit(EventBackupProgress, p) },
 	}
+	command, err := os.Executable()
+	if err != nil {
+		command = "rida"
+	}
+	agents := &AgentService{
+		agents: store.NewAgents(dir), activity: store.NewAgentActivity(dir), conns: conns, secrets: store.Keychain{},
+		mgr: mgr, history: recorder, policies: policies, ai: aiSettings, saved: saved, notes: notes, undoDir: undoDir,
+		log: log, emit: func(name string, data any) { app.Event.Emit(name, data) },
+		socket: MCPSocket(dir), command: command, masker: newMasker(),
+	}
+	if err := agents.listen(); err != nil {
+		log.Error("serve agents", "err", err)
+	}
 	settings.onBlocked = func(n int) { app.Event.Emit(EventCloseBlocked, n) }
 	settings.quit = func() { app.Quit() }
 
@@ -184,6 +203,7 @@ func main() {
 				policies: policies,
 			}),
 			application.NewService(policies),
+			application.NewService(agents),
 			application.NewService(backups),
 			application.NewService(&RestoreService{
 				backups: backups, mgr: mgr, history: recorder, log: log,

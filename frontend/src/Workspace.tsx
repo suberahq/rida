@@ -1,6 +1,9 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   api,
+  onAgentRequest,
+  onAgents,
+  type WriteRequestData,
   FilterOp,
   ObjectKind,
   type ColumnRef,
@@ -22,6 +25,8 @@ import { HealthView } from "./HealthView";
 import { NotesView } from "./NotesView";
 import { ChangeView, type ChangeOpen } from "./ChangeView";
 import { PoliciesView } from "./PoliciesView";
+import { AgentsView } from "./AgentsView";
+import { WriteReview } from "./WriteReview";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
@@ -122,6 +127,12 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   // A query tab's SQL being saved as a new saved query.
   const [saving, setSaving] = useState<{ tabId: string; sql: string } | null>(null);
   const [toast, setToast] = useState("");
+  /** The agent's request the review page shows. */
+  const [reviewId, setReviewId] = useState("");
+  /** Requests waiting for approval, shown on the rail. */
+  const [waiting, setWaiting] = useState(0);
+  /** A request that just came in, offered until it is opened or put off. */
+  const [notice, setNotice] = useState<WriteRequestData | null>(null);
   // Ask Rida beside the sections, and a nudge for settings to show AI.
   const [asking, setAsking] = useState(false);
   const [askDraft, setAskDraft] = useState<{ text: string; n: number } | null>(null);
@@ -137,9 +148,9 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   const pendingByTab = useRef(new Map<string, number>());
   const pendingCallbacks = useRef(new Map<string, (n: number) => void>());
   /** Reviews a schema change before it runs. */
-  function reviewChange(sql: string, source: string, context?: string) {
+  function reviewChange(sql: string, source: string, context?: string, agentRequest?: string) {
     if (section !== "change") changeReturn.current = section;
-    setChangeRequest((r) => ({ sql, source, context, at: Date.now(), n: (r?.n ?? 0) + 1 }));
+    setChangeRequest((r) => ({ sql, source, context, agentRequest, at: Date.now(), n: (r?.n ?? 0) + 1 }));
     setSection("change");
   }
 
@@ -213,6 +224,25 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
     const t = setTimeout(() => setToast(""), 2500);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    api.agents.overview().then(
+      (o) => setWaiting(o.waiting),
+      () => {},
+    );
+    const offCount = onAgents(setWaiting);
+    const offNew = onAgentRequest((r) => setNotice(r));
+    return () => {
+      offCount();
+      offNew();
+    };
+  }, []);
+
+  function openReview(requestId: string) {
+    setReviewId(requestId);
+    setNotice(null);
+    setSection("review");
+  }
 
   /** Shows a section; Tables and Query bring forward their latest tab. */
   function show(s: Section) {
@@ -531,7 +561,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
         )}
       </header>
       <div className="app-body">
-        <Rail current={section} onSelect={show} />
+        <Rail current={section} onSelect={show} badges={{ agents: waiting }} />
         <div className="workspace">
           <div className="sections-row">
             <div className="sections">
@@ -869,6 +899,17 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   setAsking(true);
                 }}
               />
+              <AgentsView id="agents" active={section === "agents"} onReview={openReview} onToast={setToast} />
+              <WriteReview
+                id="review"
+                active={section === "review"}
+                requestId={reviewId}
+                connectionId={connectionId}
+                onOpenSql={(sql) => newQuery(sql, false, "Agent")}
+                onReviewChange={(sql, requestId) => reviewChange(sql, "an agent", undefined, requestId)}
+                onBack={() => show("agents")}
+                onToast={setToast}
+              />
               <PoliciesView
                 id="policies"
                 active={section === "policies"}
@@ -971,6 +1012,27 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
           </div>
         </div>
       )}
+      {notice && section !== "review" && section !== "agents" && (
+        <div className="agent-notice" role="status">
+          <div className="agent-notice-head">
+            <span className="agents-dot" aria-hidden="true" />
+            <b>{notice.agentName} needs approval</b>
+            <span className="spacer" />
+            <span className="muted">now</span>
+          </div>
+          <span className="muted">
+            {notice.connection} · {notice.reason || (notice.kind === "schema" ? "a schema change" : "a write")}
+          </span>
+          <div className="agent-notice-actions">
+            <button className="btn primary" onClick={() => openReview(notice.id)}>
+              Review
+            </button>
+            <button className="btn" onClick={() => setNotice(null)}>
+              Later
+            </button>
+          </div>
+        </div>
+      )}
       {toast && (
         <div className="toast" role="status">
           {toast}
@@ -998,6 +1060,11 @@ function ConnectionMenu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // The bar shows the connection's name; who and where it connects to is
+  // in the menu.
+  const cut = label.lastIndexOf(" · ");
+  const name = cut >= 0 ? label.slice(0, cut) : label;
+  const address = cut >= 0 ? label.slice(cut + 3) : "";
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
@@ -1008,19 +1075,21 @@ function ConnectionMenu({
     <div className="conn-menu" ref={ref}>
       <button
         className="conn-pill"
-        aria-label="Switch connection"
+        aria-label={`Connection ${name}`}
+        title={address ? `${name} · ${address}` : name}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
       >
         <span className={`dot ${environment}`} aria-hidden="true" />
-        <span style={{ fontWeight: 500 }}>{label}</span>
+        <span style={{ fontWeight: 500 }}>{name}</span>
         <span className="muted">PostgreSQL {version}</span>
       </button>
       {open && (
         <div className="conn-popover" role="dialog" aria-label="Connection">
+          {address && <div className="m conn-address">{address}</div>}
           <div className="muted">
-            {environment ? `${envLabel(environment)} · ` : ""}server process {processId}
+            {environment ? `${envLabel(environment)} · ` : ""}PostgreSQL {version} · server process {processId}
           </div>
           <button
             className="btn"
