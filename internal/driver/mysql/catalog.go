@@ -598,8 +598,8 @@ func (c *mysqlConn) Structure(ctx context.Context, o driver.Object) (driver.Tabl
 	return st, nil
 }
 
-// Changing structure and rows is not built for MySQL yet; the
-// capabilities say so, and these refuse.
+// Changing structure is not built for MySQL yet; the capabilities say
+// so, and these refuse.
 
 func (c *mysqlConn) PlanStructure(context.Context, driver.Object, []driver.ColumnChange) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
@@ -607,12 +607,4 @@ func (c *mysqlConn) PlanStructure(context.Context, driver.Object, []driver.Colum
 
 func (c *mysqlConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *mysqlConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *mysqlConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
 }

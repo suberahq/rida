@@ -161,13 +161,29 @@ and the views that read each column; a function's arguments, what it
 returns and who it runs as are on its page, and a function that only takes
 arguments can be tried read-only.
 
+**Explain** reads MySQL 8's plan as a tree of steps with their costs, or,
+for a statement that only reads, runs it read-only to time each step. It
+names a whole table read to keep a few rows, with the index to review, and
+an estimate far from what was read, with ANALYZE TABLE to refresh it. A
+single-table UPDATE or DELETE is planned from what it would examine, so a
+policy's cost limit can judge it before it runs.
+
+**Editing rows** works as it does on PostgreSQL: each change is tried in a
+transaction that is rolled back, so a value that does not fit its column,
+a duplicate, a broken check or a foreign key to nowhere is named before
+you commit, with the cascades and triggers it sets off. The edit runs in
+strict mode, so MySQL refuses a value rather than quietly cutting it to
+fit. Rows are locked and compared before they change, so an edit never
+overwrites someone else's, and every commit comes with an undo script.
+Rida does not edit tables kept by MyISAM or another engine that cannot
+roll back, and says so when you try.
+
 MySQL commits a change to a table, and anything a procedure does, as it
 runs, so a write review tries only INSERT, UPDATE, DELETE and REPLACE first
 and rolls them back; for other statements it says that nothing could be
-tried before you approve. Explain, editing rows and structure in place,
-Health, Activity, Backup and Restore are not built for MySQL yet; without a
-plan to price, a policy's cost limit stops every write rather than let one
-through.
+tried before you approve. Importing files, editing structure in place,
+Health, Activity, Backup and Restore are not built for MySQL yet, nor
+Explain on MariaDB.
 
 #### A ClickHouse server
 
@@ -1005,8 +1021,8 @@ the interface asks. That keeps new engines a matter of writing a driver.
 The design covers more than is built. Planned next:
 
 - **More engines:** Weaviate, Microsoft SQL Server, MongoDB and Redis.
-- **More of MySQL and ClickHouse:** Explain, editing rows and structure,
-  Health and Activity.
+- **More of MySQL and ClickHouse:** importing files, editing structure,
+  editing ClickHouse rows, Health and Activity, and Explain on ClickHouse.
 
 ## Contributing
 
