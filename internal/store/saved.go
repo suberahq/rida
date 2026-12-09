@@ -893,6 +893,16 @@ func MoveConnectionFolder(root, from, to string) error {
 
 // DefaultMigrationsDir is ~/rida/migrations, which holds a folder of
 // migration files per connection.
+// DefaultUndoDir is ~/rida/undo, which holds a folder of undo scripts per
+// connection, kept when its policy asks for them.
+func DefaultUndoDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "rida", "undo"), nil
+}
+
 func DefaultMigrationsDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

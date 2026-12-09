@@ -77,7 +77,7 @@ export function ChangeView({
   const [now, setNow] = useState(Date.now());
   const [stagingId, setStagingId] = useState("");
   const [staging, setStaging] = useState<
-    { state: "running"; name: string } | { state: "done"; result: StagingRunData } | null
+    { state: "running"; name: string } | { state: "done"; result: StagingRunData; statement: string } | null
   >(null);
   const seq = useRef(0);
   const runCall = useRef<{ cancel: () => void } | null>(null);
@@ -198,11 +198,12 @@ export function ChangeView({
     setStaging({ state: "running", name: target.name });
     try {
       const result = await api.change.runOnStaging(target.id, review.statement);
-      setStaging({ state: "done", result });
+      setStaging({ state: "done", result, statement: review.statement });
     } catch (e) {
       setStaging({
         state: "done",
         result: { connection: target.name, ms: 0, invalid: "", error: errText(e), checks: [] },
+        statement: review.statement,
       });
     }
   }
@@ -303,6 +304,10 @@ export function ChangeView({
   const finished = run.state === "done";
   const blocked = rv.blocked !== "";
   const busy = checking !== "" || running || staging?.state === "running";
+  // The policy asks for a staging run first, and none has passed here.
+  const needsStaging =
+    !!review?.needsStaging &&
+    !(staging?.state === "done" && !staging.result.error && staging.statement === review.statement);
   const subtitle =
     run.state === "done"
       ? `Done in ${seconds(run.ms)}.`
@@ -561,11 +566,16 @@ export function ChangeView({
   const foot = (
     <footer className="change-foot">
       <span className="muted">
-        {production
-          ? "Production: changes run after you approve them here"
-          : environment === "staging"
-            ? "Staging: changes run when you choose"
-            : "Local: changes run when you choose"}
+        {rv.policy ? `Policy: ${rv.policy} · ` : ""}
+        {needsStaging
+          ? rv.staging.length > 0
+            ? "runs on staging first, then here after you approve it"
+            : "needs a staging run first, and no saved connection is marked staging"
+          : production
+            ? "Production: changes run after you approve them here"
+            : environment === "staging"
+              ? "Staging: changes run when you choose"
+              : "Local: changes run when you choose"}
       </span>
       {checking === "review" && <span className="muted">Checking…</span>}
       <div className="spacer" />
@@ -617,7 +627,10 @@ export function ChangeView({
           <button
             className={`btn ${production ? "prod" : "primary"}`}
             onClick={start}
-            disabled={busy || blocked || editing !== null}
+            disabled={busy || blocked || editing !== null || needsStaging}
+            title={
+              needsStaging ? `The policy ${rv.policy} runs schema changes on a staging connection first` : undefined
+            }
           >
             {production
               ? armed

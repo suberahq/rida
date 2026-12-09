@@ -317,9 +317,17 @@ function Item(props: ItemProps) {
           <span className="ask-proposal-title">Proposed change · needs your review</span>
           {item.text && <span>{item.text}</span>}
           <SqlCode sql={item.sql} onCopied={copied} />
-          <Check item={item} runs="Only when you run it" />
+          <Check
+            item={item}
+            runs={item.policyBlocked ? "Never, as proposed" : item.policyNote || "Only when you run it"}
+          />
+          {item.policyBlocked && (
+            <div className="ask-policy" role="note">
+              {item.policyNote}
+            </div>
+          )}
           <div className="ask-actions">
-            <button className="btn primary" onClick={() => onOpenSql(item.sql)}>
+            <button className={`btn${item.policyBlocked ? "" : " primary"}`} onClick={() => onOpenSql(item.sql)}>
               Open in a query tab
             </button>
             <button className="btn" onClick={onDismiss}>

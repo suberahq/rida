@@ -13,6 +13,7 @@ export type Section =
   | "health"
   | "notes"
   | "change"
+  | "policies"
   | "settings"
   | "backup"
   | "restore";
@@ -80,6 +81,7 @@ const ICONS: Record<Section, React.ReactNode> = {
       <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M12 18v-6M9.5 14.5 12 12l2.5 2.5" />
     </>
   ),
+  policies: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
   settings: (
     <>
       <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
@@ -124,6 +126,11 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
     label: "Activity",
     title: "The server's sessions, what they hold and wait for",
     rail: false,
+  },
+  {
+    section: "policies",
+    label: "Policies",
+    title: "Who may write to each connection, and the limits on every write",
   },
   { section: "settings", label: "Settings", title: "Settings (⌘ ,)" },
   { section: "backup", label: "Backup", title: "Back up this database with pg_dump", rail: false },

@@ -21,6 +21,7 @@ import { ActivityView } from "./ActivityView";
 import { HealthView } from "./HealthView";
 import { NotesView } from "./NotesView";
 import { ChangeView, type ChangeOpen } from "./ChangeView";
+import { PoliciesView } from "./PoliciesView";
 import { AskPanel } from "./AskPanel";
 import { SettingsView } from "./SettingsView";
 import { BackupView } from "./BackupView";
@@ -867,6 +868,13 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                   setAskDraft((d) => ({ text, n: (d?.n ?? 0) + 1 }));
                   setAsking(true);
                 }}
+              />
+              <PoliciesView
+                id="policies"
+                active={section === "policies"}
+                session={session}
+                connection={label}
+                onToast={setToast}
               />
               <BackupView
                 id="backup"

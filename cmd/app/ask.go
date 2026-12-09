@@ -15,6 +15,7 @@ import (
 	"github.com/suberahq/rida/internal/ai"
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -72,6 +73,10 @@ type ChatItem struct {
 	Checked     bool   `json:"checked"`
 	Unchecked   bool   `json:"unchecked"`
 	CheckDetail string `json:"checkDetail"`
+	// PolicyNote says what the connection's policy does with a proposed
+	// change; PolicyBlocked is true when it refuses it.
+	PolicyNote    string `json:"policyNote"`
+	PolicyBlocked bool   `json:"policyBlocked"`
 	// A saved query the model wrote; its SQL is SQL.
 	Draft *SavedDraft `json:"draft"`
 }
@@ -149,16 +154,19 @@ type chat struct {
 // queries to answer, and proposes changes for the user to review. It
 // never writes.
 type AskService struct {
-	mgr       *core.Manager
-	ai        *AIService
-	history   *historyRecorder
-	emit      func(ChatState)
-	log       *slog.Logger
-	masker    *masker
-	saved     *store.SavedQueries
-	boards    *store.Boards
-	notes     *store.NotesStore
-	uses      *store.TermUses
+	mgr     *core.Manager
+	ai      *AIService
+	history *historyRecorder
+	emit    func(ChatState)
+	log     *slog.Logger
+	masker  *masker
+	saved   *store.SavedQueries
+	boards  *store.Boards
+	notes   *store.NotesStore
+	uses    *store.TermUses
+	// policies say what the connection's policy does with a proposal;
+	// nil says nothing.
+	policies  *PolicyService
 	mu        sync.Mutex
 	chats     map[string]*chat
 	lastSent  *SentRequest
@@ -633,6 +641,20 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 			if err != nil {
 				item.CheckDetail = err.Error()
 				check = "Planning it failed: " + err.Error()
+			}
+		}
+		// Run as proposed, it follows the policy's rule for AI writes.
+		s.mgr.Proposed(c.state.SessionID, in.SQL)
+		if p, ok := s.policies.forSession(c.state.SessionID); ok {
+			v := p.Check(policy.Classify(in.SQL), policy.ActorAI)
+			switch {
+			case v.Review:
+				item.PolicyNote = "Runs from Review change, after you approve it (policy " + p.Name + ")"
+			case v.Blocked != "":
+				item.PolicyNote, item.PolicyBlocked = v.Blocked, true
+				check += " The connection's policy refuses it: " + v.Blocked
+			case v.Approval:
+				item.PolicyNote = "Runs after a dry run and your approval (policy " + p.Name + ")"
 			}
 		}
 		s.add(c, item)

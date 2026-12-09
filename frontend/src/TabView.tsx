@@ -60,6 +60,7 @@ import {
   type ColumnLayout,
 } from "./FilterBar";
 import { RoutineView } from "./RoutineView";
+import { PolicyGateCard, PolicyHold, type PolicyHoldState } from "./PolicyGate";
 import { paramNames, paramTypes } from "./saved";
 import { ParamFields } from "./SavedView";
 import { Grid } from "./grid/Grid";
@@ -226,6 +227,10 @@ export const TabView = forwardRef<TabHandle, Props>(
     const [progress, setProgress] = useState<Progress | null>(null);
     const [timings, setTimings] = useState<Timings>({});
     const [error, setError] = useState("");
+    // A statement the connection's policy held back, and whether a dry
+    // run is checking one.
+    const [hold, setHold] = useState<PolicyHoldState | null>(null);
+    const [gating, setGating] = useState(false);
     const [, tick] = useState(0);
     const [tableColumns, setTableColumns] = useState<TableColumn[] | null>(
       null,
@@ -328,9 +333,10 @@ export const TabView = forwardRef<TabHandle, Props>(
     // A query opened to run again from the history runs at once.
     useEffect(() => {
       if (tab.kind === "query" && tab.runOnOpen)
-        run().catch((e) =>
-          setError(e instanceof Error ? e.message : String(e)),
-        );
+        run().catch((e) => {
+          if (!(e instanceof PolicyHold))
+            setError(e instanceof Error ? e.message : String(e));
+        });
     }, []); // once, on opening
 
     // Load an object tab when it opens, and again for each new request.
@@ -366,14 +372,68 @@ export const TabView = forwardRef<TabHandle, Props>(
       setView("results");
       const statement = text ?? sql;
       const names = paramNames(statement);
-      if (names.length === 0)
-        return start(() => api.run(session.id, statement));
-      const values = Object.fromEntries(
-        names.map((n) => [n, paramValuesRef.current[n] || null]),
-      );
-      return start(() =>
-        api.runParams(session.id, statement, values, paramTypes(savedParams)),
-      );
+      const values =
+        names.length === 0
+          ? null
+          : Object.fromEntries(
+              names.map((n) => [n, paramValuesRef.current[n] || null]),
+            );
+      const types = values ? paramTypes(savedParams) : null;
+      const begin = () =>
+        values
+          ? api.runParams(session.id, statement, values, types ?? {})
+          : api.run(session.id, statement);
+      if (tab.kind !== "query") return start(begin);
+      return checkPolicy(statement, values, types).then((ok) => {
+        if (!ok) throw new PolicyHold("held by the connection's policy");
+        return start(begin);
+      });
+    }
+
+    /**
+     * Asks the connection's policy about a statement before it runs. A
+     * write that needs approval runs first in a transaction that is rolled
+     * back; it and a blocked statement are held, shown instead of results.
+     * Resolves true when the statement may run now.
+     */
+    async function checkPolicy(
+      statement: string,
+      values: Record<string, string | null> | null,
+      types: Record<string, string> | null,
+    ): Promise<boolean> {
+      setHold(null);
+      if (!ended(progressRef.current) && currentRef.current) return true;
+      // Only a slow check, such as a dry run, shows that it is checking.
+      const slow = window.setTimeout(() => setGating(true), 200);
+      try {
+        const g = await api.gate(session.id, statement, values, types);
+        if (!g.blocked && !g.approval) return true;
+        setError("");
+        setHold({ gate: g, statement, values, types });
+        return false;
+      } catch {
+        // The core checks again as it runs; let it say what is wrong.
+        return true;
+      } finally {
+        window.clearTimeout(slow);
+        setGating(false);
+      }
+    }
+
+    /** Runs a held write its dry run checked, now that you approved it. */
+    function commitHeld() {
+      const h = hold;
+      if (!h?.gate.approval) return;
+      setHold(null);
+      start(() =>
+        api.runApproved(
+          session.id,
+          h.statement,
+          h.values,
+          h.types,
+          h.gate.approval,
+        ),
+      ).catch(() => {});
     }
 
     /**
@@ -915,7 +975,11 @@ export const TabView = forwardRef<TabHandle, Props>(
         props.onToast(
           `Committed ${plural(chosen.length, "change")} to ${table.name}`,
         );
-        if (saveUndo && done.undo.length > 0) {
+        if (done.undoFile) {
+          props.onToast(
+            `Kept the undo script as ${done.undoFile}, as the connection's policy asks`,
+          );
+        } else if (saveUndo && done.undo.length > 0) {
           api.edits
             .saveUndo(`${table.schema}.${table.name}`, done.undo)
             .then(
@@ -959,7 +1023,26 @@ export const TabView = forwardRef<TabHandle, Props>(
     const lineNumbersRef = useRef<HTMLDivElement>(null);
 
     let body: React.ReactNode;
-    if (pending) {
+    if (hold) {
+      body = (
+        <PolicyGateCard
+          hold={hold}
+          connection={props.connectionName}
+          production={props.environment === "production"}
+          onCommit={commitHeld}
+          onCancel={() => setHold(null)}
+          onReview={
+            props.onReviewChange
+              ? () => props.onReviewChange?.(hold.statement)
+              : undefined
+          }
+        />
+      );
+    } else if (gating) {
+      body = (
+        <LoadingRows label="Dry run, in a transaction that is rolled back…" />
+      );
+    } else if (pending) {
       body = (
         <div className="empty">
           Waiting for the running query to finish. Esc cancels it.
@@ -1344,7 +1427,11 @@ export const TabView = forwardRef<TabHandle, Props>(
                   onCancel={() => explainCall.current?.cancel()}
                   onRetry={explain}
                   onOpenSql={(q) => props.onOpenSql?.(q)}
-                  onReview={props.onReviewChange ? (q) => props.onReviewChange?.(q, sql) : undefined}
+                  onReview={
+                    props.onReviewChange
+                      ? (q) => props.onReviewChange?.(q, sql)
+                      : undefined
+                  }
                 />
               ) : (
                 <div

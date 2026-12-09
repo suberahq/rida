@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 )
 
 // State is the lifecycle of a query.
@@ -89,6 +90,9 @@ type Options struct {
 	// ProgressInterval throttles progress while rows stream in. Zero means 100ms.
 	ProgressInterval time.Duration
 	Logger           *slog.Logger
+	// Policy is the policy of a session's connection, read before each
+	// statement; ok is false when none applies. Nil means none ever does.
+	Policy func(sessionID string) (p policy.Policy, ok bool)
 }
 
 var (
@@ -105,6 +109,8 @@ type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	queries  map[string]*query
+
+	pol policies
 }
 
 func NewManager(opts Options) *Manager {
@@ -142,6 +148,9 @@ type session struct {
 	monMu     sync.Mutex
 	monitor   driver.ActivityConn
 	monClosed bool
+
+	// readOnly is the connection made read-only for the policy, or nil.
+	readOnly driver.Conn
 }
 
 // Connect opens a session. The connection is opened now so that bad
@@ -220,6 +229,8 @@ type query struct {
 	cancel  context.CancelFunc
 	started time.Time
 	typed   string
+	// guard is set for a write the policy checks as it runs.
+	guard *queryGuard
 
 	mu        sync.Mutex
 	state     State
@@ -237,7 +248,7 @@ type query struct {
 // Run starts sql in a session and returns its query ID at once. Columns,
 // row counts and the outcome arrive through OnProgress.
 func (m *Manager) Run(sessionID, sql string) (string, error) {
-	return m.run(sessionID, sql, nil, sql)
+	return m.run(sessionID, sql, nil, sql, "")
 }
 
 // RunParams starts sql like Run, with each :name in it sent as a bound
@@ -254,12 +265,18 @@ func (m *Manager) RunParams(sessionID, sql string, values map[string]*string, ty
 	if err != nil {
 		return "", err
 	}
-	return m.run(sessionID, bound, args, sql)
+	return m.run(sessionID, bound, args, sql, "")
 }
 
 // run starts sql; typed is the SQL the user wrote, which goes to
-// OnQueryEnd, or empty for statements Rida built.
-func (m *Manager) run(sessionID, sql string, args []any, typed string) (string, error) {
+// OnQueryEnd, or empty for statements Rida built. What the user wrote is
+// held to the session's policy first; approval is the token of a dry run
+// that a write needing approval passed.
+func (m *Manager) run(sessionID, sql string, args []any, typed, approval string) (string, error) {
+	guard, err := m.admit(sessionID, typed, args, approval)
+	if err != nil {
+		return "", err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.sessions[sessionID]
@@ -271,7 +288,7 @@ func (m *Manager) run(sessionID, sql string, args []any, typed string) (string, 
 	}
 	// The query outlives the call that started it; only Cancel stops it.
 	ctx, cancel := context.WithCancel(context.Background())
-	q := &query{id: newID(), session: s, cancel: cancel, started: time.Now(), state: StateRunning, typed: typed}
+	q := &query{id: newID(), session: s, cancel: cancel, started: time.Now(), state: StateRunning, typed: typed, guard: guard}
 	s.running = q
 	m.queries[q.id] = q
 	go m.execute(ctx, q, sql, args)
@@ -301,7 +318,7 @@ func (m *Manager) Browse(sessionID string, sel driver.Select) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.run(sessionID, sql, args, "")
+	return m.run(sessionID, sql, args, "", "")
 }
 
 // SelectSQL is the statement Browse would run for sel, with its arguments.
@@ -459,6 +476,9 @@ func (m *Manager) ApplyStructure(ctx context.Context, sessionID string, o driver
 	if o.Kind != driver.KindTable {
 		return driver.StructurePlan{}, errors.New("structure: not a table")
 	}
+	if err := m.WriteAllowed(sessionID, 0, true); err != nil {
+		return driver.StructurePlan{}, err
+	}
 	var p driver.StructurePlan
 	started := time.Now()
 	err := m.withIdleConn(ctx, sessionID, func(c driver.Conn) (err error) {
@@ -500,6 +520,9 @@ func (m *Manager) CheckRows(ctx context.Context, sessionID string, o driver.Obje
 // history, as one write.
 func (m *Manager) ApplyRows(ctx context.Context, sessionID string, o driver.Object, changes []driver.RowChange) (driver.RowsResult, error) {
 	if err := rowChangesOK(o, changes); err != nil {
+		return driver.RowsResult{}, err
+	}
+	if err := m.WriteAllowed(sessionID, int64(len(changes)), false); err != nil {
 		return driver.RowsResult{}, err
 	}
 	var res driver.RowsResult
@@ -570,6 +593,9 @@ func (m *Manager) CheckImport(ctx context.Context, sessionID string, o driver.Ob
 // write.
 func (m *Manager) ApplyImport(ctx context.Context, sessionID string, o driver.Object, in driver.ImportRows, oneTransaction bool) (driver.ImportResult, error) {
 	if err := importOK(o, in); err != nil {
+		return driver.ImportResult{}, err
+	}
+	if err := m.WriteAllowed(sessionID, 0, false); err != nil {
 		return driver.ImportResult{}, err
 	}
 	var res driver.ImportResult
@@ -869,6 +895,26 @@ func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) 
 		finish(StateFailed, "", err)
 		return
 	}
+	if err := m.applyReadOnly(ctx, s); err != nil {
+		finish(StateFailed, "", fmt.Errorf("making the session read-only for its policy: %w", err))
+		return
+	}
+	var guarded driver.Guarded
+	if q.guard != nil {
+		g, err := m.beginGuard(ctx, s, q.guard, sql, args)
+		if err != nil {
+			finish(StateFailed, "", err)
+			return
+		}
+		guarded = g
+		inner := finish
+		finish = func(state State, tag string, err error) {
+			if state != StateDone && guarded != nil {
+				_ = guarded.Rollback(ctx)
+			}
+			inner(state, tag, err)
+		}
+	}
 	stream, err := s.conn.Query(ctx, sql, args...)
 	if err != nil {
 		finish(StateFailed, "", err)
@@ -941,6 +987,19 @@ func (m *Manager) stream(ctx context.Context, q *query, sql string, args []any) 
 	tag := stream.Result().Tag
 	if truncated {
 		tag = fmt.Sprintf("%s (truncated after %d rows)", tag, rows)
+	}
+	if guarded != nil {
+		g := guarded
+		guarded = nil // ended here, kept or undone
+		why, err := guardedOutcome(ctx, g, q.guard, max(stream.Result().RowsAffected, 0))
+		if err != nil {
+			finish(StateFailed, "", err)
+			return
+		}
+		if why != "" {
+			finish(StateFailed, "", &PolicyError{Policy: q.guard.pol.Name, Check: policy.CheckRows, Reason: why})
+			return
+		}
 	}
 	finish(StateDone, tag, nil)
 }

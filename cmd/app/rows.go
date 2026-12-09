@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,7 +39,33 @@ func (s *QueryService) ApplyRows(ctx context.Context, sessionID string, o driver
 	if c.Environment == store.EnvProduction && strings.TrimSpace(confirm) != strings.TrimSpace(c.Name) {
 		return driver.RowsResult{}, ErrConfirmProduction
 	}
-	return s.mgr.ApplyRows(ctx, sessionID, o, changes)
+	res, err := s.mgr.ApplyRows(ctx, sessionID, o, changes)
+	if err != nil {
+		return res, err
+	}
+	if p, ok := s.policies.forSession(sessionID); ok && p.SaveUndo && len(res.Undo) > 0 && s.undoDir != "" {
+		// The policy keeps every commit's undo script, in the connection's
+		// folder; the commit stands even if the file cannot be written.
+		f, werr := keepUndo(filepath.Join(s.undoDir, store.ConnectionFolder(c.Name)), o.Schema+"."+o.Name, res.Undo, time.Now())
+		if werr != nil {
+			return res, fmt.Errorf("committed, but the undo script was not kept: %w", werr)
+		}
+		res.UndoFile = shownPath(f)
+	}
+	return res, nil
+}
+
+// keepUndo writes an undo script into dir and returns its path.
+func keepUndo(dir, table string, statements []string, now time.Time) (string, error) {
+	slug := strings.Trim(unsafeFileChars.ReplaceAllString(strings.ToLower(table), "_"), "_")
+	if slug == "" {
+		slug = "table"
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	f := filepath.Join(dir, now.UTC().Format("20060102150405")+"_undo_"+slug+".sql")
+	return f, os.WriteFile(f, []byte(undoText(table, statements, now)), 0o644)
 }
 
 // undoText is the file SaveUndo writes.

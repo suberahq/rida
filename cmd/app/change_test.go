@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -37,7 +38,7 @@ func (m *changeMgr) RunChange(_ context.Context, _, statement string) (driver.Ch
 	return driver.ChangeRun{Ms: 12}, m.runErr
 }
 
-func (m *changeMgr) RunChangeOn(_ context.Context, drv string, cfg driver.ConnConfig, statement string) (driver.ChangeReview, driver.ChangeRun, error) {
+func (m *changeMgr) RunChangeOn(_ context.Context, drv string, cfg driver.ConnConfig, statement string, _ *policy.Policy) (driver.ChangeReview, driver.ChangeRun, error) {
 	m.onDrv, m.onCfg, m.onSQL = drv, cfg, statement
 	return driver.ChangeReview{Checks: []driver.ChangeCheck{{Name: "Table size", Value: "8 kB"}}}, driver.ChangeRun{Ms: 3}, nil
 }
@@ -47,6 +48,7 @@ func (m *changeMgr) ChangeProgress(context.Context, string, string, string) (dri
 }
 
 func (m *changeMgr) LeftInvalid(context.Context, string, string) (string, error) { return "", nil }
+func (m *changeMgr) ChangeAllowed(string, string) error                          { return nil }
 
 func TestChangeService(t *testing.T) {
 	dir := t.TempDir()

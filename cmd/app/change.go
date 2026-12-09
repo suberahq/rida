@@ -12,6 +12,7 @@ import (
 
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -19,8 +20,9 @@ import (
 type ChangeManager interface {
 	ReviewChange(ctx context.Context, sessionID, sql string, opts driver.ChangeOptions) (driver.ChangeReview, error)
 	RunChange(ctx context.Context, sessionID, statement string) (driver.ChangeRun, error)
-	RunChangeOn(ctx context.Context, driverName string, cfg driver.ConnConfig, statement string) (driver.ChangeReview, driver.ChangeRun, error)
+	RunChangeOn(ctx context.Context, driverName string, cfg driver.ConnConfig, statement string, pol *policy.Policy) (driver.ChangeReview, driver.ChangeRun, error)
 	ChangeProgress(ctx context.Context, sessionID, schema, table string) (driver.ChangeProgress, error)
+	ChangeAllowed(sessionID, statement string) error
 	LeftInvalid(ctx context.Context, sessionID, statement string) (string, error)
 }
 
@@ -36,6 +38,8 @@ type ChangeService struct {
 	// migrationsDir holds a folder of migration files per connection.
 	migrationsDir string
 	log           *slog.Logger
+	// policies hold changes to the connection's policy; nil applies none.
+	policies *PolicyService
 }
 
 // reviewTimeout bounds a review, a trial included.
@@ -67,6 +71,11 @@ type ChangeReviewView struct {
 	Environment store.Environment `json:"environment"`
 	Staging     []StagingTarget   `json:"staging"`
 	ReviewedAt  time.Time         `json:"reviewedAt"`
+	// Policy names the connection's policy, or is empty.
+	Policy string `json:"policy"`
+	// NeedsStaging is true while the policy asks for the change to run on
+	// a staging connection first and it has not.
+	NeedsStaging bool `json:"needsStaging"`
 }
 
 // Review reads what a schema change would do on the session's database,
@@ -86,6 +95,18 @@ func (s *ChangeService) Review(ctx context.Context, sessionID string, req Review
 		return ChangeReviewView{}, err
 	}
 	v := ChangeReviewView{ChangeReview: rv, Connection: c.Name, Environment: c.Environment, Staging: []StagingTarget{}, ReviewedAt: time.Now().UTC()}
+	if p, ok := s.policies.forSession(sessionID); ok {
+		v.Policy = p.Name
+	}
+	if err := s.mgr.ChangeAllowed(sessionID, rv.Statement); err != nil {
+		var pe *core.PolicyError
+		switch {
+		case errors.As(err, &pe) && pe.Check == policy.CheckApprove:
+			v.NeedsStaging = true
+		case v.Blocked == "":
+			v.Blocked = err.Error()
+		}
+	}
 	if s.conns != nil && c.Environment != store.EnvStaging {
 		if list, err := s.conns.List(); err == nil {
 			for _, o := range list {
@@ -195,7 +216,11 @@ func (s *ChangeService) RunOnStaging(ctx context.Context, connectionID, statemen
 		return StagingRun{}, err
 	}
 	cfg := driver.ConnConfig{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: password, TLS: driver.TLSMode(c.TLS)}
-	rv, run, err := s.mgr.RunChangeOn(ctx, c.Driver, cfg, statement)
+	var pol *policy.Policy
+	if p, ok := s.policies.forConnection(c); ok {
+		pol = &p
+	}
+	rv, run, err := s.mgr.RunChangeOn(ctx, c.Driver, cfg, statement, pol)
 	out := StagingRun{ChangeOutcome: ChangeOutcome{ChangeRun: run}, Connection: c.Name, Checks: rv.Checks}
 	if err != nil {
 		s.log.Warn("schema change on staging failed", "connection", c.ID)

@@ -68,6 +68,9 @@ type RowsResult struct {
 	// "12.5"); a delete's Values are what an insert can put back. Rida keeps
 	// them to undo the commit later.
 	Applied []RowChange `json:"-"`
+	// UndoFile is where the app kept the undo script, when the
+	// connection's policy asks for one; the driver leaves it empty.
+	UndoFile string `json:"undoFile"`
 }
 
 var (

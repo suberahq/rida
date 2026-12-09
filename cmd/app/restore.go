@@ -425,6 +425,11 @@ func (s *RestoreService) Start(sessionID string, o backup.RestoreOptions) (strin
 	if err := o.Check(t.Database); err != nil {
 		return "", err
 	}
+	if o.Into == backup.IntoCurrent && s.mgr != nil {
+		if err := s.mgr.WriteAllowed(sessionID, 0, false); err != nil {
+			return "", err
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	for _, r := range s.running {

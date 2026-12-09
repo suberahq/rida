@@ -34,7 +34,9 @@ type ConnectionService struct {
 	// follows its new name; empty skips them.
 	migrationsDir string
 	backupsDir    string
+	undoDir       string
 	notes         *store.NotesStore
+	policies      *store.Policies
 }
 
 // saveConnection saves c, and when it renames a saved connection, ties
@@ -63,9 +65,19 @@ func (s *ConnectionService) saveConnection(c store.Connection) error {
 			return fmt.Errorf("renamed, but the migration files are still in the folder of %s: %w", old.Name, err)
 		}
 	}
+	if s.undoDir != "" {
+		if err := store.MoveConnectionFolder(s.undoDir, old.Name, name); err != nil {
+			return fmt.Errorf("renamed, but the undo scripts are still in the folder of %s: %w", old.Name, err)
+		}
+	}
 	if s.notes != nil {
 		if err := s.notes.RenameConnection(old.Name, name); err != nil {
 			return fmt.Errorf("renamed, but the semantic notes are still in the folder of %s: %w", old.Name, err)
+		}
+	}
+	if s.policies != nil {
+		if err := s.policies.RenameConnection(old.Name, name); err != nil {
+			return fmt.Errorf("renamed, but the policies still name %s: %w", old.Name, err)
 		}
 	}
 	if s.backupsDir != "" {
@@ -354,6 +366,10 @@ type QueryService struct {
 	// history knows each session's saved connection, and so its
 	// environment.
 	history *historyRecorder
+	// policies say when to keep an undo script, in undoDir's folder for
+	// the connection; nil keeps none.
+	policies *PolicyService
+	undoDir  string
 }
 
 // Run starts sql and returns its query ID. Progress arrives as
@@ -367,6 +383,21 @@ func (s *QueryService) Run(sessionID, sql string) (string, error) {
 // value is read as.
 func (s *QueryService) RunParams(sessionID, sql string, values map[string]*string, types map[string]string) (string, error) {
 	return s.mgr.RunParams(sessionID, sql, values, types)
+}
+
+// Gate checks a statement against the connection's policy before it
+// runs. A write that needs approval runs first in a transaction that is
+// rolled back; Gate.Approval then lets RunApproved run it. values bind
+// :names as in RunParams; nil when there are none.
+func (s *QueryService) Gate(ctx context.Context, sessionID, sql string, values map[string]*string, types map[string]string) (core.Gate, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return s.mgr.Gate(ctx, sessionID, sql, values, types)
+}
+
+// RunApproved starts a write that its dry run checked and you approved.
+func (s *QueryService) RunApproved(sessionID, sql string, values map[string]*string, types map[string]string, token string) (string, error) {
+	return s.mgr.RunApproved(sessionID, sql, values, types, token)
 }
 
 // explainTimeout bounds how long Explain lets a statement run to measure it.

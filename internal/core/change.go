@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 )
 
 // ErrNoChangeReview is returned when the engine cannot review schema
@@ -38,6 +39,9 @@ func (m *Manager) ReviewChange(ctx context.Context, sessionID, sql string, opts 
 // so the session stays free while an index builds. Cancelling ctx stops
 // it. When a concurrent build fails, the invalid index it left is named.
 func (m *Manager) RunChange(ctx context.Context, sessionID, statement string) (driver.ChangeRun, error) {
+	if err := m.ChangeAllowed(sessionID, statement); err != nil {
+		return driver.ChangeRun{}, err
+	}
 	m.mu.Lock()
 	s, ok := m.sessions[sessionID]
 	m.mu.Unlock()
@@ -59,8 +63,15 @@ func (m *Manager) RunChange(ctx context.Context, sessionID, statement string) (d
 }
 
 // RunChangeOn reviews a statement on another database, such as staging,
-// and makes it there as written. The connection is closed afterwards.
-func (m *Manager) RunChangeOn(ctx context.Context, driverName string, cfg driver.ConnConfig, statement string) (driver.ChangeReview, driver.ChangeRun, error) {
+// and makes it there as written, when pol, that database's policy, lets
+// it; nil is none. The connection is closed afterwards. Once it is made,
+// a policy that asks for a staging run first lets it run elsewhere.
+func (m *Manager) RunChangeOn(ctx context.Context, driverName string, cfg driver.ConnConfig, statement string, pol *policy.Policy) (driver.ChangeReview, driver.ChangeRun, error) {
+	if pol != nil {
+		if err := changeAllowed(*pol, statement, true); err != nil {
+			return driver.ChangeReview{}, driver.ChangeRun{}, err
+		}
+	}
 	drv, err := driver.Lookup(driverName)
 	if err != nil {
 		return driver.ChangeReview{}, driver.ChangeRun{}, err
@@ -84,6 +95,9 @@ func (m *Manager) RunChangeOn(ctx context.Context, driverName string, cfg driver
 	run, err := cc.RunChange(ctx, statement, changeLockWait)
 	if err != nil && !conn.IsClosed() {
 		run.Invalid, _ = cc.LeftInvalid(context.WithoutCancel(ctx), statement)
+	}
+	if err == nil {
+		m.Staged(statement)
 	}
 	return rv, run, err
 }

@@ -28,6 +28,16 @@ import * as LogSvc from "../bindings/github.com/suberahq/rida/cmd/app/logservice
 import * as MonitorSvc from "../bindings/github.com/suberahq/rida/cmd/app/monitorservice";
 import * as HealthSvc from "../bindings/github.com/suberahq/rida/cmd/app/healthservice";
 import * as ChangeSvc from "../bindings/github.com/suberahq/rida/cmd/app/changeservice";
+import * as PolicySvc from "../bindings/github.com/suberahq/rida/cmd/app/policyservice";
+import type {
+  PoliciesView,
+  PolicyConn,
+  PolicyTestResult,
+  PolicyView,
+  PolicyStep,
+} from "../bindings/github.com/suberahq/rida/cmd/app/models";
+import type { Gate } from "../bindings/github.com/suberahq/rida/internal/core/models";
+import { Actor, Check, type Policy } from "../bindings/github.com/suberahq/rida/internal/policy/models";
 import * as NotesSvc from "../bindings/github.com/suberahq/rida/cmd/app/notesservice";
 import * as CellSvc from "../bindings/github.com/suberahq/rida/cmd/app/cellservice";
 import * as Queries from "../bindings/github.com/suberahq/rida/cmd/app/queryservice";
@@ -564,6 +574,45 @@ export const api = {
     /** Asks where to save the change as a migration file; "" when cancelled. */
     saveFile: (sessionId: string, review: ChangeReviewData) => ChangeSvc.SaveFile(sessionId, review),
   },
+  policies: {
+    /** The policies and which connections use each. */
+    list: async (): Promise<PoliciesData> => policiesData(await PolicySvc.List()),
+    /** Keeps a policy, replacing the one named was, or adding it when was is "". */
+    save: async (p: Policy, was: string): Promise<PoliciesData> => policiesData(await PolicySvc.Save(p, was)),
+    /** Removes a policy; its connections go back to their environment's. */
+    remove: async (name: string): Promise<PoliciesData> => policiesData(await PolicySvc.Delete(name)),
+    /** Asks for a policies file and adds its policies; null when cancelled. */
+    import: async (): Promise<PoliciesData | null> => {
+      const v = await PolicySvc.Import();
+      return v ? policiesData(v) : null;
+    },
+    /** What a policy, as edited, would do with a statement, without running it. */
+    test: async (p: Policy, sql: string, actor: Actor, sessionId: string): Promise<PolicyTestData> => {
+      const r = await PolicySvc.Test({ policy: p, sql, actor, sessionId });
+      return { ...r, steps: r.steps ?? [] };
+    },
+    /** The policy the session's connection uses; its name is "" when none does. */
+    forSession: async (sessionId: string): Promise<Policy> => tidyPolicy(await PolicySvc.SessionPolicy(sessionId)),
+  },
+  /**
+   * Checks a statement against the connection's policy. A write that needs
+   * approval runs first in a transaction that is rolled back; its approval
+   * token then lets runApproved run it.
+   */
+  gate: (
+    sessionId: string,
+    sql: string,
+    values: Record<string, string | null> | null,
+    types: Record<string, string> | null,
+  ) => Queries.Gate(sessionId, sql, values, types),
+  /** Starts a write its dry run checked and you approved. */
+  runApproved: (
+    sessionId: string,
+    sql: string,
+    values: Record<string, string | null> | null,
+    types: Record<string, string> | null,
+    token: string,
+  ) => Queries.RunApproved(sessionId, sql, values, types, token),
   health: {
     /** Runs every health check on the monitor's own connection. */
     check: async (sessionId: string): Promise<HealthData> => {
@@ -629,7 +678,7 @@ export const api = {
     /** Commits the changes in one transaction; on production, confirm is the connection's name, typed. */
     apply: async (sessionId: string, o: DbObject, changes: RowChange[], confirm = "") => {
       const r = await Queries.ApplyRows(sessionId, o, changes, confirm);
-      return { plan: rowsPlanData(r.plan), undo: r.undo ?? [] };
+      return { plan: rowsPlanData(r.plan), undo: r.undo ?? [], undoFile: r.undoFile };
     },
     /** Asks where to save an undo script; "" when cancelled. */
     saveUndo: (table: string, statements: string[]) => Queries.SaveUndo(table, statements),
@@ -1114,5 +1163,30 @@ export type ChangeReviewData = Omit<ChangeReviewView, "edits" | "checks" | "note
   effects: QueryEffect[];
   staging: StagingTarget[];
 };
+function tidyPolicy<T extends Policy>(p: T): T & { connections: string[]; blocked: string[] } {
+  return { ...p, connections: p.connections ?? [], blocked: p.blocked ?? [] };
+}
+
+function policiesData(v: PoliciesView): PoliciesData {
+  return {
+    ...v,
+    policies: (v.policies ?? []).map((p) => ({ ...tidyPolicy(p), uses: p.uses ?? [] })),
+    connections: v.connections ?? [],
+  };
+}
+
+export type PolicyData = Omit<PolicyView, "uses" | "connections" | "blocked"> & {
+  uses: PolicyConn[];
+  connections: string[];
+  blocked: string[];
+};
+export type PoliciesData = Omit<PoliciesView, "policies" | "connections"> & {
+  policies: PolicyData[];
+  connections: PolicyConn[];
+};
+export type PolicyTestData = Omit<PolicyTestResult, "steps"> & { steps: PolicyStep[] };
+export type { Gate, Policy, PolicyConn, PolicyStep };
+export { Actor, Check };
+
 export type StagingRunData = Omit<StagingRun, "checks"> & { checks: ChangeCheck[] };
 export type { ChangeOutcome, ChangeProgress, ChangeReview, StagingTarget };

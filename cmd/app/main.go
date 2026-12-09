@@ -12,6 +12,7 @@ import (
 	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
 	_ "github.com/suberahq/rida/internal/driver/all"
+	"github.com/suberahq/rida/internal/policy"
 	"github.com/suberahq/rida/internal/store"
 )
 
@@ -99,6 +100,7 @@ func main() {
 		log.Info("saved queries and boards moved into a folder per connection", "queries", len(owners), "boards", moved)
 	}
 	migrationsDir, _ := store.DefaultMigrationsDir()
+	undoDir, _ := store.DefaultUndoDir()
 	backupsDir, _, _ := backup.Root()
 	if backupsDir != "" {
 		if n, err := backup.Migrate(backupsDir, store.ConnectionFolder); err != nil {
@@ -120,16 +122,26 @@ func main() {
 	}
 	aiSettings := newAIService(aiFile, store.Keychain{})
 
+	policiesFile, policiesShown, err := store.DefaultPoliciesFile()
+	if err != nil {
+		log.Error("no home directory", "err", err)
+		os.Exit(1)
+	}
+	policyStore := store.NewPolicies(policiesFile, policiesShown)
+
 	var app *application.App
+	var policies *PolicyService
 	recorder := newHistoryRecorder(history, func(e store.HistoryEntry) { app.Event.Emit(EventHistoryAdded, e) }, log)
 	recorder.commits = commits
 	mgr := core.NewManager(core.Options{
 		OnProgress: func(p core.Progress) { app.Event.Emit(EventQueryProgress, p) },
 		OnQueryEnd: recorder.record,
 		Logger:     log,
+		Policy:     func(sessionID string) (policy.Policy, bool) { return policies.forSession(sessionID) },
 	})
+	policies = &PolicyService{store: policyStore, conns: conns, history: recorder, mgr: mgr, log: log}
 	ask := newAskService(mgr, aiSettings, recorder, func(c ChatState) { app.Event.Emit(EventAskChat, c) }, log)
-	ask.saved, ask.boards = saved, boards
+	ask.saved, ask.boards, ask.policies = saved, boards, policies
 	notesDir, notesShown, _ := store.DefaultNotesDir()
 	notes := store.NewNotes(notesDir, notesShown)
 	termUses := store.NewTermUses(dir)
@@ -149,10 +161,10 @@ func main() {
 		Services: []application.Service{
 			application.NewService(&ConnectionService{
 				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder, saved: saved, boards: boards,
-				migrationsDir: migrationsDir, backupsDir: backupsDir, notes: notes,
+				migrationsDir: migrationsDir, backupsDir: backupsDir, notes: notes, policies: policyStore, undoDir: undoDir,
 				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
 			}),
-			application.NewService(&QueryService{mgr: mgr, history: recorder}),
+			application.NewService(&QueryService{mgr: mgr, history: recorder, policies: policies, undoDir: undoDir}),
 			application.NewService(&HistoryService{h: history, commits: commits, history: recorder}),
 			application.NewService(&SavedService{s: saved, boards: boards, history: recorder}),
 			application.NewService(&BoardService{boards: boards, saved: saved, mgr: mgr, history: recorder}),
@@ -169,7 +181,9 @@ func main() {
 			application.NewService(&HealthService{mgr: mgr, history: recorder, sizes: store.NewDatabaseSizes(dir), log: log}),
 			application.NewService(&ChangeService{
 				mgr: mgr, history: recorder, saved: saved, conns: conns, secrets: store.Keychain{}, migrationsDir: migrationsDir, log: log,
+				policies: policies,
 			}),
+			application.NewService(policies),
 			application.NewService(backups),
 			application.NewService(&RestoreService{
 				backups: backups, mgr: mgr, history: recorder, log: log,

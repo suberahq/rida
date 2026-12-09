@@ -470,6 +470,38 @@ index it leaves, with **Review dropping it**. What ran is kept in History,
 and **Save as migration file** writes it, with its rollback, to the
 connection's `~/rida/migrations/<connection>`.
 
+### Policies: who may write, and how much
+
+<img src="docs/screenshots/policies.png" alt="Policies and limits: production-default used by shop-prod and analytics-replica, its rules and limits, and a test showing DELETE FROM orders blocked for having no WHERE clause" width="900">
+
+**Policies** say what may change each connection. A connection uses the
+policy that names it, or else the one for its environment: Rida starts with
+`production-default`, `staging-default`, `local-default` and
+`agents-read-only`. Rida's core enforces them, before anything reaches the
+database; models and agents cannot read or change them.
+
+- **Writes from you:** commit at once, a dry run first, or read-only. A dry
+  run runs the write in a transaction that is rolled back and shows how
+  many rows it changed; **Commit** then runs it again within the limits.
+  Read-only sessions are read-only on the server too, so even a function a
+  SELECT calls cannot write.
+- **Writes from AI and agents:** a change Ask Rida proposed, run as
+  proposed, always gets a dry run and your approval, or is refused.
+- **Schema changes:** run directly, through **Review change** after you
+  approve, only after the same statement ran on a staging connection, or
+  never.
+- **Limits on every write:** rows changed per statement (a larger change is
+  rolled back, not cut short), a WHERE clause on UPDATE and DELETE, a
+  statement timeout, a plan cost budget checked with EXPLAIN, statements
+  that are always blocked, and an undo script kept for each commit from the
+  grid, in `~/rida/undo/<connection>`.
+
+**Test this policy** says what a policy, as you edit it, would do with a
+statement, check by check, with its cost and rows planned on the open
+connection without running it. Policies are one YAML file,
+`~/rida/policies.yaml`, to review in git; **Import** adds policies from
+another file.
+
 ### Settings
 
 <img src="docs/screenshots/settings.png" alt="Settings: density, font size, accent color, what opens on launch, rows per page, closing with pending changes and how NULL looks" width="900">
