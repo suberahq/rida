@@ -18,6 +18,7 @@ import {
 import { fmtMs, MOD } from "./TabView";
 import { StatePanel } from "./States";
 import { AddToBoard } from "./BoardsView";
+import { UnassignedNotice } from "./Unassigned";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -234,6 +235,9 @@ export function SavedView(props: Props) {
             New saved query
           </button>
         </header>
+        {props.active && (
+          <UnassignedNotice connection={props.connection} onMoved={() => props.onReload()} onToast={props.onToast} />
+        )}
         {error && <div className="notice">{error}</div>}
         <div className="page-body">
           <nav className="objects saved-nav" aria-label="Folders and tags">

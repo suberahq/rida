@@ -469,12 +469,12 @@ export const api = {
     /** What the changes would run and cost; changes nothing. */
     plan: async (sessionId: string, o: DbObject, changes: ColumnChange[]) =>
       planData(await Queries.PlanStructure(sessionId, o, changes)),
-    /** Runs the changes in one transaction; refused on production. */
+    /** Runs the changes in one transaction. */
     apply: async (sessionId: string, o: DbObject, changes: ColumnChange[]) =>
       planData(await Queries.ApplyStructure(sessionId, o, changes)),
-    /** Asks where to save the statements as a migration; "" when cancelled. */
-    saveMigration: (table: string, summary: string, statements: string[]) =>
-      Queries.SaveMigration(table, summary, statements),
+    /** Asks where to save the statements as a migration, starting in the connection's folder; "" when cancelled. */
+    saveMigration: (sessionId: string, table: string, summary: string, statements: string[]) =>
+      Queries.SaveMigration(sessionId, table, summary, statements),
   },
   /** Row edits from the table browser. */
   /** Importing rows from a file into a table. Files are read in Go, on this computer. */
@@ -633,14 +633,14 @@ export const api = {
       const l = await BoardSvc.List(scopeSession);
       return { dir: l.dir, boards: l.boards ?? [] };
     },
-    get: async (path: string) => boardData(await BoardSvc.Get(path)),
+    get: async (path: string) => boardData(await BoardSvc.Get(scopeSession, path)),
     /** Writes a board, as a new file when its path is empty. */
     save: async (b: BoardData) =>
       boardData(await BoardSvc.Save({ ...b, connection: b.connection ?? "" } as Board, scopeSession)),
-    delete: (path: string) => BoardSvc.Delete(path),
+    delete: (path: string) => BoardSvc.Delete(scopeSession, path),
     /** The parameters of the board's saved queries, each name once. */
     params: async (queries: string[]): Promise<TileParamData[]> =>
-      ((await BoardSvc.Params(queries)) ?? []).map((p) => ({ ...p, choices: p.choices ?? [] })),
+      ((await BoardSvc.Params(scopeSession, queries)) ?? []).map((p) => ({ ...p, choices: p.choices ?? [] })),
     /** Runs a tile's saved query read-only; a run by the timer stays out of history. */
     runTile: (sessionId: string, query: string, values: Record<string, string>, byTimer: boolean) => {
       const p = BoardSvc.RunTile(sessionId, query, values, byTimer);
@@ -664,11 +664,15 @@ export const api = {
       savedData(await SavedSvc.Save({ ...q, connection: q.connection ?? "" } as SavedQuery, oldPath, scopeSession)),
     import: async (fileName: string, text: string, folder: string) =>
       savedData(await SavedSvc.Import(fileName, text, folder, scopeSession)),
-    remove: (path: string) => SavedSvc.Delete(path),
-    newFolder: (folder: string) => SavedSvc.NewFolder(folder),
-    setFavorite: (path: string, on: boolean) => SavedSvc.SetFavorite(path, on),
+    remove: (path: string) => SavedSvc.Delete(scopeSession, path),
+    newFolder: (folder: string) => SavedSvc.NewFolder(scopeSession, folder),
+    setFavorite: (path: string, on: boolean) => SavedSvc.SetFavorite(scopeSession, path, on),
     recordRun: (path: string, state: string, rows: number, elapsedMs: number, connection: string) =>
-      SavedSvc.RecordRun(path, state, rows, elapsedMs, connection),
+      SavedSvc.RecordRun(scopeSession, path, state, rows, elapsedMs, connection),
+    /** Saved queries and boards from before each connection had its own folder, tied to none. */
+    unassigned: () => SavedSvc.Unassigned(),
+    /** Moves the saved queries and boards tied to no connection to this one. */
+    adopt: () => SavedSvc.Adopt(scopeSession),
   },
   ai: {
     get: async () => aiSettings(await AISvc.Get()),
@@ -698,9 +702,10 @@ export const api = {
     sampleMask: (sessionId: string, column: string, mode: MaskMode) => AskSvc.SampleMask(sessionId, column, mode),
   },
   history: {
-    /** Every recorded statement, newest first. */
-    list: async (): Promise<HistoryEntry[]> => (await HistorySvc.List()) ?? [],
-    clear: () => HistorySvc.Clear(),
+    /** The statements recorded on this window's connection, newest first. */
+    list: async (): Promise<HistoryEntry[]> => (await HistorySvc.List(scopeSession)) ?? [],
+    /** Deletes this connection's history, with the commits it kept for undo. */
+    clear: () => HistorySvc.Clear(scopeSession),
   },
 };
 

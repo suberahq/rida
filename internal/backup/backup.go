@@ -325,12 +325,23 @@ func safeName(s string) string {
 	return s
 }
 
-// DefaultDir is the folder backups of database go to, and how it is shown.
-func DefaultDir(database string) (dir, shown string, err error) {
+// Root is the folder that holds a folder of backups per connection, and
+// how it is shown.
+func Root() (dir, shown string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", "", err
 	}
-	name := safeName(database)
-	return filepath.Join(home, "rida", "backups", name), "~/rida/backups/" + name, nil
+	return filepath.Join(home, "rida", "backups"), "~/rida/backups", nil
+}
+
+// DefaultDir is the folder a connection's backups go to, by its folder
+// name, and how it is shown.
+func DefaultDir(folder string) (dir, shown string, err error) {
+	root, shown, err := Root()
+	if err != nil {
+		return "", "", err
+	}
+	name := safeName(folder)
+	return filepath.Join(root, name), shown + "/" + name, nil
 }

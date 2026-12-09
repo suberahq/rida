@@ -29,18 +29,20 @@ import (
 //
 //	SELECT … WHERE status = :status AND created_at < now() - :days * interval '1 day'
 //
-// The connection line ties the query to the connection it was written for,
-// by name; it is listed only there. Whether it is a favorite and how it
-// last ran are kept on this computer, not in the file.
+// Each connection has its own folder of saved queries, named after it:
+// ~/rida/queries/shop-prod/. A query is listed only on the connection whose
+// folder it is in; the connection line repeats the name for whoever reads
+// the file. Whether it is a favorite and how it last ran are kept on this
+// computer, not in the file.
 type SavedQuery struct {
-	// Path is the file, relative to the folder of saved queries, with "/"
-	// between parts: "support/unpaid-orders.sql".
+	// Path is the file, relative to the connection's folder of saved
+	// queries, with "/" between parts: "support/unpaid-orders.sql".
 	Path string `json:"path"`
 	// Folder is the directory Path is in; empty at the top.
 	Folder string `json:"folder"`
 	Name   string `json:"name"`
-	// Connection is the connection the query is for, by name; empty in a
-	// file written before queries were tied to one.
+	// Connection is the connection the query is for, by name: the one
+	// whose folder it is in.
 	Connection  string       `json:"connection"`
 	Description string       `json:"description"`
 	Tags        []string     `json:"tags"`
@@ -90,26 +92,73 @@ var (
 	ErrSavedLarge  = fmt.Errorf("the file is larger than %d KB", MaxSavedFile>>10)
 )
 
-// SavedQueries keeps saved queries as files under root, and favorites and
-// last runs in a JSON file beside the app's other settings.
+// SavedQueries keeps saved queries as files under root, a folder per
+// connection, and favorites and last runs in a JSON file beside the app's
+// other settings. Its methods work in one connection's folder: the one
+// For returns.
 type SavedQueries struct {
 	root  string
 	shown string
 	state string
-	mu    sync.Mutex
+	// sub is the connection's folder under root, and conn its name.
+	sub  string
+	conn string
+	mu   *sync.Mutex
 }
 
-// savedState is what is kept on this computer only, by query path.
+// savedState is what is kept on this computer only, by query path under
+// root: "shop-prod/support/unpaid-orders.sql".
 type savedState struct {
 	Favorites []string            `json:"favorites"`
 	Runs      map[string]SavedRun `json:"runs"`
+	// Layout is 2 once the queries are kept in a folder per connection.
+	Layout int `json:"layout,omitempty"`
 }
 
 // NewSavedQueries keeps queries under root, shown to the user as shown, and
 // their local state in stateDir.
 func NewSavedQueries(root, shown, stateDir string) *SavedQueries {
-	return &SavedQueries{root: root, shown: shown, state: filepath.Join(stateDir, "saved-queries.json")}
+	return &SavedQueries{root: root, shown: shown, state: filepath.Join(stateDir, "saved-queries.json"), mu: &sync.Mutex{}}
 }
+
+// For is the saved queries of the connection named, in its own folder. An
+// empty name is the folder of queries tied to no connection.
+func (s *SavedQueries) For(connection string) *SavedQueries {
+	v := *s
+	v.conn = strings.TrimSpace(connection)
+	v.sub = ConnectionFolder(v.conn)
+	return &v
+}
+
+// UnassignedFolder holds queries and boards tied to no connection, from
+// before each connection had its own folder.
+const UnassignedFolder = "_unassigned"
+
+var unsafeName = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
+
+// ConnectionFolder is the folder name for a connection's saved queries and
+// boards: its name, without what a file system refuses.
+func ConnectionFolder(name string) string {
+	f := strings.Trim(unsafeName.ReplaceAllString(strings.TrimSpace(name), "-"), " .-")
+	if f == "" || strings.EqualFold(f, UnassignedFolder) {
+		return UnassignedFolder
+	}
+	return f
+}
+
+// Dir is how to show the connection's folder.
+func (s *SavedQueries) Dir() string { return path.Join(s.shown, s.sub) }
+
+// dir is the connection's folder.
+func (s *SavedQueries) dir() string { return filepath.Join(s.root, s.sub) }
+
+// file is rel's file in the connection's folder.
+func (s *SavedQueries) file(rel string) string {
+	return filepath.Join(s.dir(), filepath.FromSlash(rel))
+}
+
+// key is what rel is kept under in the local state.
+func (s *SavedQueries) key(rel string) string { return path.Join(s.sub, rel) }
 
 // DefaultQueriesDir is ~/rida/queries, and how to show it.
 func DefaultQueriesDir() (dir, shown string, err error) {
@@ -124,19 +173,19 @@ func DefaultQueriesDir() (dir, shown string, err error) {
 func (s *SavedQueries) List() (SavedList, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := SavedList{Dir: s.shown, Queries: []SavedQuery{}, Folders: []string{}}
+	list := SavedList{Dir: s.Dir(), Queries: []SavedQuery{}, Folders: []string{}}
 	st, err := s.loadState()
 	if err != nil {
 		return list, err
 	}
-	err = filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(s.dir(), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && p == s.root {
+			if errors.Is(err, fs.ErrNotExist) && p == s.dir() {
 				return fs.SkipAll
 			}
 			return err
 		}
-		rel, _ := filepath.Rel(s.root, p)
+		rel, _ := filepath.Rel(s.dir(), p)
 		rel = filepath.ToSlash(rel)
 		if rel == "." {
 			return nil
@@ -181,7 +230,7 @@ func (s *SavedQueries) Get(rel string) (SavedQuery, error) {
 }
 
 func (s *SavedQueries) read(rel string, st savedState) (SavedQuery, error) {
-	p := filepath.Join(s.root, filepath.FromSlash(rel))
+	p := s.file(rel)
 	info, err := os.Stat(p)
 	if err != nil {
 		return SavedQuery{}, err
@@ -200,8 +249,8 @@ func (s *SavedQueries) read(rel string, st savedState) (SavedQuery, error) {
 		q.Name = strings.TrimSuffix(path.Base(rel), path.Ext(rel))
 	}
 	q.Changed = info.ModTime().UTC()
-	q.Favorite = slices.Contains(st.Favorites, rel)
-	if r, ok := st.Runs[rel]; ok {
+	q.Favorite = slices.Contains(st.Favorites, s.key(rel))
+	if r, ok := st.Runs[s.key(rel)]; ok {
 		q.LastRun = &r
 	}
 	return q, nil
@@ -216,15 +265,8 @@ func folderOf(rel string) string {
 
 var headerLine = regexp.MustCompile(`(?i)^--\s*(name|connection|description|tags|param):[ \t]?(.*)$`)
 
-// For reports whether q is listed on the connection named: the one its
-// file names, or for a file that names none, the one it last ran on here.
-// A query tied to neither is listed on every connection.
-func (q SavedQuery) For(connection string) bool {
-	c := q.Owner()
-	return c == "" || connection == "" || strings.EqualFold(c, connection)
-}
-
-// Owner is the connection q is listed on; empty for every connection.
+// Owner is the connection q was for before each connection had its own
+// folder: the one its file names, or the one it last ran on here.
 // A run records the connection as shown, "shop-prod · rida@db": the name
 // is before the dot.
 func (q SavedQuery) Owner() string {
@@ -382,7 +424,7 @@ func (s *SavedQueries) freePath(folder, base string) string {
 			name = stem + "-" + strconv.Itoa(n) + ext
 		}
 		rel := path.Join(folder, name)
-		if _, err := os.Lstat(filepath.Join(s.root, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(s.file(rel)); errors.Is(err, fs.ErrNotExist) {
 			return rel
 		}
 	}
@@ -400,6 +442,9 @@ func (s *SavedQueries) Save(q SavedQuery, oldPath string) (SavedQuery, error) {
 	if err != nil {
 		return SavedQuery{}, err
 	}
+	if s.conn != "" {
+		q.Connection = s.conn
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.loadState()
@@ -413,7 +458,7 @@ func (s *SavedQueries) Save(q SavedQuery, oldPath string) (SavedQuery, error) {
 		if oldPath, err = s.cleanPath(oldPath); err != nil {
 			return SavedQuery{}, err
 		}
-		if _, err := os.Stat(filepath.Join(s.root, filepath.FromSlash(oldPath))); err != nil {
+		if _, err := os.Stat(s.file(oldPath)); err != nil {
 			return SavedQuery{}, ErrSavedPath
 		}
 		rel = oldPath
@@ -425,10 +470,10 @@ func (s *SavedQueries) Save(q SavedQuery, oldPath string) (SavedQuery, error) {
 		return SavedQuery{}, err
 	}
 	if oldPath != "" && rel != oldPath {
-		if err := os.Remove(filepath.Join(s.root, filepath.FromSlash(oldPath))); err != nil {
+		if err := os.Remove(s.file(oldPath)); err != nil {
 			return SavedQuery{}, err
 		}
-		st.rename(oldPath, rel)
+		st.rename(s.key(oldPath), s.key(rel))
 		if err := s.saveState(st); err != nil {
 			return SavedQuery{}, err
 		}
@@ -439,7 +484,7 @@ func (s *SavedQueries) Save(q SavedQuery, oldPath string) (SavedQuery, error) {
 // write puts text in rel, through a temporary file so a crash leaves the old
 // file or the new one.
 func (s *SavedQueries) write(rel, text string) error {
-	p := filepath.Join(s.root, filepath.FromSlash(rel))
+	p := s.file(rel)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
@@ -463,7 +508,7 @@ func (s *SavedQueries) write(rel, text string) error {
 
 // Import adds a .sql file's text as a saved query in folder. Without a
 // "-- name:" line it is named after fileName.
-func (s *SavedQueries) Import(fileName, text, folder, connection string) (SavedQuery, error) {
+func (s *SavedQueries) Import(fileName, text, folder string) (SavedQuery, error) {
 	if len(text) > MaxSavedFile {
 		return SavedQuery{}, ErrSavedLarge
 	}
@@ -473,57 +518,93 @@ func (s *SavedQueries) Import(fileName, text, folder, connection string) (SavedQ
 		q.Name = strings.TrimSpace(strings.TrimSuffix(base, path.Ext(base)))
 	}
 	q.Folder = folder
-	if q.Connection == "" {
-		q.Connection = connection
-	}
 	return s.Save(q, "")
 }
 
-// RenameConnection ties the queries for the connection from to to
-// instead, in their files and in the runs kept here, and says how many
-// files changed.
+// RenameConnection moves the folder of the connection from to the name
+// to, naming it in each file, and moves what is kept here about them. It
+// says how many files moved.
 func (s *SavedQueries) RenameConnection(from, to string) (int, error) {
 	if from == "" || to == "" || from == to {
 		return 0, nil
 	}
-	list, err := s.List()
+	n, err := s.renameFolder(s.For(from), s.For(to))
+	if err != nil {
+		return n, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.loadState()
+	if err != nil {
+		return n, err
+	}
+	for k, r := range st.Runs {
+		if strings.EqualFold(r.Connection, from) || strings.HasPrefix(r.Connection, from+" · ") {
+			r.Connection = to + r.Connection[len(from):]
+			st.Runs[k] = r
+		}
+	}
+	return n, s.saveState(st)
+}
+
+// renameFolder moves the queries in src's folder to dst's, naming dst's
+// connection in each file, and says how many moved.
+func (s *SavedQueries) renameFolder(src, dst *SavedQueries) (int, error) {
+	list, err := src.List()
 	if err != nil {
 		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	st, err := s.loadState()
+	if err != nil {
+		return 0, err
+	}
 	n := 0
 	for _, q := range list.Queries {
-		if !strings.EqualFold(q.Connection, from) {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(q.Path)))
+		b, err := os.ReadFile(src.file(q.Path))
 		if err != nil {
 			return n, err
 		}
 		p := ParseSaved(string(b))
-		p.Connection = to
-		if err := s.write(q.Path, FormatSaved(p)); err != nil {
+		p.Connection = dst.conn
+		rel := q.Path
+		if src.sub != dst.sub {
+			rel = dst.freePath(q.Folder, path.Base(q.Path))
+		}
+		if err := dst.write(rel, FormatSaved(p)); err != nil {
 			return n, err
+		}
+		if src.sub != dst.sub {
+			if err := os.Remove(src.file(q.Path)); err != nil {
+				return n, err
+			}
+			st.rename(src.key(q.Path), dst.key(rel))
 		}
 		n++
 	}
-	st, err := s.loadState()
-	if err != nil {
-		return n, err
+	if src.sub != dst.sub {
+		// Folders with no query go along, so empty ones are kept.
+		for _, f := range list.Folders {
+			_ = os.MkdirAll(dst.file(f), 0o755)
+		}
+		removeEmptyDirs(src.dir())
 	}
-	changed := false
-	for k, r := range st.Runs {
-		if strings.EqualFold(r.Connection, from) {
-			r.Connection = to
-			st.Runs[k] = r
-			changed = true
+	return n, s.saveState(st)
+}
+
+// removeEmptyDirs removes dir and the folders under it that hold no file.
+func removeEmptyDirs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			removeEmptyDirs(filepath.Join(dir, e.Name()))
 		}
 	}
-	if changed {
-		return n, s.saveState(st)
-	}
-	return n, nil
+	_ = os.Remove(dir)
 }
 
 // Delete removes a saved query's file and what is kept about it here.
@@ -534,7 +615,7 @@ func (s *SavedQueries) Delete(rel string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.Remove(filepath.Join(s.root, filepath.FromSlash(rel))); err != nil {
+	if err := os.Remove(s.file(rel)); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return ErrSavedPath
 		}
@@ -544,7 +625,7 @@ func (s *SavedQueries) Delete(rel string) error {
 	if err != nil {
 		return err
 	}
-	st.rename(rel, "")
+	st.rename(s.key(rel), "")
 	return s.saveState(st)
 }
 
@@ -557,7 +638,7 @@ func (s *SavedQueries) NewFolder(folder string) (string, error) {
 	if folder == "" {
 		return "", ErrSavedFolder
 	}
-	return folder, os.MkdirAll(filepath.Join(s.root, filepath.FromSlash(folder)), 0o755)
+	return folder, os.MkdirAll(s.file(folder), 0o755)
 }
 
 // SetFavorite marks or unmarks a saved query as a favorite.
@@ -572,9 +653,10 @@ func (s *SavedQueries) SetFavorite(rel string, on bool) error {
 	if err != nil {
 		return err
 	}
-	st.Favorites = slices.DeleteFunc(st.Favorites, func(f string) bool { return f == rel })
+	key := s.key(rel)
+	st.Favorites = slices.DeleteFunc(st.Favorites, func(f string) bool { return f == key })
 	if on {
-		st.Favorites = append(st.Favorites, rel)
+		st.Favorites = append(st.Favorites, key)
 	}
 	return s.saveState(st)
 }
@@ -591,7 +673,7 @@ func (s *SavedQueries) RecordRun(rel string, r SavedRun) error {
 	if err != nil {
 		return err
 	}
-	st.Runs[rel] = r
+	st.Runs[s.key(rel)] = r
 	return s.saveState(st)
 }
 
@@ -643,4 +725,178 @@ func (s *SavedQueries) saveState(st savedState) error {
 		return err
 	}
 	return os.Rename(tmp, s.state)
+}
+
+// Migrate moves queries kept before each connection had its own folder
+// into the folder of the connection each is for: the one its file names,
+// or the one it last ran on here. A query for none goes to the
+// UnassignedFolder. It runs once; later calls do nothing. It returns the
+// connection each moved query was for, by its old path.
+func (s *SavedQueries) Migrate() (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owners := map[string]string{}
+	st, err := s.loadState()
+	if err != nil || st.Layout >= 2 {
+		return owners, err
+	}
+	stage := filepath.Join(s.root, ".rida-moving")
+	var files, folders []string
+	err = filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && p == s.root {
+				return fs.SkipAll
+			}
+			return err
+		}
+		rel, _ := filepath.Rel(s.root, p)
+		rel = filepath.ToSlash(rel)
+		switch {
+		case rel == ".":
+		case strings.HasPrefix(d.Name(), "."):
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+		case d.IsDir():
+			folders = append(folders, rel)
+		case d.Type().IsRegular() && strings.EqualFold(path.Ext(rel), ".sql"):
+			files = append(files, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return owners, err
+	}
+	// First every file goes under a hidden folder, by connection, so no
+	// file lands on one not moved yet; then each connection's folder
+	// takes its place.
+	for _, rel := range files {
+		q := SavedQuery{}
+		if b, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(rel))); err == nil && len(b) <= MaxSavedFile {
+			q = ParseSaved(string(b))
+		}
+		if r, ok := st.Runs[rel]; ok {
+			q.LastRun = &r
+		}
+		owner := q.Owner()
+		owners[rel] = owner
+		sub := ConnectionFolder(owner)
+		to := filepath.Join(stage, sub, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return owners, err
+		}
+		if err := os.Rename(filepath.Join(s.root, filepath.FromSlash(rel)), to); err != nil {
+			return owners, err
+		}
+	}
+	moved := map[string]string{}
+	subs, err := os.ReadDir(stage)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return owners, err
+	}
+	for _, sub := range subs {
+		v := *s
+		v.sub = sub.Name()
+		err := filepath.WalkDir(filepath.Join(stage, sub.Name()), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, _ := filepath.Rel(filepath.Join(stage, sub.Name()), p)
+			rel = filepath.ToSlash(rel)
+			dst := v.freePath(folderOf(rel), path.Base(rel))
+			if err := os.MkdirAll(filepath.Dir(v.file(dst)), 0o755); err != nil {
+				return err
+			}
+			if err := os.Rename(p, v.file(dst)); err != nil {
+				return err
+			}
+			moved[rel] = v.key(dst)
+			return nil
+		})
+		if err != nil {
+			return owners, err
+		}
+	}
+	_ = os.RemoveAll(stage)
+	// Folders the user made are kept where their queries went; those left
+	// empty go.
+	for i := len(folders) - 1; i >= 0; i-- {
+		_ = os.Remove(filepath.Join(s.root, filepath.FromSlash(folders[i])))
+	}
+	next := savedState{Runs: map[string]SavedRun{}, Layout: 2}
+	for _, f := range st.Favorites {
+		if k, ok := moved[f]; ok {
+			next.Favorites = append(next.Favorites, k)
+		}
+	}
+	for k, r := range st.Runs {
+		if to, ok := moved[k]; ok {
+			next.Runs[to] = r
+		}
+	}
+	return owners, s.saveState(next)
+}
+
+// Unassigned counts the queries tied to no connection.
+func (s *SavedQueries) Unassigned() int {
+	list, err := s.For("").List()
+	if err != nil {
+		return 0
+	}
+	return len(list.Queries)
+}
+
+// Adopt moves every query tied to no connection into the folder of the
+// connection named, and says how many moved.
+func (s *SavedQueries) Adopt(connection string) (int, error) {
+	if strings.TrimSpace(connection) == "" {
+		return 0, nil
+	}
+	return s.renameFolder(s.For(""), s.For(connection))
+}
+
+// MoveConnectionFolder moves the folder under root of the connection from
+// to that of the connection to, merging into one already there without
+// writing over a file: a taken name gets "-2" and on. Used for folders of
+// plain files, such as migration files.
+func MoveConnectionFolder(root, from, to string) error {
+	src, dst := filepath.Join(root, ConnectionFolder(from)), filepath.Join(root, ConnectionFolder(to))
+	if src == dst {
+		return nil
+	}
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, err := os.Stat(dst); errors.Is(err, fs.ErrNotExist) {
+		return os.Rename(src, dst)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		ext := filepath.Ext(e.Name())
+		stem := strings.TrimSuffix(e.Name(), ext)
+		to := filepath.Join(dst, e.Name())
+		for n := 2; ; n++ {
+			if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			to = filepath.Join(dst, stem+"-"+strconv.Itoa(n)+ext)
+		}
+		if err := os.Rename(filepath.Join(src, e.Name()), to); err != nil {
+			return err
+		}
+	}
+	return os.Remove(src)
+}
+
+// DefaultMigrationsDir is ~/rida/migrations, which holds a folder of
+// migration files per connection.
+func DefaultMigrationsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "rida", "migrations"), nil
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,7 +18,9 @@ import (
 )
 
 // Board is a dashboard: saved queries shown as tiles, kept as a plain YAML
-// file so a folder of them works with git, like saved queries:
+// file so a folder of them works with git, like saved queries. Each
+// connection has its own folder of boards, ~/rida/boards/shop-prod/, and
+// its tiles name saved queries in that connection's folder:
 //
 //	name: Shop overview
 //	connection: shop-prod
@@ -38,8 +41,8 @@ type Board struct {
 	// Path is the file name in the folder of boards: "shop-overview.yaml".
 	Path string `json:"path" yaml:"-"`
 	Name string `json:"name" yaml:"name"`
-	// Connection is the connection the board is for, by name; empty in a
-	// file written before boards were tied to one.
+	// Connection is the connection the board is for, by name: the one
+	// whose folder it is in.
 	Connection string `json:"connection" yaml:"connection,omitempty"`
 	// RefreshMinutes is how often the tiles run again while the board is
 	// shown; 0 is never.
@@ -128,15 +131,32 @@ type BoardInfo struct {
 	Error string `json:"error"`
 }
 
-// Boards is the folder of board files.
+// Boards is the folder of board files, a folder per connection. Its
+// methods work in one connection's folder: the one For returns.
 type Boards struct {
-	dir   string
+	root  string
 	shown string
-	mu    sync.Mutex
+	// sub is the connection's folder under root, and conn its name.
+	sub  string
+	conn string
+	mu   *sync.Mutex
 }
 
-// NewBoards keeps boards in dir, shown to people as shown ("~/rida/boards").
-func NewBoards(dir, shown string) *Boards { return &Boards{dir: dir, shown: shown} }
+// NewBoards keeps boards under root, shown to people as shown ("~/rida/boards").
+func NewBoards(root, shown string) *Boards {
+	return &Boards{root: root, shown: shown, mu: &sync.Mutex{}}
+}
+
+// For is the boards of the connection named, in its own folder. An empty
+// name is the folder of boards tied to no connection.
+func (b *Boards) For(connection string) *Boards {
+	v := *b
+	v.conn = strings.TrimSpace(connection)
+	v.sub = ConnectionFolder(v.conn)
+	return &v
+}
+
+func (b *Boards) dir() string { return filepath.Join(b.root, b.sub) }
 
 // DefaultBoardsDir is ~/rida/boards, and how to show it.
 func DefaultBoardsDir() (dir, shown string, err error) {
@@ -148,11 +168,11 @@ func DefaultBoardsDir() (dir, shown string, err error) {
 }
 
 // Shown is how to show the folder.
-func (b *Boards) Shown() string { return b.shown }
+func (b *Boards) Shown() string { return path.Join(b.shown, b.sub) }
 
 // List reads every board's name, by name. A missing folder has none.
 func (b *Boards) List() ([]BoardInfo, error) {
-	entries, err := os.ReadDir(b.dir)
+	entries, err := os.ReadDir(b.dir())
 	if errors.Is(err, fs.ErrNotExist) {
 		return []BoardInfo{}, nil
 	}
@@ -198,7 +218,7 @@ func (b *Boards) Load(rel string) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
-	f, err := os.Open(filepath.Join(b.dir, rel))
+	f, err := os.Open(filepath.Join(b.dir(), rel))
 	if err != nil {
 		return Board{}, err
 	}
@@ -328,6 +348,9 @@ func (b *Boards) Save(board Board) (Board, error) {
 	if err := board.Check(); err != nil {
 		return Board{}, err
 	}
+	if b.conn != "" {
+		board.Connection = b.conn
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	rel := board.Path
@@ -340,7 +363,7 @@ func (b *Boards) Save(board Board) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
-	if err := writeAtomic(filepath.Join(b.dir, rel), text); err != nil {
+	if err := writeAtomic(filepath.Join(b.dir(), rel), text); err != nil {
 		return Board{}, err
 	}
 	return b.Load(rel)
@@ -353,7 +376,7 @@ func (b *Boards) freeName(stem string) string {
 		if n > 1 {
 			name = stem + "-" + strconv.Itoa(n) + ".yaml"
 		}
-		if _, err := os.Lstat(filepath.Join(b.dir, name)); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(b.dir(), name)); errors.Is(err, fs.ErrNotExist) {
 			return name
 		}
 	}
@@ -394,32 +417,110 @@ func (b *Boards) RenameQuery(from, to string) (int, error) {
 	return n, nil
 }
 
-// RenameConnection ties the boards for the connection from to to instead,
-// and says how many changed.
+// RenameConnection moves the boards of the connection from to the
+// folder of to, naming it in each, and says how many moved.
 func (b *Boards) RenameConnection(from, to string) (int, error) {
 	if from == "" || to == "" || from == to {
 		return 0, nil
 	}
-	list, err := b.List()
+	return b.moveAll(b.For(from), b.For(to))
+}
+
+// moveAll moves the boards in src's folder to dst's, naming dst's
+// connection in each, and says how many moved. A board that cannot be
+// read moves as it is.
+func (b *Boards) moveAll(src, dst *Boards) (int, error) {
+	entries, err := os.ReadDir(src.dir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() || !isBoardFile(e.Name()) {
+			continue
+		}
+		name := e.Name()
+		if src.sub != dst.sub {
+			name = dst.freeName(strings.TrimSuffix(name, filepath.Ext(name)))
+		}
+		if board, err := src.Load(e.Name()); err == nil {
+			board.Path = name
+			if _, err := dst.Save(board); err != nil {
+				return n, err
+			}
+			if src.sub != dst.sub {
+				if err := os.Remove(filepath.Join(src.dir(), e.Name())); err != nil {
+					return n, err
+				}
+			}
+		} else if src.sub != dst.sub {
+			if err := os.MkdirAll(dst.dir(), 0o755); err != nil {
+				return n, err
+			}
+			if err := os.Rename(filepath.Join(src.dir(), e.Name()), filepath.Join(dst.dir(), name)); err != nil {
+				return n, err
+			}
+		}
+		n++
+	}
+	if src.sub != dst.sub {
+		_ = os.Remove(src.dir())
+	}
+	return n, nil
+}
+
+// Migrate moves boards kept before each connection had its own folder,
+// directly in the folder of boards, into the folder of the connection
+// each is for: the one it names, or else owner's answer. A board for none
+// goes to the UnassignedFolder. It says how many moved.
+func (b *Boards) Migrate(owner func(BoardInfo) string) (int, error) {
+	top := *b
+	top.sub = ""
+	list, err := top.List()
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, info := range list {
-		if info.Error != "" || !strings.EqualFold(info.Connection, from) {
-			continue
+		c := info.Connection
+		if c == "" && info.Error == "" && owner != nil {
+			c = owner(info)
 		}
-		board, err := b.Load(info.Path)
+		dst := b.For(c)
+		b.mu.Lock()
+		name := dst.freeName(strings.TrimSuffix(info.Path, filepath.Ext(info.Path)))
+		err := os.MkdirAll(dst.dir(), 0o755)
+		if err == nil {
+			err = os.Rename(filepath.Join(b.root, info.Path), filepath.Join(dst.dir(), name))
+		}
+		b.mu.Unlock()
 		if err != nil {
-			continue
-		}
-		board.Connection = to
-		if _, err := b.Save(board); err != nil {
-			return n, fmt.Errorf("%s: %w", info.Path, err)
+			return n, err
 		}
 		n++
 	}
 	return n, nil
+}
+
+// Unassigned counts the boards tied to no connection.
+func (b *Boards) Unassigned() int {
+	list, err := b.For("").List()
+	if err != nil {
+		return 0
+	}
+	return len(list)
+}
+
+// Adopt moves every board tied to no connection into the folder of the
+// connection named, and says how many moved.
+func (b *Boards) Adopt(connection string) (int, error) {
+	if strings.TrimSpace(connection) == "" {
+		return 0, nil
+	}
+	return b.moveAll(b.For(""), b.For(connection))
 }
 
 // Delete removes the board in rel.
@@ -430,7 +531,7 @@ func (b *Boards) Delete(rel string) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return os.Remove(filepath.Join(b.dir, rel))
+	return os.Remove(filepath.Join(b.dir(), rel))
 }
 
 // writeAtomic puts text in p through a temporary file, so a crash leaves

@@ -144,14 +144,14 @@ func (r *historyRecorder) recentSQL(sessionID string, n int) []string {
 	if !ok || r.h == nil {
 		return nil
 	}
-	all, err := r.h.All()
+	all, err := r.h.For(c.ID)
 	if err != nil {
 		return nil
 	}
 	var out []string
 	for i := len(all) - 1; i >= 0 && len(out) < n; i-- {
 		e := all[i]
-		if e.ConnectionID != c.ID || e.Browse || e.RunBy != "you" || slices.Contains(out, e.SQL) {
+		if e.Browse || e.RunBy != "you" || slices.Contains(out, e.SQL) {
 			continue
 		}
 		out = append(out, e.SQL)
@@ -202,27 +202,43 @@ func tagRows(tag string) int64 {
 	return n
 }
 
-// HistoryService serves the query history.
+// HistoryService serves the query history. Each connection has its own:
+// a statement from one may not run on another.
 type HistoryService struct {
 	h       *store.History
 	commits *store.Commits
+	// history knows each session's saved connection.
+	history *historyRecorder
 }
 
-// List returns the history, newest first.
-func (s *HistoryService) List() ([]store.HistoryEntry, error) {
-	all, err := s.h.All()
+// List returns the history of the session's connection, newest first.
+// A session not opened from a saved connection has none.
+func (s *HistoryService) List(sessionID string) ([]store.HistoryEntry, error) {
+	c, ok := s.history.connection(sessionID)
+	if !ok {
+		return []store.HistoryEntry{}, nil
+	}
+	all, err := s.h.For(c.ID)
 	slices.Reverse(all)
+	if all == nil {
+		all = []store.HistoryEntry{}
+	}
 	return all, err
 }
 
-// Clear deletes the whole history, with the commits kept for undo.
-func (s *HistoryService) Clear() error {
+// Clear deletes the history of the session's connection, with the commits
+// it kept for undo.
+func (s *HistoryService) Clear(sessionID string) error {
+	c, ok := s.history.connection(sessionID)
+	if !ok {
+		return nil
+	}
 	if s.commits != nil {
-		if err := s.commits.Clear(); err != nil {
+		if err := s.commits.Clear(c.ID); err != nil {
 			return err
 		}
 	}
-	return s.h.Clear()
+	return s.h.Clear(c.ID)
 }
 
 // newHistoryID names an entry that has no query ID of its own.

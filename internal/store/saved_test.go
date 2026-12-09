@@ -57,11 +57,11 @@ SELECT * FROM orders WHERE status = :status
 
 func TestSavedQueries(t *testing.T) {
 	dir := t.TempDir()
-	root := filepath.Join(dir, "queries")
-	s := NewSavedQueries(root, "~/q", filepath.Join(dir, "state"))
+	root := filepath.Join(dir, "queries", "shop")
+	s := NewSavedQueries(filepath.Join(dir, "queries"), "~/q", filepath.Join(dir, "state")).For("shop")
 
 	list, err := s.List()
-	if err != nil || len(list.Queries) != 0 || list.Dir != "~/q" {
+	if err != nil || len(list.Queries) != 0 || list.Dir != "~/q/shop" {
 		t.Fatalf("empty: %+v %v", list, err)
 	}
 	if _, err := s.Save(SavedQuery{Name: " "}, ""); !errors.Is(err, ErrSavedName) {
@@ -110,7 +110,7 @@ func TestSavedQueries(t *testing.T) {
 	if _, err := s.NewFolder("scratch"); err != nil {
 		t.Fatal(err)
 	}
-	imp, err := s.Import("/somewhere/Top customers.sql", "SELECT 4\n", "", "")
+	imp, err := s.Import("/somewhere/Top customers.sql", "SELECT 4\n", "")
 	if err != nil || imp.Path != "top-customers.sql" || imp.Name != "Top customers" {
 		t.Errorf("import %+v %v", imp, err)
 	}
@@ -158,10 +158,117 @@ func TestSavedConnectionLine(t *testing.T) {
 	if text := FormatSaved(q); !strings.HasPrefix(text, "-- name: Orders\n-- connection: shop-prod\n") {
 		t.Errorf("%q", text)
 	}
-	if !q.For("Shop-Prod") || q.For("school") || !q.For("") {
-		t.Error("For")
+}
+
+func TestConnectionFolder(t *testing.T) {
+	for in, want := range map[string]string{
+		"shop-prod":        "shop-prod",
+		" Shop prod ":      "Shop prod",
+		"a/b:c":            "a-b-c",
+		"..":               UnassignedFolder,
+		"":                 UnassignedFolder,
+		".hidden":          "hidden",
+		"_unassigned":      UnassignedFolder,
+		"shop (read-only)": "shop (read-only)",
+	} {
+		if got := ConnectionFolder(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
-	if !(SavedQuery{}).For("x") {
-		t.Error("a query tied to nothing is for every connection")
+}
+
+// Queries kept before each connection had its own folder move to the
+// folder of the connection each was for, with their favorites and runs.
+func TestSavedMigrate(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "queries")
+	write := func(rel, text string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("support/orders.sql", "-- name: Orders\n-- connection: shop-prod\n\nSELECT 1\n")
+	write("lessons.sql", "-- name: Lessons\n\nSELECT 2\n")
+	write("anywhere.sql", "-- name: Anywhere\n\nSELECT 3\n")
+	// A folder named like a connection holds a query for another one.
+	write("shop-prod/x.sql", "-- name: X\n-- connection: school\n\nSELECT 4\n")
+	os.MkdirAll(filepath.Join(root, "empty"), 0o755)
+	write(".git/HEAD.sql", "x")
+
+	s := NewSavedQueries(root, "~/q", dir)
+	st := savedState{Favorites: []string{"support/orders.sql"}, Runs: map[string]SavedRun{
+		"lessons.sql":        {State: "done", Connection: "school · rida@db"},
+		"support/orders.sql": {State: "done", Rows: 7},
+	}}
+	if err := s.saveState(st); err != nil {
+		t.Fatal(err)
+	}
+	owners, err := s.Migrate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owners["lessons.sql"] != "school" || owners["support/orders.sql"] != "shop-prod" || owners["anywhere.sql"] != "" {
+		t.Errorf("owners %v", owners)
+	}
+	paths := func(conn string) []string {
+		l, err := s.For(conn).List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, q := range l.Queries {
+			out = append(out, q.Path)
+		}
+		return out
+	}
+	if got := paths("shop-prod"); !reflect.DeepEqual(got, []string{"support/orders.sql"}) {
+		t.Errorf("shop-prod %v", got)
+	}
+	if got := paths("school"); !reflect.DeepEqual(got, []string{"lessons.sql", "shop-prod/x.sql"}) {
+		t.Errorf("school %v", got)
+	}
+	if got := paths(""); !reflect.DeepEqual(got, []string{"anywhere.sql"}) || s.Unassigned() != 1 {
+		t.Errorf("unassigned %v", got)
+	}
+	q, _ := s.For("shop-prod").Get("support/orders.sql")
+	if !q.Favorite || q.LastRun == nil || q.LastRun.Rows != 7 {
+		t.Errorf("state lost %+v", q)
+	}
+	if _, err := os.Stat(filepath.Join(root, "empty")); !os.IsNotExist(err) {
+		t.Errorf("empty folder left: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git", "HEAD.sql")); err != nil {
+		t.Errorf("hidden folder touched: %v", err)
+	}
+	// Once only: a query put at the top later stays there.
+	write("later.sql", "SELECT 5\n")
+	if owners, err := s.Migrate(); err != nil || len(owners) != 0 {
+		t.Errorf("again %v %v", owners, err)
+	}
+
+	// The unassigned query moves to the connection that adopts it.
+	if n, err := s.Adopt("school"); err != nil || n != 1 {
+		t.Fatalf("adopt %d %v", n, err)
+	}
+	if got := paths("school"); len(got) != 3 || s.Unassigned() != 0 {
+		t.Errorf("after adopt %v", got)
+	}
+	a, _ := s.For("school").Get("anywhere.sql")
+	if a.Connection != "school" {
+		t.Errorf("adopted %+v", a)
+	}
+
+	// Renaming the connection moves its folder, with its state.
+	if n, err := s.RenameConnection("shop-prod", "shop"); err != nil || n != 1 {
+		t.Fatalf("rename %d %v", n, err)
+	}
+	r, err := s.For("shop").Get("support/orders.sql")
+	if err != nil || r.Connection != "shop" || !r.Favorite || r.LastRun == nil {
+		t.Errorf("renamed %+v %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "shop-prod")); !os.IsNotExist(err) {
+		t.Errorf("old folder left: %v", err)
 	}
 }

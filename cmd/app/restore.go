@@ -17,6 +17,7 @@ import (
 
 	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/store"
 )
 
 // EventRestoreProgress carries a running restore's progress.
@@ -137,7 +138,7 @@ func (s *RestoreService) Prepare(ctx context.Context, sessionID string) (Restore
 		return prep, err
 	}
 	prep.Server, prep.Database = f.server, f.database
-	if prep.Dir, prep.DirShown, err = backup.DefaultDir(f.database); err != nil {
+	if prep.Dir, prep.DirShown, err = backup.DefaultDir(store.ConnectionFolder(connectionName(s.history, sessionID))); err != nil {
 		return prep, err
 	}
 	if list, err := backup.List(prep.Dir); err == nil {

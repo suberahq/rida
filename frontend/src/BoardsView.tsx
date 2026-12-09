@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { UnassignedNotice } from "./Unassigned";
 import {
   api,
   TileShow,
@@ -352,6 +353,7 @@ export function BoardsView({ active, sessionId, connection, saved, onOpen, onAsk
           </>
         )}
       </header>
+      {active && <UnassignedNotice connection={connection} onMoved={() => reloadList()} onToast={onToast} />}
 
       {error && (
         <div className="alert boards-alert" role="alert">

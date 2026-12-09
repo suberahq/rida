@@ -36,8 +36,8 @@ func TestHistoryRecorder(t *testing.T) {
 	// A session not opened from a saved connection, like the benchmark's.
 	r.record(core.QueryEnd{SessionID: "bench", SQL: "SELECT 2", Started: at, Progress: core.Progress{QueryID: "q4", State: core.StateDone}})
 
-	svc := &HistoryService{h: h}
-	all, err := svc.List()
+	svc := &HistoryService{h: h, history: r}
+	all, err := svc.List("s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +56,10 @@ func TestHistoryRecorder(t *testing.T) {
 		t.Errorf("failed entry = %+v", bad)
 	}
 
-	if err := svc.Clear(); err != nil {
+	if err := svc.Clear("s1"); err != nil {
 		t.Fatal(err)
 	}
-	if all, _ := svc.List(); len(all) != 0 {
+	if all, _ := svc.List("s1"); len(all) != 0 {
 		t.Errorf("after Clear: %d entries", len(all))
 	}
 }
@@ -166,11 +166,11 @@ func TestHistoryEndToEnd(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 	}
 
-	all, _ := (&HistoryService{h: h}).List()
+	all, _ := (&HistoryService{h: h, history: r}).List(sid)
 	if len(all) != 5 || all[0].SQL != "ALTER ROLE no_such_role PASSWORD '••••'" {
 		t.Errorf("history has %d entries, newest %q", len(all), all[0].SQL)
 	}
-	b, _ := os.ReadFile(dir + "/history.jsonl")
+	b, _ := os.ReadFile(dir + "/history/" + res.ConnectionID + ".jsonl")
 	if len(b) == 0 || strings.Contains(string(b), "hunter2") {
 		t.Error("history file is empty or holds the password")
 	}

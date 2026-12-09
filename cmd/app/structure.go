@@ -16,11 +16,6 @@ import (
 	"github.com/suberahq/rida/internal/store"
 )
 
-// ErrProductionStructure is returned when a structure change would run on
-// a production connection. Rida has no guarded review yet, so it shows the
-// change to copy or save instead.
-var ErrProductionStructure = errors.New("structure changes do not run on production from Rida yet; copy the SQL or save it as a migration file")
-
 // Structure describes a table for the structure editor.
 func (s *QueryService) Structure(ctx context.Context, sessionID string, o driver.Object) (driver.TableStructure, error) {
 	return s.mgr.Structure(ctx, sessionID, o)
@@ -32,15 +27,16 @@ func (s *QueryService) PlanStructure(ctx context.Context, sessionID string, o dr
 	return s.mgr.PlanStructure(ctx, sessionID, o, changes)
 }
 
-// ApplyStructure makes column changes in one transaction. It refuses on a
-// production connection, and on a session not opened from a saved
-// connection, whose environment is not known.
+// ApplyStructure makes column changes in one transaction, on any
+// connection, as a query would run; the editor asks once more on
+// production. What ran is kept in history.
 func (s *QueryService) ApplyStructure(ctx context.Context, sessionID string, o driver.Object, changes []driver.ColumnChange) (driver.StructurePlan, error) {
-	c, ok := s.history.connection(sessionID)
-	if !ok || c.Environment == store.EnvProduction {
-		return driver.StructurePlan{}, ErrProductionStructure
+	started := time.Now()
+	plan, err := s.mgr.ApplyStructure(ctx, sessionID, o, changes)
+	if len(plan.Statements) > 0 {
+		s.history.recordRun(sessionID, "Structure", strings.Join(plan.Statements, "\n\n"), started, 0, err)
 	}
-	return s.mgr.ApplyStructure(ctx, sessionID, o, changes)
+	return plan, err
 }
 
 var unsafeFileChars = regexp.MustCompile(`[^a-z0-9_]+`)
@@ -68,14 +64,22 @@ func migrationText(table, summary string, statements []string, now time.Time) st
 }
 
 // SaveMigration asks where to save a structure change as an .sql file and
-// writes it there. It returns the path, or "" when the dialog was
-// cancelled.
-func (s *QueryService) SaveMigration(table, summary string, statements []string) (string, error) {
+// writes it there. The dialog opens in the connection's folder of
+// migration files, ~/rida/migrations/shop-prod. It returns the path, or ""
+// when the dialog was cancelled.
+func (s *QueryService) SaveMigration(sessionID, table, summary string, statements []string) (string, error) {
 	if len(statements) == 0 {
 		return "", driver.ErrNoChanges
 	}
 	now := time.Now()
-	return saveText(migrationFile(table, now), "SQL", migrationText(table, summary, statements, now))
+	dir, _ := os.UserHomeDir()
+	if root, err := store.DefaultMigrationsDir(); err == nil {
+		d := filepath.Join(root, store.ConnectionFolder(connectionName(s.history, sessionID)))
+		if os.MkdirAll(d, 0o755) == nil {
+			dir = d
+		}
+	}
+	return saveTextIn(dir, migrationFile(table, now), "SQL", migrationText(table, summary, statements, now))
 }
 
 // SaveDiagram asks where to save a schema diagram and writes the SVG there.
@@ -95,8 +99,13 @@ func (s *QueryService) SaveDiagram(schema, svg string) (string, error) {
 // folder, and writes it there. The name's extension is added when the
 // chosen path has none. It returns "" when the dialog was cancelled.
 func saveText(name, kind, text string) (string, error) {
-	ext := filepath.Ext(name)
 	dir, _ := os.UserHomeDir()
+	return saveTextIn(dir, name, kind, text)
+}
+
+// saveTextIn is saveText with the dialog opening in dir.
+func saveTextIn(dir, name, kind, text string) (string, error) {
+	ext := filepath.Ext(name)
 	path, err := application.Get().Dialog.SaveFile().
 		SetFilename(name).
 		SetDirectory(dir).

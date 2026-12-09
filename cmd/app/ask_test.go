@@ -237,7 +237,7 @@ func TestAskEndToEnd(t *testing.T) {
 	if err != nil || *rows[0][0] != "2" {
 		t.Errorf("rows after: %v %v", rows, err)
 	}
-	all, _ := h.All()
+	all, _ := h.For("c1")
 	if len(all) == 0 || all[len(all)-1].RunBy != "Ask Rida" {
 		t.Errorf("history %+v", all)
 	}
@@ -315,11 +315,13 @@ func TestAskSavedQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.track(sess.ID, store.Connection{Name: "compose"})
 	queries := filepath.Join(dir, "queries")
-	_ = os.MkdirAll(queries, 0o755)
-	_ = os.WriteFile(filepath.Join(queries, "series.sql"), []byte("-- name: Series\n-- param: n int = 3\nSELECT g FROM generate_series(1, :n) g"), 0o644)
-	saved := store.NewSavedQueries(queries, "~/rida/queries", dir)
-	boards := store.NewBoards(filepath.Join(dir, "boards"), "~/rida/boards")
+	_ = os.MkdirAll(filepath.Join(queries, "compose"), 0o755)
+	_ = os.WriteFile(filepath.Join(queries, "compose", "series.sql"), []byte("-- name: Series\n-- param: n int = 3\nSELECT g FROM generate_series(1, :n) g"), 0o644)
+	allSaved := store.NewSavedQueries(queries, "~/rida/queries", dir)
+	allBoards := store.NewBoards(filepath.Join(dir, "boards"), "~/rida/boards")
+	saved, boards := allSaved.For("compose"), allBoards.For("compose")
 
 	aiFile, _ := store.NewAIFile(dir)
 	_ = aiFile.Save(store.AISettings{
@@ -337,7 +339,7 @@ func TestAskSavedQueries(t *testing.T) {
 	aiSvc.newClient = func(ai.Config) (ai.Client, error) { return model, nil }
 	states := make(chan ChatState, 64)
 	ask := newAskService(mgr, aiSvc, r, func(c ChatState) { states <- c }, logger)
-	ask.saved, ask.boards = saved, boards
+	ask.saved, ask.boards = allSaved, allBoards
 
 	chat, err := ask.Start(sess.ID)
 	if err != nil {
@@ -405,9 +407,9 @@ func TestAskSavedQueries(t *testing.T) {
 	if _, err := boards.Save(store.Board{Name: "B", Tiles: []store.BoardTile{{Query: q.Path}, {Query: "series.sql"}}}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &SavedService{s: saved, boards: boards}
+	svc := &SavedService{s: allSaved, boards: allBoards, history: r}
 	q.Folder = "kept"
-	moved, err := svc.Save(q, q.Path, "")
+	moved, err := svc.Save(q, q.Path, sess.ID)
 	if err != nil || moved.Path != "kept/recent-series.sql" {
 		t.Fatalf("moved %+v %v", moved, err)
 	}

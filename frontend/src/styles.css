@@ -1487,9 +1487,6 @@ textarea {
 .history-table .col-by {
   width: 64px;
 }
-.history-table .col-conn {
-  width: 112px;
-}
 .history-table .col-rows {
   width: 88px;
 }
@@ -7023,5 +7020,25 @@ html.resizing-row * {
   display: none;
 }
 .restore-view .backup-foot > .btn {
+  flex: none;
+}
+
+/* Saved queries and boards tied to no connection, offered to this one. */
+.unassigned-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-tint);
+  color: var(--text);
+  line-height: 1.45;
+}
+.unassigned-note > span {
+  flex: 1;
+}
+.unassigned-note .btn {
   flex: none;
 }

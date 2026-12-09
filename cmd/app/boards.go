@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strings"
 	"time"
 
@@ -35,29 +34,21 @@ type BoardList struct {
 	Boards []store.BoardInfo `json:"boards"`
 }
 
-// List returns the boards for the session's connection, by name. A board
-// from before boards were tied to a connection goes with its tiles'
-// queries when they agree on one.
-func (s *BoardService) List(sessionID string) (BoardList, error) {
-	list, err := s.boards.List()
-	connection := connectionName(s.history, sessionID)
-	if connection != "" && err == nil {
-		owner := map[string]string{}
-		if saved, err := s.saved.List(); err == nil {
-			for _, q := range saved.Queries {
-				owner[q.Path] = q.Owner()
-			}
-		}
-		list = slices.DeleteFunc(list, func(b store.BoardInfo) bool {
-			c := boardOwner(b, owner)
-			return c != "" && !strings.EqualFold(c, connection)
-		})
-	}
-	return BoardList{Dir: s.boards.Shown(), Boards: list}, err
+// boards is the folder of boards of the session's connection.
+func (s *BoardService) boardsFor(sessionID string) *store.Boards {
+	return s.boards.For(connectionName(s.history, sessionID))
 }
 
-// boardOwner is the connection a board is for: the one it names, or the
-// one all its tiles' queries are for; empty when it could be any.
+// List returns the boards of the session's connection, by name.
+func (s *BoardService) List(sessionID string) (BoardList, error) {
+	b := s.boardsFor(sessionID)
+	list, err := b.List()
+	return BoardList{Dir: b.Shown(), Boards: list}, err
+}
+
+// boardOwner is the connection a board from before each connection had
+// its own folder is for: the one it names, or the one all its tiles'
+// queries were for; empty when it could be any.
 func boardOwner(b store.BoardInfo, owner map[string]string) string {
 	if b.Connection != "" || b.Error != "" {
 		return b.Connection
@@ -75,20 +66,21 @@ func boardOwner(b store.BoardInfo, owner map[string]string) string {
 	return c
 }
 
-// Get reads a board.
-func (s *BoardService) Get(path string) (store.Board, error) { return s.boards.Load(path) }
+// Get reads a board of the session's connection.
+func (s *BoardService) Get(sessionID, path string) (store.Board, error) {
+	return s.boardsFor(sessionID).Load(path)
+}
 
-// Save writes a board, as a new file when its Path is empty. A board not
-// yet tied to a connection is tied to the session's.
+// Save writes a board in the folder of the session's connection, as a new
+// file when its Path is empty.
 func (s *BoardService) Save(board store.Board, sessionID string) (store.Board, error) {
-	if board.Connection == "" {
-		board.Connection = connectionName(s.history, sessionID)
-	}
-	return s.boards.Save(board)
+	return s.boardsFor(sessionID).Save(board)
 }
 
 // Delete removes a board's file. Its saved queries stay.
-func (s *BoardService) Delete(path string) error { return s.boards.Delete(path) }
+func (s *BoardService) Delete(sessionID, path string) error {
+	return s.boardsFor(sessionID).Delete(path)
+}
 
 // TileParam is a parameter a tile's saved query takes.
 type TileParam struct {
@@ -117,11 +109,11 @@ type TileResult struct {
 
 // Params lists the parameters of the saved queries on a board, each name
 // once, as the first query that takes it describes it.
-func (s *BoardService) Params(queries []string) []TileParam {
+func (s *BoardService) Params(sessionID string, paths []string) []TileParam {
 	out := []TileParam{}
 	seen := map[string]bool{}
-	for _, path := range queries {
-		q, err := s.saved.Get(path)
+	for _, path := range paths {
+		q, err := queryFor(s.saved, s.history, sessionID, path)
 		if err != nil {
 			continue
 		}

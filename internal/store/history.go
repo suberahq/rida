@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -44,26 +45,92 @@ type HistoryEntry struct {
 // is cut, with "…" at the end.
 const MaxHistorySQL = 20_000
 
-// History keeps the latest statements in a JSON-lines file, oldest first,
-// appending one line per statement. Past max entries, the file is rewritten
-// with the newest max.
+// History keeps each connection's latest statements in a JSON-lines file
+// of its own, history/<connection id>.jsonl, oldest first, appending one
+// line per statement. Past max entries, a file is rewritten with the newest
+// max. A statement from one connection may not run on another, so they
+// are never listed together.
 type History struct {
+	dir  string
+	max  int
+	mu   sync.Mutex
+	logs map[string]*historyLog
+}
+
+// historyLog is one connection's history.
+type historyLog struct {
 	path    string
 	max     int
-	mu      sync.Mutex
 	entries []HistoryEntry
 	loaded  bool
 }
 
-// NewHistory keeps up to max entries in dir.
-func NewHistory(dir string, max int) (*History, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+// noConnection is the file of entries without a saved connection.
+const noConnection = "_none"
+
+var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// idFile is the name a connection's ID is kept under.
+func idFile(connectionID string) string {
+	if !safeID.MatchString(connectionID) {
+		return noConnection
 	}
-	return &History{path: filepath.Join(dir, "history.jsonl"), max: max}, nil
+	return connectionID
 }
 
-// Add appends an entry.
+// NewHistory keeps up to max entries per connection under dir/history.
+// A history kept in one file, from before each connection had its own, is
+// split by connection.
+func NewHistory(dir string, max int) (*History, error) {
+	h := &History{dir: filepath.Join(dir, "history"), max: max, logs: map[string]*historyLog{}}
+	if err := os.MkdirAll(h.dir, 0o700); err != nil {
+		return nil, err
+	}
+	return h, h.split(filepath.Join(dir, "history.jsonl"))
+}
+
+// split moves the entries of a history kept in one file into each
+// connection's file, then removes it.
+func (h *History) split(legacy string) error {
+	old := &historyLog{path: legacy, max: 1 << 30}
+	if _, err := os.Stat(legacy); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := old.load(); err != nil {
+		return err
+	}
+	by := map[string][]HistoryEntry{}
+	for _, e := range old.entries {
+		k := idFile(e.ConnectionID)
+		by[k] = append(by[k], e)
+	}
+	for k, entries := range by {
+		l := h.log(k)
+		if err := l.load(); err != nil {
+			return err
+		}
+		l.entries = append(entries, l.entries...)
+		if len(l.entries) > l.max {
+			l.entries = l.entries[len(l.entries)-l.max:]
+		}
+		if err := l.rewrite(); err != nil {
+			return err
+		}
+	}
+	return os.Remove(legacy)
+}
+
+// log is the history of the connection kept under key.
+func (h *History) log(key string) *historyLog {
+	l, ok := h.logs[key]
+	if !ok {
+		l = &historyLog{path: filepath.Join(h.dir, key+".jsonl"), max: h.max}
+		h.logs[key] = l
+	}
+	return l
+}
+
+// Add appends an entry to its connection's history.
 func (h *History) Add(e HistoryEntry) error {
 	if len(e.SQL) > MaxHistorySQL {
 		cut := MaxHistorySQL
@@ -74,20 +141,24 @@ func (h *History) Add(e HistoryEntry) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if err := h.load(); err != nil {
+	return h.log(idFile(e.ConnectionID)).add(e)
+}
+
+func (l *historyLog) add(e HistoryEntry) error {
+	if err := l.load(); err != nil {
 		return err
 	}
-	h.entries = append(h.entries, e)
+	l.entries = append(l.entries, e)
 	// Rewrite once a fifth over the limit, so most adds only append.
-	if len(h.entries) > h.max+h.max/5 {
-		h.entries = append([]HistoryEntry(nil), h.entries[len(h.entries)-h.max:]...)
-		return h.rewrite()
+	if len(l.entries) > l.max+l.max/5 {
+		l.entries = append([]HistoryEntry(nil), l.entries[len(l.entries)-l.max:]...)
+		return l.rewrite()
 	}
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(h.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -98,34 +169,36 @@ func (h *History) Add(e HistoryEntry) error {
 	return f.Close()
 }
 
-// All returns every entry, oldest first.
-func (h *History) All() ([]HistoryEntry, error) {
+// For returns the connection's entries, oldest first.
+func (h *History) For(connectionID string) ([]HistoryEntry, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if err := h.load(); err != nil {
+	l := h.log(idFile(connectionID))
+	if err := l.load(); err != nil {
 		return nil, err
 	}
-	return append([]HistoryEntry(nil), h.entries...), nil
+	return append([]HistoryEntry(nil), l.entries...), nil
 }
 
-// Clear deletes every entry.
-func (h *History) Clear() error {
+// Clear deletes the connection's entries.
+func (h *History) Clear(connectionID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.entries, h.loaded = nil, true
-	if err := os.Remove(h.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	l := h.log(idFile(connectionID))
+	l.entries, l.loaded = nil, true
+	if err := os.Remove(l.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-func (h *History) load() error {
-	if h.loaded {
+func (l *historyLog) load() error {
+	if l.loaded {
 		return nil
 	}
-	b, err := os.ReadFile(h.path)
+	b, err := os.ReadFile(l.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		h.loaded = true
+		l.loaded = true
 		return nil
 	}
 	if err != nil {
@@ -137,30 +210,30 @@ func (h *History) load() error {
 		var e HistoryEntry
 		// A line cut short by a crash is skipped, not fatal.
 		if json.Unmarshal(sc.Bytes(), &e) == nil {
-			h.entries = append(h.entries, e)
+			l.entries = append(l.entries, e)
 		}
 	}
-	if len(h.entries) > h.max {
-		h.entries = h.entries[len(h.entries)-h.max:]
+	if len(l.entries) > l.max {
+		l.entries = l.entries[len(l.entries)-l.max:]
 	}
-	h.loaded = true
+	l.loaded = true
 	return nil
 }
 
 // rewrite replaces the file with the entries, atomically.
-func (h *History) rewrite() error {
+func (l *historyLog) rewrite() error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
-	for _, e := range h.entries {
+	for _, e := range l.entries {
 		if err := enc.Encode(e); err != nil {
 			return err
 		}
 	}
-	tmp := h.path + ".tmp"
+	tmp := l.path + ".tmp"
 	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, h.path)
+	return os.Rename(tmp, l.path)
 }
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }

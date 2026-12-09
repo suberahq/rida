@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -139,13 +138,14 @@ func (s *QueryService) undoPlan(ctx context.Context, sessionID, commitID string)
 	if s.history == nil || s.history.commits == nil {
 		return store.Commit{}, nil, nil, store.ErrNoCommit
 	}
-	m, err := s.history.commits.Get(commitID)
+	c, ok := s.history.connection(sessionID)
+	if !ok {
+		return store.Commit{}, nil, nil, errors.New("this connection is not saved, so it keeps no commits to undo")
+	}
+	// Each connection keeps its own commits: one made elsewhere is not found.
+	m, err := s.history.commits.Get(c.ID, commitID)
 	if err != nil {
 		return m, nil, nil, err
-	}
-	c, ok := s.history.connection(sessionID)
-	if !ok || c.ID != m.ConnectionID {
-		return m, nil, nil, fmt.Errorf("this commit was made on %s; connect to it to undo the commit", m.Connection)
 	}
 	keys := make([]map[string]string, len(m.Changes))
 	for i, ch := range m.Changes {
@@ -292,8 +292,8 @@ func (s *QueryService) RowHistory(sessionID string, o driver.Object, key map[str
 		return out, nil
 	}
 	want := rowKey(key)
-	err := s.history.commits.Each(func(m store.Commit) bool {
-		if m.ConnectionID != c.ID || m.Object.Schema != o.Schema || m.Object.Name != o.Name {
+	err := s.history.commits.Each(c.ID, func(m store.Commit) bool {
+		if m.Object.Schema != o.Schema || m.Object.Name != o.Name {
 			return true
 		}
 		for i := len(m.Changes) - 1; i >= 0; i-- {

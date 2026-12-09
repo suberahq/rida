@@ -20,7 +20,6 @@ export interface HistoryFilter {
   /** Empty sets mean any. */
   runBy: Set<string>;
   results: Set<string>;
-  connections: Set<string>;
   writesOnly: boolean;
   search: string;
   /** Only runs of this statement, as sqlKey gives it. */
@@ -31,7 +30,6 @@ export const emptyFilter = (when: When = "today"): HistoryFilter => ({
   when,
   runBy: new Set(),
   results: new Set(),
-  connections: new Set(),
   writesOnly: false,
   search: "",
   same: null,
@@ -61,21 +59,15 @@ export interface Facets {
   runBy: Map<string, number>;
   results: Map<string, number>;
   writes: number;
-  /** Connection ID → name, as last recorded, and count. */
-  connections: Map<string, { name: string; count: number }>;
 }
 
 /** Counts within the time range, as the design's sidebar shows them. */
 export function facets(entries: HistoryEntry[]): Facets {
-  const f: Facets = { runBy: new Map(), results: new Map(), writes: 0, connections: new Map() };
+  const f: Facets = { runBy: new Map(), results: new Map(), writes: 0 };
   for (const e of entries) {
     f.runBy.set(e.runBy, (f.runBy.get(e.runBy) ?? 0) + 1);
     f.results.set(e.state, (f.results.get(e.state) ?? 0) + 1);
     if (e.write) f.writes++;
-    const c = f.connections.get(e.connectionId);
-    // Entries come newest first, so the first name seen is the latest.
-    if (c) c.count++;
-    else f.connections.set(e.connectionId, { name: e.connection, count: 1 });
   }
   return f;
 }
@@ -87,13 +79,9 @@ export function applyFilter(entries: HistoryEntry[], f: HistoryFilter): HistoryE
     (e) =>
       (f.runBy.size === 0 || f.runBy.has(e.runBy)) &&
       (f.results.size === 0 || f.results.has(e.state)) &&
-      (f.connections.size === 0 || f.connections.has(e.connectionId)) &&
       (!f.writesOnly || e.write) &&
       (f.same === null || sqlKey(e.sql) === f.same) &&
-      (q === "" ||
-        e.sql.toLowerCase().includes(q) ||
-        e.connection.toLowerCase().includes(q) ||
-        e.error.toLowerCase().includes(q)),
+      (q === "" || e.sql.toLowerCase().includes(q) || e.error.toLowerCase().includes(q)),
   );
 }
 
@@ -102,7 +90,8 @@ export function runsBefore(all: HistoryEntry[], e: HistoryEntry): number {
   const key = sqlKey(e.sql);
   const at = Date.parse(e.at);
   let n = 0;
-  for (const x of all) if (x.id !== e.id && x.connectionId === e.connectionId && Date.parse(x.at) < at && sqlKey(x.sql) === key) n++;
+  for (const x of all)
+    if (x.id !== e.id && x.connectionId === e.connectionId && Date.parse(x.at) < at && sqlKey(x.sql) === key) n++;
   return n;
 }
 

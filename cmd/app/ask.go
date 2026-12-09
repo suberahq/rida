@@ -622,12 +622,9 @@ func (s *AskService) listSaved(c *chat) (string, int, error) {
 	if s.saved == nil {
 		return "", 0, errors.New("saved queries are not available")
 	}
-	list, err := s.saved.List()
+	list, err := queries(s.saved, s.history, c.state.SessionID).List()
 	if err != nil {
 		return "", 0, err
-	}
-	if conn, ok := s.history.connection(c.state.SessionID); ok {
-		list = forConnection(list, conn.Name)
 	}
 	if len(list.Queries) == 0 {
 		return "There are no saved queries yet.", 0, nil
@@ -761,7 +758,7 @@ func (s *AskService) SaveDraft(chatID string, item int) (store.SavedQuery, error
 		oldPath = d.SavedPath // saved before: save over it
 	}
 	conn, _ := s.history.connection(c.state.SessionID)
-	q, err := saveQuery(s.saved, s.boards, store.SavedQuery{
+	q, err := saveQuery(s.saved.For(conn.Name), boardsOf(s.boards, conn.Name), store.SavedQuery{
 		Name: d.Name, Description: d.Description, Tags: d.Tags, Folder: d.Folder, Params: d.Params, SQL: it.SQL,
 		Connection: conn.Name,
 	}, oldPath)

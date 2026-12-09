@@ -31,7 +31,7 @@ interface Props {
   session: SessionInfo;
   table: DbObject;
   active: boolean;
-  /** The connection's environment: production only shows what would run. */
+  /** The connection's environment: on production, Apply asks once more. */
   environment: string;
   /** Another tab's query is running; catalog reads wait for it. */
   busyElsewhere: boolean;
@@ -198,7 +198,7 @@ export function StructureView(props: Props) {
 
   async function apply() {
     if (!plan) return;
-    if ((plan.rewrites || plan.scans || plan.warnings.length > 0) && !confirm) {
+    if ((production || plan.rewrites || plan.scans || plan.warnings.length > 0) && !confirm) {
       setConfirm(true);
       return;
     }
@@ -219,7 +219,12 @@ export function StructureView(props: Props) {
   async function saveMigration() {
     if (!plan) return;
     try {
-      const path = await api.structure.saveMigration(`${table.schema}.${table.name}`, plan.summary, plan.statements);
+      const path = await api.structure.saveMigration(
+        session.id,
+        `${table.schema}.${table.name}`,
+        plan.summary,
+        plan.statements,
+      );
       if (path) props.onToast(`Saved to ${path}`);
     } catch (err) {
       props.onToast(`Not saved: ${message(err)}`);
@@ -399,7 +404,7 @@ export function StructureView(props: Props) {
             <div className="spacer" />
             <p className="muted struct-note">
               {production
-                ? "This is a production connection. Rida shows the change here but does not run it: copy it or save it as a migration file for your usual review."
+                ? "This is a production connection. Apply asks once more, then runs the changes in one transaction: all of them, or none. If another session is using the table, Rida stops waiting after 3 seconds and changes nothing."
                 : "Changes run in one transaction: all of them, or none. If another session is using the table, Rida stops waiting after 3 seconds and changes nothing."}
             </p>
           </aside>
@@ -411,10 +416,12 @@ export function StructureView(props: Props) {
           {confirm && plan && (
             <span className="warn">
               {plan.rewrites
-                ? `This rewrites ${table.name} and blocks it until done. Apply?`
+                ? `This rewrites ${table.name} and blocks it until done. Apply${production ? " on production" : ""}?`
                 : plan.scans
-                  ? `This reads all of ${table.name} and blocks it until done. Apply?`
-                  : "Read the notes beside the SQL. Apply?"}
+                  ? `This reads all of ${table.name} and blocks it until done. Apply${production ? " on production" : ""}?`
+                  : plan.warnings.length > 0
+                    ? `Read the notes beside the SQL. Apply${production ? " on production" : ""}?`
+                    : `Change ${table.name} on ${envName}?`}
             </span>
           )}
           <div className="spacer" />
@@ -431,12 +438,9 @@ export function StructureView(props: Props) {
             Save as migration file
           </button>
           <button
-            className="btn primary"
+            className={production ? "btn prod" : "btn primary"}
             onClick={apply}
-            disabled={
-              production || !plan || changes.length === 0 || !!planError || planning || applying || busyElsewhere
-            }
-            title={production ? "Structure changes do not run on production from Rida" : undefined}
+            disabled={!plan || changes.length === 0 || !!planError || planning || applying || busyElsewhere}
           >
             {applying ? "Applying…" : confirm ? "Apply" : `Apply to ${envName}`}
           </button>

@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/driver"
 	"github.com/suberahq/rida/internal/store"
@@ -28,6 +30,10 @@ type ConnectionService struct {
 	// saved and boards follow a connection's new name; nil skips them.
 	saved  *store.SavedQueries
 	boards *store.Boards
+	// migrationsDir and backupsDir hold a folder per connection, which
+	// follows its new name; empty skips them.
+	migrationsDir string
+	backupsDir    string
 }
 
 // saveConnection saves c, and when it renames a saved connection, ties
@@ -49,6 +55,17 @@ func (s *ConnectionService) saveConnection(c store.Connection) error {
 	if s.boards != nil {
 		if _, err := s.boards.RenameConnection(old.Name, name); err != nil {
 			return fmt.Errorf("renamed, but boards still name %s: %w", old.Name, err)
+		}
+	}
+	if s.migrationsDir != "" {
+		if err := store.MoveConnectionFolder(s.migrationsDir, old.Name, name); err != nil {
+			return fmt.Errorf("renamed, but the migration files are still in the folder of %s: %w", old.Name, err)
+		}
+	}
+	if s.backupsDir != "" {
+		from, to := filepath.Join(s.backupsDir, store.ConnectionFolder(old.Name)), filepath.Join(s.backupsDir, store.ConnectionFolder(name))
+		if _, err := backup.MoveAll(from, to, name); err != nil {
+			return fmt.Errorf("renamed, but backups are still in the folder of %s: %w", old.Name, err)
 		}
 	}
 	return nil

@@ -17,6 +17,7 @@ import (
 	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/store"
 )
 
 // EventBackupProgress carries a running backup's progress.
@@ -123,7 +124,7 @@ func (s *BackupService) Prepare(ctx context.Context, sessionID string) (BackupPr
 	} else {
 		prep.ToolProblem = backup.TooOld("pg_dump", tools.Dump, f.major)
 	}
-	prep.Dir, prep.DirShown, err = backup.DefaultDir(prep.Database)
+	prep.Dir, prep.DirShown, err = backup.DefaultDir(store.ConnectionFolder(connectionName(s.history, sessionID)))
 	return prep, err
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/suberahq/rida/frontend"
+	"github.com/suberahq/rida/internal/backup"
 	"github.com/suberahq/rida/internal/core"
 	_ "github.com/suberahq/rida/internal/driver/all"
 	"github.com/suberahq/rida/internal/store"
@@ -87,6 +88,25 @@ func main() {
 		os.Exit(1)
 	}
 	boards := store.NewBoards(boardsDir, boardsShown)
+	// Each connection keeps its saved queries and boards in a folder of
+	// its own; those kept from before move there once.
+	owners, err := saved.Migrate()
+	if err != nil {
+		log.Error("move saved queries into a folder per connection", "err", err)
+	} else if moved, err := boards.Migrate(func(b store.BoardInfo) string { return boardOwner(b, owners) }); err != nil {
+		log.Error("move boards into a folder per connection", "err", err)
+	} else if len(owners) > 0 || moved > 0 {
+		log.Info("saved queries and boards moved into a folder per connection", "queries", len(owners), "boards", moved)
+	}
+	migrationsDir, _ := store.DefaultMigrationsDir()
+	backupsDir, _, _ := backup.Root()
+	if backupsDir != "" {
+		if n, err := backup.Migrate(backupsDir, store.ConnectionFolder); err != nil {
+			log.Error("move backups into a folder per connection", "err", err)
+		} else if n > 0 {
+			log.Info("backups moved into a folder per connection", "backups", n)
+		}
+	}
 	settingsFile, err := store.NewSettingsFile(dir)
 	if err != nil {
 		log.Error("open settings", "err", err)
@@ -125,10 +145,11 @@ func main() {
 		Services: []application.Service{
 			application.NewService(&ConnectionService{
 				mgr: mgr, conns: conns, secrets: store.Keychain{}, history: recorder, saved: saved, boards: boards,
+				migrationsDir: migrationsDir, backupsDir: backupsDir,
 				onTestStep: func(p TestProgress) { app.Event.Emit(EventConnectionTest, p) },
 			}),
 			application.NewService(&QueryService{mgr: mgr, history: recorder}),
-			application.NewService(&HistoryService{h: history, commits: commits}),
+			application.NewService(&HistoryService{h: history, commits: commits, history: recorder}),
 			application.NewService(&SavedService{s: saved, boards: boards, history: recorder}),
 			application.NewService(&BoardService{boards: boards, saved: saved, mgr: mgr, history: recorder}),
 			application.NewService(&LogService{mgr: mgr, activity: activity}),

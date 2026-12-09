@@ -148,8 +148,10 @@ them. Before anything runs, Rida shows:
 It asks the server how each type converts rather than guessing. Changes run
 in one transaction, so all of them apply or none do. If another session holds
 the table, Rida gives up after a few seconds instead of queueing behind it.
-On a production connection Rida shows the change but does not run it: copy it
-or save it as a migration file for your usual review.
+On a production connection it runs as a query would, after one more click
+on the red **Apply**, and every change applied is kept in History. To review
+it elsewhere instead, save it as a migration file: the dialog opens in the
+connection's own folder, `~/rida/migrations/<connection>`.
 
 ### Boards
 
@@ -167,9 +169,10 @@ name are filled once above the tiles, and the board runs again every few
 minutes while it is shown. A tile can carry an alert limit, and say that
 lower is better, as for a refund rate.
 
-Boards are plain files in `~/rida/boards`, so they are shared and reviewed
-like the queries. Renaming or moving a saved query updates the boards that
-show it. A board is shown only on the connection it was made for.
+Boards are plain files, a folder per connection in `~/rida/boards`, so they
+are shared and reviewed like the queries. Renaming or moving a saved query
+updates the boards that show it. A board is shown only on its connection,
+and its tiles are that connection's saved queries.
 
 ```yaml
 name: Shop overview
@@ -229,8 +232,9 @@ only once you type the connection's name.
 A row's details have a **History** tab listing the changes committed to it
 in Rida, newest first, with each column's old and new value. Changes made
 outside Rida are not known; for those the database needs its own audit
-trigger. The kept rows stay on your computer, beside the query history, and
-clearing the history clears them too.
+trigger. The kept rows stay on your computer, beside the connection's query
+history, and clearing its history clears them too. A commit is only undone
+on the connection it was made on.
 
 ### Open a cell in the viewer that fits it
 
@@ -275,10 +279,11 @@ connection of its own, so it answers while a query in Rida is still running.
 
 <img src="docs/screenshots/history.png" alt="Query history filtered to today, with one statement's details" width="900">
 
-Rida records every statement you run: when it ran, on which connection, how
-long it took and how many rows it touched. Filter by day, result,
-connection or writes only, and open any statement again. History stays on
-your computer. Parameter values are never recorded, and passwords in SQL are
+Rida records every statement you run: when it ran, how long it took and how
+many rows it touched. Each connection has its own history, since a
+statement written for one database may not run on another: History lists
+the statements of the connection you have open. Filter by day, result or
+writes only, and open any statement again. History stays on your computer. Parameter values are never recorded, and passwords in SQL are
 masked.
 
 ### Back up a database
@@ -289,9 +294,10 @@ database, chosen tables, or the structure alone. Leave out the rows of
 tables such as sessions, and save the roles beside it, without passwords.
 Before it starts you see the exact command, the database's size, the free
 space where the backup goes, and, once there is an earlier backup to go
-by, an estimate of the file's size and time. The backup is read back when
-it finishes, and the backups already taken are listed with their size and
-whether they passed. The password reaches `pg_dump` through its
+by, an estimate of the file's size and time. Backups go to the
+connection's own folder, `~/rida/backups/<connection>`. The backup is read
+back when it finishes, and the backups already taken are listed with their
+size and whether they passed. The password reaches `pg_dump` through its
 environment, never its command line, so the command you copy has none.
 Rida looks for `pg_dump` on your PATH and where installers put it; set
 `RIDA_PG_BIN` to use another. It must be at least as new as the server.
@@ -461,7 +467,7 @@ code:
   proposes changes for you to run. Prompts and API keys are never logged.
 - **Parameters are bound,** never spliced into SQL.
 - **Structure changes show their SQL and cost first,** run all-or-nothing, and
-  do not run on production from the app.
+  ask once more on production.
 - **Row edits are checked before they are sent,** commit all-or-nothing, never
   overwrite a row someone else changed, and commit on production only once
   you type the connection's name. Undo follows the same rules.
@@ -500,8 +506,9 @@ Windows. Run `make` on its own to list every target.
 
 ## Saved queries are plain files
 
-Each saved query is a `.sql` file in `~/rida/queries`. Folders are
-folders, and the header lines describe the query:
+Each connection keeps its saved queries in a folder of its own,
+`~/rida/queries/<connection>`. Each saved query is a `.sql` file there,
+folders are folders, and the header lines describe the query:
 
 ```sql
 -- name: Unpaid over 7 days
@@ -519,10 +526,18 @@ ORDER BY o.created_at;
 ```
 
 `-- param: name type = default` declares a parameter. `a | b` offers a list of
-choices, and the first is the default. `-- connection:` names the connection
-the query was written for. It is only listed there, since its tables are
-not in other databases. Leave the line out for a query that works anywhere.
-Renaming a connection updates the files that name it. Edit the files with any editor, review
+choices, and the first is the default. `-- connection:` repeats the name of
+the connection whose folder holds the query. A query is listed only on its
+connection, since its tables are not in other databases.
+
+Everything Rida keeps for a database lives in that connection's folder:
+saved queries in `~/rida/queries`, boards in `~/rida/boards`, backups in
+`~/rida/backups` and migration files in `~/rida/migrations`; its query
+history and the commits kept for undo are kept apart too, beside Rida's
+settings. Renaming a connection moves its folders. Saved queries and boards from older versions
+move to the connection they were for when Rida starts; those tied to none
+wait in `_unassigned`, and the Saved and Boards pages offer to move them to
+the connection you have open. Edit the files with any editor, review
 them in pull requests and share them with your team. Favorites and last runs
 are kept separately, on your computer.
 

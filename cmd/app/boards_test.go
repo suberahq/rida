@@ -31,9 +31,9 @@ func TestBoardTiles(t *testing.T) {
 	r.track(sess.ID, store.Connection{ID: "c1", Name: "compose", Environment: store.EnvStaging})
 
 	queries := filepath.Join(dir, "queries")
-	_ = os.MkdirAll(queries, 0o755)
+	_ = os.MkdirAll(filepath.Join(queries, "compose"), 0o755)
 	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(queries, name), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(queries, "compose", name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,12 +62,12 @@ func TestBoardTiles(t *testing.T) {
 		t.Errorf("the write ran: %+v", res)
 	}
 	// Runs by the user are in history; runs by the timer are not.
-	all, _ := h.All()
+	all, _ := h.For("c1")
 	if len(all) != 2 || all[0].RunBy != "Board" {
 		t.Errorf("history %d %+v", len(all), all)
 	}
 	// Parameters shared between tiles are listed once.
-	params := svc.Params([]string{"series.sql", "needs.sql", "series.sql"})
+	params := svc.Params(sess.ID, []string{"series.sql", "needs.sql", "series.sql"})
 	if len(params) != 3 || params[0].Name != "label" || params[1].Name != "days" || params[2].Name != "who" {
 		t.Errorf("params %+v", params)
 	}

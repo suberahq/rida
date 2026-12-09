@@ -81,7 +81,7 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
   {
     section: "history",
     label: "History",
-    title: "Statements you have run, on every connection",
+    title: "Statements you have run on this connection",
   },
   { section: "logs", label: "Logs", title: "The server's log and Rida's own" },
   {

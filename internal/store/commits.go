@@ -45,24 +45,51 @@ var ErrCommitTooLarge = fmt.Errorf("too many rows to keep for undo (over %d chan
 // ErrNoCommit is returned for a commit that is not kept, or no longer.
 var ErrNoCommit = errors.New("that commit is no longer kept, so it cannot be undone from here")
 
-// Commits keeps the latest commits, one file each, named by time so the
-// newest sort last.
+// Commits keeps each connection's latest commits in a folder of its own,
+// commits/<connection id>/, one file each, named by time so the newest sort
+// last. A commit is only undone on its own connection.
 type Commits struct {
-	dir string
-	max int
-	mu  sync.Mutex
+	root string
+	max  int
+	mu   sync.Mutex
 }
 
 var commitID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// NewCommits keeps up to max commits in dir/commits.
+// NewCommits keeps up to max commits per connection in dir/commits.
+// Commits kept directly there, from before each connection had its own
+// folder, move to their connection's.
 func NewCommits(dir string, max int) (*Commits, error) {
 	d := filepath.Join(dir, "commits")
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return nil, err
 	}
-	return &Commits{dir: d, max: max}, nil
+	c := &Commits{root: d, max: max}
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		m, err := c.read(d, e.Name())
+		if err != nil {
+			continue
+		}
+		sub := c.dir(m.ConnectionID)
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(filepath.Join(d, e.Name()), filepath.Join(sub, e.Name())); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
+
+// dir is the folder of the connection's commits.
+func (c *Commits) dir(connectionID string) string { return filepath.Join(c.root, idFile(connectionID)) }
 
 // Add keeps a commit, and drops the oldest past the limit.
 func (c *Commits) Add(m Commit) error {
@@ -81,20 +108,24 @@ func (c *Commits) Add(m Commit) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	dir := c.dir(m.ConnectionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 	name := m.At.UTC().Format("20060102T150405.000000000") + "-" + m.ID + ".json"
-	tmp := filepath.Join(c.dir, name+".tmp")
+	tmp := filepath.Join(dir, name+".tmp")
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(c.dir, name)); err != nil {
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
 		return err
 	}
-	names, err := c.names()
+	names, err := c.names(dir)
 	if err != nil {
 		return err
 	}
 	for len(names) > c.max {
-		if err := os.Remove(filepath.Join(c.dir, names[0])); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(filepath.Join(dir, names[0])); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		names = names[1:]
@@ -102,37 +133,39 @@ func (c *Commits) Add(m Commit) error {
 	return nil
 }
 
-// Get returns a kept commit.
-func (c *Commits) Get(id string) (Commit, error) {
+// Get returns a commit kept for the connection.
+func (c *Commits) Get(connectionID, id string) (Commit, error) {
 	if !commitID.MatchString(id) {
 		return Commit{}, ErrNoCommit
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	names, err := c.names()
+	dir := c.dir(connectionID)
+	names, err := c.names(dir)
 	if err != nil {
 		return Commit{}, err
 	}
 	for _, n := range names {
 		if strings.HasSuffix(n, "-"+id+".json") {
-			return c.read(n)
+			return c.read(dir, n)
 		}
 	}
 	return Commit{}, ErrNoCommit
 }
 
-// Each calls f with each kept commit, newest first, until f returns false.
-// A file that cannot be read is skipped.
-func (c *Commits) Each(f func(Commit) bool) error {
+// Each calls f with each commit kept for the connection, newest first,
+// until f returns false. A file that cannot be read is skipped.
+func (c *Commits) Each(connectionID string, f func(Commit) bool) error {
+	dir := c.dir(connectionID)
 	c.mu.Lock()
-	names, err := c.names()
+	names, err := c.names(dir)
 	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	for i := len(names) - 1; i >= 0; i-- {
 		c.mu.Lock()
-		m, err := c.read(names[i])
+		m, err := c.read(dir, names[i])
 		c.mu.Unlock()
 		if err != nil {
 			continue
@@ -144,25 +177,22 @@ func (c *Commits) Each(f func(Commit) bool) error {
 	return nil
 }
 
-// Clear deletes every kept commit.
-func (c *Commits) Clear() error {
+// Clear deletes every commit kept for the connection.
+func (c *Commits) Clear(connectionID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	names, err := c.names()
-	if err != nil {
+	if err := os.RemoveAll(c.dir(connectionID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
-	}
-	for _, n := range names {
-		if err := os.Remove(filepath.Join(c.dir, n)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
 	}
 	return nil
 }
 
-// names lists the commit files, oldest first.
-func (c *Commits) names() ([]string, error) {
-	entries, err := os.ReadDir(c.dir)
+// names lists the commit files in dir, oldest first.
+func (c *Commits) names(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -176,8 +206,8 @@ func (c *Commits) names() ([]string, error) {
 	return out, nil
 }
 
-func (c *Commits) read(name string) (Commit, error) {
-	b, err := os.ReadFile(filepath.Join(c.dir, name))
+func (c *Commits) read(dir, name string) (Commit, error) {
+	b, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
 		return Commit{}, err
 	}

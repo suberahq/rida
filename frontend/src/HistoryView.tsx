@@ -37,9 +37,10 @@ interface Props {
 const PAGE = 300;
 
 /**
- * HistoryView is the design's query history: every statement run on any
- * connection, filtered by time, who ran it, result and connection, with
- * the picked statement's details beside it.
+ * HistoryView is the design's query history: every statement run on this
+ * connection, filtered by time, who ran it and result, with the picked
+ * statement's details beside it. Each connection has its own history,
+ * since a statement written for one may not run on another.
  */
 export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId, onToast }: Props) {
   const [all, setAll] = useState<HistoryEntry[] | null>(null);
@@ -59,6 +60,7 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
     const early: HistoryEntry[] = [];
     let loaded = false;
     const off = onHistoryAdded((e) => {
+      if (e.connectionId !== connectionId) return;
       if (!loaded) {
         early.push(e);
         return;
@@ -107,7 +109,7 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
     setFilter((x) => ({ ...x, ...f }));
     setLimit(PAGE);
   };
-  const toggle = (key: "runBy" | "results" | "connections", value: string) => {
+  const toggle = (key: "runBy" | "results", value: string) => {
     const s = new Set(filter[key]);
     if (s.has(value)) s.delete(value);
     else s.add(value);
@@ -167,17 +169,6 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
             on={filter.writesOnly}
             onClick={() => update({ writesOnly: !filter.writesOnly })}
           />
-        </FacetGroup>
-        <FacetGroup title="Connection">
-          {[...counts.connections].map(([cid, c]) => (
-            <Facet
-              key={cid}
-              label={c.name}
-              count={c.count}
-              on={filter.connections.has(cid)}
-              onClick={() => toggle("connections", cid)}
-            />
-          ))}
         </FacetGroup>
       </nav>
       <div className="tab-main">
@@ -243,7 +234,6 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
                     <th className="col-time">Time</th>
                     {byColumn && <th className="col-by">Run by</th>}
                     <th>Query</th>
-                    <th className="col-conn">Connection</th>
                     <th className="num col-rows">Rows</th>
                     <th className="num col-ms">Duration</th>
                   </tr>
@@ -264,7 +254,6 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
                         )}
                         {oneLine(e.sql)}
                       </td>
-                      <td>{e.connection}</td>
                       <td className="num rows">
                         {e.state === "done"
                           ? e.rows.toLocaleString("en-US")
@@ -341,14 +330,8 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
             <button
               className="btn"
               onClick={() => onOpen(picked.sql, true)}
-              disabled={picked.connectionId !== connectionId || busy}
-              title={
-                picked.connectionId !== connectionId
-                  ? `Ran on ${picked.connection}; connect to it to run this again`
-                  : busy
-                    ? "Wait for the running query to finish"
-                    : "Run this statement again in a new tab"
-              }
+              disabled={busy}
+              title={busy ? "Wait for the running query to finish" : "Run this statement again in a new tab"}
             >
               Run again
             </button>
@@ -369,22 +352,17 @@ export function HistoryView({ id, active, connectionId, busy, onOpen, sessionId,
               <button
                 className="btn"
                 onClick={() => setUndoing(picked.id)}
-                disabled={picked.connectionId !== connectionId || busy}
+                disabled={busy}
                 title={
-                  picked.connectionId !== connectionId
-                    ? `Committed on ${picked.connection}; connect to it to undo`
-                    : busy
-                      ? "Wait for the running query to finish"
-                      : "Put the rows back as they were, where nobody changed them since"
+                  busy
+                    ? "Wait for the running query to finish"
+                    : "Put the rows back as they were, where nobody changed them since"
                 }
               >
                 Undo…
               </button>
             )}
           </div>
-          {picked.connectionId !== connectionId && (
-            <div className="muted">Ran on {picked.connection}. Open in editor puts it in a tab on this connection.</div>
-          )}
         </aside>
       )}
       {undoing && (
