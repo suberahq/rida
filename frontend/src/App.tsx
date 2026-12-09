@@ -3,7 +3,7 @@ import {
   api,
   OnLaunch,
   onCloseBlocked,
-  TLSMode,
+  savedForm,
   type ConnectResult,
   type Environment,
   type SessionInfo,
@@ -56,18 +56,7 @@ export default function App() {
     if (!last) return;
     setLaunching(last.name);
     try {
-      const r = await api.connect({
-        connectionId: last.id,
-        name: last.name,
-        driver: last.driver || "postgres",
-        environment: last.environment,
-        tls: (last.tls ?? "") as TLSMode,
-        host: last.host,
-        port: last.port,
-        database: last.database,
-        user: last.user,
-        password: "",
-      });
+      const r = await api.connect(savedForm(last));
       connected(r, connectionLabel(last), last.environment as Environment);
     } catch (err) {
       setScreen({

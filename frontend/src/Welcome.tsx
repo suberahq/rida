@@ -1,6 +1,6 @@
 import { Browser } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
-import { api, Environment, TLSMode, type Connection, type ConnectResult } from "./api";
+import { api, Environment, savedForm, TLSMode, type Connection, type ConnectResult } from "./api";
 import { fmtLastRun } from "./saved";
 import { MOD } from "./TabView";
 
@@ -121,18 +121,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
     setBusy(c.id);
     setError(null);
     try {
-      const r = await api.connect({
-        connectionId: c.id,
-        name: c.name,
-        driver: c.driver || driver,
-        environment: c.environment,
-        tls: (c.tls ?? "") as TLSMode,
-        host: c.host,
-        port: c.port,
-        database: c.database,
-        user: c.user,
-        password,
-      });
+      const r = await api.connect({ ...savedForm(c), driver: c.driver || driver, password });
       onConnected(r, connectionLabel(c), c.environment);
     } catch (err) {
       setError({
@@ -179,6 +168,8 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
         database: p.database,
         user: p.user,
         password: p.password,
+        ssh: null,
+        sshSecret: "",
       });
       onConnected(r, connectionLabel({ name, user: p.user, host: p.host }), Environment.EnvLocal);
     } catch (err) {
@@ -271,6 +262,7 @@ export function Welcome({ onConnected, onNewConnection, onManage }: Props) {
                   <span className="m muted">
                     {c.host}
                     {c.port && c.port !== 5432 ? `:${c.port}` : ""} · {c.database || "default database"}
+                    {c.ssh && " · via SSH"}
                     {c.environment === "production" && " · production"}
                   </span>
                 </span>

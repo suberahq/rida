@@ -9,6 +9,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"net"
 	"time"
 )
 
@@ -26,6 +27,26 @@ type ConnConfig struct {
 	// Options carries engine-specific settings, such as sslmode for Postgres.
 	// They win over TLS.
 	Options map[string]string
+	// Tunnel, when set, carries the connection, such as through an SSH
+	// server. Host is then reached, and looked up, from the tunnel's far
+	// end. The session that connects with it closes it.
+	Tunnel Tunnel
+}
+
+// Tunnel carries connections to the database from somewhere else, such as
+// a bastion host.
+type Tunnel interface {
+	// Name is the tunnel's far end, such as bastion.example.com:22.
+	Name() string
+	// Start opens the tunnel, unless it is open. Dial and Forward start it
+	// when needed.
+	Start(ctx context.Context) error
+	// Dial connects to addr from the far end.
+	Dial(ctx context.Context, network, addr string) (net.Conn, error)
+	// Forward returns a local address that carries connections to addr,
+	// for the engine's own tools, which run as their own processes.
+	Forward(ctx context.Context, addr string) (string, error)
+	Close() error
 }
 
 // Capabilities declares what an engine supports. Add a field here rather than

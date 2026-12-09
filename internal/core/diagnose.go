@@ -54,13 +54,6 @@ var (
 	loginTimeout  = 15 * time.Second
 )
 
-const (
-	stepLookup = iota
-	stepPort
-	stepTLS
-	stepLogin
-)
-
 // Diagnose tests a connection the way Connect would open it, one step at a
 // time: look up the host name, open the port, start TLS, log in. It stops
 // at the first step that fails and explains it. onStep, when set, gets the
@@ -84,6 +77,13 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 		{Name: "TLS handshake", State: StepWaiting},
 		{Name: "Log in as " + user, State: StepWaiting},
 	}}
+	// The steps in order; a tunnel opens first.
+	stepTunnel, stepLookup, stepPort, stepTLS, stepLogin := -1, 0, 1, 2, 3
+	tunnel := cfg.Tunnel
+	if tunnel != nil {
+		t.Steps = append([]TestStep{{Name: "Open SSH tunnel through " + tunnel.Name(), State: StepWaiting}}, t.Steps...)
+		stepTunnel, stepLookup, stepPort, stepTLS, stepLogin = 0, 1, 2, 3, 4
+	}
 	report := func() {
 		if onStep != nil {
 			onStep(append([]TestStep(nil), t.Steps...))
@@ -112,8 +112,24 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 		return t, nil
 	}
 
+	if tunnel != nil {
+		begin(stepTunnel)
+		sctx, cancel := context.WithTimeout(ctx, loginTimeout)
+		err := tunnel.Start(sctx)
+		cancel()
+		if err != nil {
+			a := tunnelAdvice(err)
+			detail := "Failed"
+			if a.Fix == driver.FixTrustHost {
+				detail = "Host key not known"
+			}
+			return fail(stepTunnel, detail, a)
+		}
+		end(stepTunnel, StepDone, "Open")
+	}
+
 	host := cfg.Host
-	socket := host == "" || strings.HasPrefix(host, "/")
+	socket := tunnel == nil && (host == "" || strings.HasPrefix(host, "/"))
 	if socket {
 		end(stepLookup, StepSkipped, "A local socket")
 		end(stepPort, StepSkipped, "A local socket")
@@ -122,7 +138,9 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 		// Look up the name, unless it is an address already.
 		begin(stepLookup)
 		addr := net.ParseIP(strings.Trim(host, "[]"))
-		if addr != nil {
+		if tunnel != nil {
+			end(stepLookup, StepSkipped, "Looked up by the SSH server")
+		} else if addr != nil {
 			end(stepLookup, StepSkipped, "An address, nothing to look up")
 		} else {
 			lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
@@ -137,8 +155,21 @@ func (m *Manager) Diagnose(ctx context.Context, driverName string, cfg driver.Co
 
 		begin(stepPort)
 		dctx, cancel := context.WithTimeout(ctx, dialTimeout)
-		c, err := (&net.Dialer{}).DialContext(dctx, "tcp", net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)))
+		target := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
+		var c net.Conn
+		var err error
+		if tunnel != nil {
+			c, err = tunnel.Dial(dctx, "tcp", target)
+		} else {
+			c, err = (&net.Dialer{}).DialContext(dctx, "tcp", target)
+		}
 		cancel()
+		if err != nil && tunnel != nil {
+			return fail(stepPort, "Not reached from the SSH server", driver.Advice{
+				Title:  fmt.Sprintf("The SSH server could not reach %s", target),
+				Detail: fmt.Sprintf("The tunnel to %s is open, but the database did not answer from there. Check the host and port as the SSH server sees them, such as the database's private address. %s", tunnel.Name(), err),
+			})
+		}
 		if err != nil {
 			return fail(stepPort, dialFailure(err), dialAdvice(host, addr, port, err))
 		}
@@ -245,6 +276,15 @@ func dialFailure(err error) string {
 		return "No route to the host"
 	}
 	return "Failed"
+}
+
+// tunnelAdvice explains a tunnel that did not open.
+func tunnelAdvice(err error) driver.Advice {
+	var a driver.Advised
+	if errors.As(err, &a) {
+		return a.Advice()
+	}
+	return driver.Advice{Title: "Could not open the SSH tunnel", Detail: err.Error()}
 }
 
 func dialAdvice(host string, addr net.IP, port int, err error) driver.Advice {

@@ -396,6 +396,8 @@ textarea {
 }
 .advice-detail {
   color: var(--danger-text);
+  /* A key fingerprint is one long word; let it wrap rather than widen the panel. */
+  overflow-wrap: anywhere;
 }
 .conn-foot {
   display: flex;
@@ -9486,4 +9488,14 @@ button.link.danger-link {
 }
 :root[data-theme="dark"] .editor-hint {
   color: #8cc4ea;
+}
+
+/* An input with a button beside it, such as a file and Choose…. */
+.input-with-button {
+  display: flex;
+  gap: 8px;
+}
+.input-with-button input {
+  flex: 1;
+  min-width: 0;
 }

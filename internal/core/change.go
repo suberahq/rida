@@ -64,13 +64,16 @@ func (m *Manager) RunChange(ctx context.Context, sessionID, statement string) (d
 
 // RunChangeOn reviews a statement on another database, such as staging,
 // and makes it there as written, when pol, that database's policy, lets
-// it; nil is none. The connection is closed afterwards. Once it is made,
+// it; nil is none. The connection, and cfg.Tunnel, are closed afterwards. Once it is made,
 // a policy that asks for a staging run first lets it run elsewhere.
 func (m *Manager) RunChangeOn(ctx context.Context, driverName string, cfg driver.ConnConfig, statement string, pol *policy.Policy) (driver.ChangeReview, driver.ChangeRun, error) {
 	if pol != nil {
 		if err := changeAllowed(*pol, statement, true); err != nil {
 			return driver.ChangeReview{}, driver.ChangeRun{}, err
 		}
+	}
+	if cfg.Tunnel != nil {
+		defer cfg.Tunnel.Close()
 	}
 	drv, err := driver.Lookup(driverName)
 	if err != nil {

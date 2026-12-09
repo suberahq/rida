@@ -9,6 +9,7 @@ import {
   type ConnectForm as Form,
   type ConnectResult,
   type ConnTestData,
+  type SSHTunnel,
   type TestStep,
 } from "./api";
 import { Brand } from "./Brand";
@@ -57,15 +58,46 @@ const empty = {
   user: "",
   password: "",
   tls: TLSMode.TLSPrefer as TLSMode,
+  /** The SSH server as user@host:port; empty connects directly. */
+  ssh: "",
+  sshKey: "",
+  sshSecret: "",
 };
 
 /** The settings a test depends on, to tell whether a result still applies. */
 const testKey = (f: typeof empty, savedId: string) =>
-  JSON.stringify([savedId, f.host, f.port, f.database, f.user, f.password, f.tls]);
+  JSON.stringify([savedId, f.host, f.port, f.database, f.user, f.password, f.tls, f.ssh, f.sshKey, f.sshSecret]);
+
+/** Reads "user@host:port" as a tunnel; null when empty. The user and port are optional. */
+export function parseSSH(text: string, keyFile = ""): SSHTunnel | null {
+  const t = text.trim();
+  if (!t) return null;
+  const at = t.lastIndexOf("@");
+  const user = at > 0 ? t.slice(0, at) : "";
+  const rest = at > 0 ? t.slice(at + 1) : t;
+  const m = /^\[(.+)\]:(\d+)$/.exec(rest) ?? /^([^:]+):(\d+)$/.exec(rest);
+  return {
+    host: m ? m[1] : rest.replace(/^\[(.*)\]$/, "$1"),
+    port: m ? Number(m[2]) : 0,
+    user,
+    keyFile: keyFile.trim(),
+  };
+}
+
+/** A tunnel as the form shows it: user@host:port. */
+export function sshText(t: SSHTunnel | null | undefined): string {
+  if (!t?.host) return "";
+  const host = t.host.includes(":") ? `[${t.host}]` : t.host;
+  return `${t.user ? `${t.user}@` : ""}${host}:${t.port || 22}`;
+}
 
 /** The steps a test will take, before it runs. */
 function plannedSteps(f: typeof empty): TestStep[] {
+  const ssh = parseSSH(f.ssh);
   return [
+    ...(ssh
+      ? [`Open SSH tunnel through ${ssh.host.includes(":") ? `[${ssh.host}]` : ssh.host}:${ssh.port || 22}`]
+      : []),
     "Look up host name",
     `Open port ${Number(f.port) || 5432}`,
     "TLS handshake",
@@ -158,6 +190,9 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       user: c.user,
       password: "",
       tls: (c.tls ?? "") as TLSMode,
+      ssh: sshText(c.ssh),
+      sshKey: c.ssh?.keyFile ?? "",
+      sshSecret: "",
     });
   }
 
@@ -172,6 +207,8 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
     user: form.user,
     password: form.password,
     tls: form.tls,
+    ssh: parseSSH(form.ssh, form.sshKey),
+    sshSecret: form.ssh.trim() ? form.sshSecret : "",
   });
 
   /** Runs an action, showing its error; returns false if it failed. */
@@ -220,7 +257,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       const c = r.connection;
       upsert(c);
       setSavedId(c.id);
-      setForm((f) => ({ ...f, name: c.name, password: "" }));
+      setForm((f) => ({ ...f, name: c.name, password: "", sshSecret: "" }));
       if (r.keychainError) setError(`Saved, but the password was not saved to the keychain: ${r.keychainError}`);
       else setStatus("Saved");
     });
@@ -243,6 +280,25 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
       }
     } finally {
       setBusy(null);
+    }
+  }
+
+  /** Trusts the SSH server's key the test showed, then tests again. */
+  async function trust(fingerprint: string) {
+    const t = parseSSH(form.ssh, form.sshKey);
+    if (!t) return;
+    if (await act("test", () => api.trustHost(t, fingerprint))) void test();
+  }
+
+  async function chooseKey() {
+    try {
+      const path = await api.chooseKeyFile();
+      if (path) {
+        setForm((f) => ({ ...f, sshKey: path }));
+        setStatus("");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -323,8 +379,12 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
 
   const current = run && run.key === testKey(form, savedId) ? run : null;
   const failed = current?.result && !current.result.ok ? current.result : null;
-  // The host is what failed when the name or the port did.
-  const hostFailed = failed?.steps.find((st, i) => i <= 1 && st.state === StepState.StepFailed);
+  // The host is what failed when the name or the port did; the SSH
+  // server, when the tunnel did, which is the first step.
+  const tunnel = parseSSH(form.ssh) !== null;
+  const first = tunnel ? 1 : 0;
+  const hostFailed = failed?.steps.find((st, i) => i >= first && i <= first + 1 && st.state === StepState.StepFailed);
+  const sshFailed = tunnel && failed?.steps[0]?.state === StepState.StepFailed;
   const tlsHint = TLS_MODES.find((m) => m.mode === form.tls)?.hint ?? "";
 
   const title = savedId ? form.name.trim() || "Unnamed connection" : "New connection";
@@ -378,7 +438,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                     {c.host}
                     {c.port ? `:${c.port}` : ""}
                   </span>{" "}
-                  · PostgreSQL
+                  · {c.ssh ? "via SSH" : "PostgreSQL"}
                 </span>
               </button>
             ))}
@@ -391,7 +451,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
         )}
         <div className="spacer" />
         <div className="muted" style={{ padding: "0 10px", lineHeight: 1.45 }}>
-          Passwords are stored in your system keychain, never in Rida's files.
+          Passwords and SSH passphrases are stored in your system keychain, never in Rida's files.
         </div>
       </nav>
 
@@ -512,6 +572,50 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
                 </select>
                 <span className={form.tls === TLSMode.TLSOff ? "hint warn-text" : "hint"}>{tlsHint}</span>
               </label>
+              {field(
+                "ssh",
+                "SSH tunnel",
+                {
+                  className: sshFailed ? "m invalid" : "m",
+                  spellCheck: false,
+                  placeholder: "None · e.g. deploy@bastion.example.com:22",
+                  "aria-invalid": !!sshFailed,
+                },
+                tunnel
+                  ? "The host above is as the SSH server sees it"
+                  : "Connect through an SSH server, such as a bastion",
+              )}
+              {tunnel && (
+                <>
+                  <label className="field">
+                    SSH key
+                    <span className="input-with-button">
+                      <input
+                        className="m"
+                        value={form.sshKey}
+                        spellCheck={false}
+                        placeholder="~/.ssh/id_ed25519"
+                        onChange={(e) => {
+                          setForm({ ...form, sshKey: e.target.value });
+                          setStatus("");
+                        }}
+                      />
+                      <button type="button" className="btn" onClick={() => void chooseKey()}>
+                        Choose…
+                      </button>
+                    </span>
+                    <span className="hint">Empty tries the SSH agent, then the usual keys in ~/.ssh</span>
+                  </label>
+                  {field(
+                    "sshSecret",
+                    "SSH passphrase or password",
+                    { type: "password", autoComplete: "off" },
+                    savedId
+                      ? "Leave empty to use the one in the keychain, if any"
+                      : "For an encrypted key, or a server that asks for a password",
+                  )}
+                </>
+              )}
             </div>
             {error && (
               <div className="alert" role="alert">
@@ -543,6 +647,7 @@ export function ConnectForm({ onConnected, start, onBack }: Props) {
               setForm(next);
               void test(next);
             }}
+            onTrust={(fingerprint) => void trust(fingerprint)}
           />
         </div>
         <footer className="conn-foot">
@@ -604,12 +709,14 @@ function TestPanel({
   stale,
   running,
   onFix,
+  onTrust,
 }: {
   steps: TestStep[];
   result: ConnTestData | null;
   stale: boolean;
   running: boolean;
   onFix: (tls: TLSMode) => void;
+  onTrust: (fingerprint: string) => void;
 }) {
   const advice = result?.advice ?? null;
   const fix =
@@ -657,6 +764,11 @@ function TestPanel({
             {fix && (
               <button type="button" className="btn" onClick={() => onFix(fix.tls)}>
                 {fix.label}
+              </button>
+            )}
+            {advice.fix === "trustHost" && advice.fingerprint && (
+              <button type="button" className="btn" onClick={() => onTrust(advice.fingerprint!)}>
+                Trust this host key
               </button>
             )}
             <button type="button" className="btn" onClick={() => void navigator.clipboard.writeText(details())}>

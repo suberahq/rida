@@ -408,7 +408,10 @@ func (s *AgentService) openSession(ctx context.Context, a store.Agent, c store.C
 	if err != nil && !errors.Is(err, store.ErrSecretNotFound) {
 		return "", err
 	}
-	cfg := driver.ConnConfig{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: password, TLS: driver.TLSMode(c.TLS)}
+	cfg, err := savedConnConfig(s.secrets, c, password)
+	if err != nil {
+		return "", err
+	}
 	info, err := s.mgr.Connect(ctx, c.Driver, cfg)
 	if err != nil {
 		return "", fmt.Errorf("connect to %s: %w", c.Name, err)

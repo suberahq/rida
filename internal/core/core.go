@@ -159,7 +159,8 @@ type session struct {
 }
 
 // Connect opens a session. The connection is opened now so that bad
-// credentials fail here rather than on the first query.
+// credentials fail here rather than on the first query. The session owns
+// cfg.Tunnel, and closes it when it fails to open or is disconnected.
 func (m *Manager) Connect(ctx context.Context, driverName string, cfg driver.ConnConfig) (SessionInfo, error) {
 	drv, err := driver.Lookup(driverName)
 	if err != nil {
@@ -167,6 +168,9 @@ func (m *Manager) Connect(ctx context.Context, driverName string, cfg driver.Con
 	}
 	conn, err := drv.Open(ctx, cfg)
 	if err != nil {
+		if cfg.Tunnel != nil {
+			_ = cfg.Tunnel.Close()
+		}
 		return SessionInfo{}, err
 	}
 	s := &session{id: newID(), drv: drv, cfg: cfg, conn: conn}
@@ -221,11 +225,14 @@ func (m *Manager) Disconnect(ctx context.Context, sessionID string) error {
 	s.monMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conn == nil {
-		return nil
+	var err error
+	if s.conn != nil {
+		err = s.conn.Close(ctx)
+		s.conn = nil
 	}
-	err := s.conn.Close(ctx)
-	s.conn = nil
+	if s.cfg.Tunnel != nil {
+		_ = s.cfg.Tunnel.Close()
+	}
 	return err
 }
 

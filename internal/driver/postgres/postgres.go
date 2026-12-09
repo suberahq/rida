@@ -208,6 +208,12 @@ func connConfig(cfg driver.ConnConfig) (*pgx.ConnConfig, error) {
 	}
 	pcfg.Password = cfg.Password
 	pcfg.ConnectTimeout = connectTimeout
+	if t := cfg.Tunnel; t != nil {
+		// The name is looked up from the tunnel's far end, where private
+		// names resolve; cancel requests take the same way.
+		pcfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+		pcfg.DialFunc = t.Dial
+	}
 	pcfg.RuntimeParams["application_name"] = "rida"
 	// The default handler only closes the socket when a context is cancelled,
 	// which leaves the statement running on the server. Send a cancel request

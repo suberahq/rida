@@ -107,6 +107,11 @@ type ConnectForm struct {
 	Password string `json:"password"`
 	// TLS says whether to encrypt, and whether to check the certificate.
 	TLS driver.TLSMode `json:"tls"`
+	// SSH, when set, is the SSH server to connect through.
+	SSH *store.SSHTunnel `json:"ssh"`
+	// SSHSecret is the SSH key's passphrase or the SSH password. When
+	// empty for a saved connection, it is read from the keychain.
+	SSHSecret string `json:"sshSecret"`
 }
 
 // EventConnectionTest carries a connection test's steps as they change.
@@ -163,12 +168,55 @@ type SaveResult struct {
 func (f ConnectForm) connection() store.Connection {
 	c := store.Connection{
 		ID: f.ConnectionID, Name: f.Name, Driver: f.Driver, Host: f.Host, Port: f.Port, Database: f.Database, User: f.User,
-		Environment: f.Environment, TLS: string(f.TLS),
+		Environment: f.Environment, TLS: string(f.TLS), SSH: f.ssh(),
 	}
 	if c.ID == "" {
 		c.ID = newConnectionID()
 	}
 	return c
+}
+
+// ssh is the form's tunnel, or nil when it has no SSH host.
+func (f ConnectForm) ssh() *store.SSHTunnel {
+	if f.SSH == nil || strings.TrimSpace(f.SSH.Host) == "" {
+		return nil
+	}
+	t := *f.SSH
+	t.Host, t.User, t.KeyFile = strings.TrimSpace(t.Host), strings.TrimSpace(t.User), strings.TrimSpace(t.KeyFile)
+	return &t
+}
+
+// saveSecrets saves the form's password and SSH secret, when given, to
+// the keychain; the error is the first that failed, as text.
+func (s *ConnectionService) saveSecrets(c store.Connection, f ConnectForm) string {
+	if f.Password != "" {
+		if err := s.secrets.Set(c.SecretKey(), f.Password); err != nil {
+			return err.Error()
+		}
+	}
+	if f.SSHSecret != "" && c.SSH != nil {
+		if err := s.secrets.Set(c.SSHSecretKey(), f.SSHSecret); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+// copySecrets copies a connection's password and SSH secret to its copy.
+func (s *ConnectionService) copySecrets(from, to store.Connection) string {
+	for _, k := range [][2]string{{from.SecretKey(), to.SecretKey()}, {from.SSHSecretKey(), to.SSHSecretKey()}} {
+		secret, err := s.secrets.Get(k[0])
+		switch {
+		case errors.Is(err, store.ErrSecretNotFound):
+		case err != nil:
+			return err.Error()
+		default:
+			if err := s.secrets.Set(k[1], secret); err != nil {
+				return err.Error()
+			}
+		}
+	}
+	return ""
 }
 
 // Drivers lists the registered database drivers.
@@ -203,11 +251,7 @@ func (s *ConnectionService) Connect(ctx context.Context, f ConnectForm) (Connect
 	if err := s.saveConnection(saved); err != nil {
 		return res, err
 	}
-	if f.Password != "" {
-		if err := s.secrets.Set(saved.SecretKey(), f.Password); err != nil {
-			res.KeychainError = err.Error()
-		}
-	}
+	res.KeychainError = s.saveSecrets(saved, f)
 	return res, nil
 }
 
@@ -225,16 +269,13 @@ func (s *ConnectionService) Save(f ConnectForm) (SaveResult, error) {
 	// Return the connection as stored, with its name trimmed.
 	res := SaveResult{Connection: saved}
 	res.Connection.Name = strings.TrimSpace(saved.Name)
-	if f.Password != "" {
-		if err := s.secrets.Set(saved.SecretKey(), f.Password); err != nil {
-			res.KeychainError = err.Error()
-		}
-	}
+	res.KeychainError = s.saveSecrets(saved, f)
 	return res, nil
 }
 
-// connConfig is f as driver settings, with the saved password when the form
-// leaves it empty for a saved connection.
+// connConfig is f as driver settings, with the saved password and SSH
+// secret when the form leaves them empty for a saved connection. The
+// caller closes the tunnel, or hands it to a session that does.
 func (s *ConnectionService) connConfig(f ConnectForm) (driver.ConnConfig, error) {
 	password := f.Password
 	if password == "" && f.ConnectionID != "" {
@@ -244,7 +285,13 @@ func (s *ConnectionService) connConfig(f ConnectForm) (driver.ConnConfig, error)
 		}
 		password = p
 	}
-	return driver.ConnConfig{Host: f.Host, Port: f.Port, Database: f.Database, User: f.User, Password: password, TLS: f.TLS}, nil
+	cfg := driver.ConnConfig{Host: f.Host, Port: f.Port, Database: f.Database, User: f.User, Password: password, TLS: f.TLS}
+	t, err := tunnelFor(s.secrets, store.Connection{ID: f.ConnectionID, SSH: f.ssh()}, f.SSHSecret)
+	if err != nil {
+		return driver.ConnConfig{}, err
+	}
+	cfg.Tunnel = t
+	return cfg, nil
 }
 
 // Test tests the form's settings one step at a time, saving nothing. The
@@ -259,6 +306,9 @@ func (s *ConnectionService) Test(ctx context.Context, f ConnectForm, testID stri
 	cfg, err := s.connConfig(f)
 	if err != nil {
 		return core.ConnTest{}, err
+	}
+	if cfg.Tunnel != nil {
+		defer cfg.Tunnel.Close()
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -275,8 +325,11 @@ func (s *ConnectionService) Delete(id string) (DeleteResult, error) {
 		return DeleteResult{}, err
 	}
 	var res DeleteResult
-	if err := s.secrets.Delete(store.Connection{ID: id}.SecretKey()); err != nil && !errors.Is(err, store.ErrSecretNotFound) {
-		res.KeychainError = err.Error()
+	c := store.Connection{ID: id}
+	for _, key := range []string{c.SecretKey(), c.SSHSecretKey()} {
+		if err := s.secrets.Delete(key); err != nil && !errors.Is(err, store.ErrSecretNotFound) && res.KeychainError == "" {
+			res.KeychainError = err.Error()
+		}
 	}
 	return res, nil
 }
@@ -313,17 +366,7 @@ func (s *ConnectionService) AddDatabase(sessionID, database string) (SaveResult,
 	if err != nil {
 		return SaveResult{}, err
 	}
-	res := SaveResult{Connection: dup}
-	password, err := s.secrets.Get(orig.SecretKey())
-	switch {
-	case errors.Is(err, store.ErrSecretNotFound):
-	case err != nil:
-		res.KeychainError = err.Error()
-	default:
-		if err := s.secrets.Set(dup.SecretKey(), password); err != nil {
-			res.KeychainError = err.Error()
-		}
-	}
+	res := SaveResult{Connection: dup, KeychainError: s.copySecrets(orig, dup)}
 	return res, nil
 }
 
@@ -342,17 +385,7 @@ func (s *ConnectionService) Duplicate(id string) (SaveResult, error) {
 	if err := s.conns.Save(dup); err != nil {
 		return SaveResult{}, err
 	}
-	res := SaveResult{Connection: dup}
-	password, err := s.secrets.Get(orig.SecretKey())
-	switch {
-	case errors.Is(err, store.ErrSecretNotFound):
-	case err != nil:
-		res.KeychainError = err.Error()
-	default:
-		if err := s.secrets.Set(dup.SecretKey(), password); err != nil {
-			res.KeychainError = err.Error()
-		}
-	}
+	res := SaveResult{Connection: dup, KeychainError: s.copySecrets(orig, dup)}
 	return res, nil
 }
 

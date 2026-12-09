@@ -45,6 +45,9 @@ const (
 	FixNone       Fix = ""
 	FixTLSRequire Fix = "tlsRequire"
 	FixTLSPrefer  Fix = "tlsPrefer"
+	// FixTrustHost trusts the SSH server's host key, whose fingerprint
+	// the advice gives.
+	FixTrustHost Fix = "trustHost"
 )
 
 // Advice explains a failed connection in words a person can act on.
@@ -52,6 +55,15 @@ type Advice struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
 	Fix    Fix    `json:"fix"`
+	// Fingerprint is the SSH host key to trust, for FixTrustHost.
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// Advised is an error that explains itself as Advice, such as one from a
+// tunnel.
+type Advised interface {
+	error
+	Advice() Advice
 }
 
 // Prober is a Driver that can test a connection one step at a time, so a

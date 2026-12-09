@@ -308,7 +308,9 @@ func (a *cliApp) connect(ctx context.Context, target, env string) (string, store
 		if err != nil {
 			return "", c, err
 		}
-		cfg = driver.ConnConfig{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: password, TLS: driver.TLSMode(c.TLS)}
+		if cfg, err = savedConnConfig(a.secrets, c, password); err != nil {
+			return "", c, err
+		}
 	}
 	info, err := a.mgr.Connect(ctx, c.Driver, cfg)
 	if err != nil {

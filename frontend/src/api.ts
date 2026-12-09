@@ -190,7 +190,9 @@ import type {
   SavedList,
   SavedParam,
   SavedQuery,
+  SSHTunnel,
 } from "../bindings/github.com/suberahq/rida/internal/store/models";
+export type { SSHTunnel };
 import {
   AIKind,
   MaskMode,
@@ -379,6 +381,24 @@ export function onRestoreProgress(l: (p: RestoreProgressModel) => void): () => v
 /** The window's session, which saved queries and boards are listed for. */
 let scopeSession = "";
 
+/** The form that connects a saved connection, with its password and SSH secret from the keychain. */
+export function savedForm(c: Connection): ConnectForm {
+  return {
+    connectionId: c.id,
+    name: c.name,
+    driver: c.driver || "postgres",
+    environment: c.environment,
+    tls: (c.tls ?? "") as TLSMode,
+    host: c.host,
+    port: c.port,
+    database: c.database,
+    user: c.user,
+    password: "",
+    ssh: c.ssh ?? null,
+    sshSecret: "",
+  };
+}
+
 export const api = {
   drivers: async () => (await Connections.Drivers()) ?? [],
   saved: async () => (await Connections.Saved()) ?? [],
@@ -391,6 +411,10 @@ export const api = {
     const r = await Connections.Test(f, testId);
     return { ...r, steps: r.steps ?? [] };
   },
+  /** Trusts an SSH server's host key, when it still has the fingerprint the test showed. */
+  trustHost: (t: SSHTunnel, fingerprint: string) => Connections.TrustHost(t, fingerprint),
+  /** Asks for an SSH private key; "" when cancelled. */
+  chooseKeyFile: () => Connections.ChooseKeyFile(),
   /** Saves a copy of a connection, password included, named "<name> copy". */
   duplicate: (id: string) => Connections.Duplicate(id),
   /** Saves a copy of the session's connection for another database on its server. */

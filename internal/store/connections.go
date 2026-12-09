@@ -34,8 +34,24 @@ type Connection struct {
 	// TLS is the driver's TLS mode: "" (when the server offers it),
 	// "require", "verify" or "off".
 	TLS string `json:"tls,omitempty"`
+	// SSH, when set, is the SSH server the connection goes through, such
+	// as a bastion in front of a private network.
+	SSH *SSHTunnel `json:"ssh,omitempty"`
 	// LastUsed is when Rida last connected with it; zero if never.
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+}
+
+// SSHTunnel is how to reach a database through an SSH server. The key's
+// passphrase, or the account's password, is in the keychain under
+// SSHSecretKey().
+type SSHTunnel struct {
+	Host string `json:"host"`
+	// Port is the SSH port; 22 when zero.
+	Port int    `json:"port,omitempty"`
+	User string `json:"user,omitempty"`
+	// KeyFile is the private key's path. Empty tries the SSH agent, then
+	// the usual keys in ~/.ssh.
+	KeyFile string `json:"keyFile,omitempty"`
 }
 
 // Environment is what a connection's database is for.
@@ -60,6 +76,10 @@ var ErrNotFound = errors.New("no saved connection with this ID")
 
 // SecretKey is the keychain key of the connection's password.
 func (c Connection) SecretKey() string { return "connection:" + c.ID }
+
+// SSHSecretKey names the keychain entry for the SSH key's passphrase or
+// the SSH password.
+func (c Connection) SSHSecretKey() string { return "connection-ssh:" + c.ID }
 
 // ErrNameRequired and ErrNameTaken are returned by Check and Save.
 var (

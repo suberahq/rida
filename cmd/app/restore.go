@@ -418,6 +418,9 @@ func (s *RestoreService) Start(sessionID string, o backup.RestoreOptions) (strin
 	if err != nil {
 		return "", err
 	}
+	if err := s.backups.forwardTarget(sessionID, &t); err != nil {
+		return "", err
+	}
 	o, in, err := s.prepared(sessionID, o)
 	if err != nil {
 		return "", err

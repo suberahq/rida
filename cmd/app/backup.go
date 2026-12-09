@@ -227,6 +227,9 @@ func (s *BackupService) Start(sessionID string, o backup.Options) (string, error
 	if err != nil {
 		return "", err
 	}
+	if err := s.forwardTarget(sessionID, &t); err != nil {
+		return "", err
+	}
 	path, err := o.Path()
 	if err != nil {
 		return "", err

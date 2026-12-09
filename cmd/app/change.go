@@ -215,7 +215,10 @@ func (s *ChangeService) RunOnStaging(ctx context.Context, connectionID, statemen
 	if err != nil && !errors.Is(err, store.ErrSecretNotFound) {
 		return StagingRun{}, err
 	}
-	cfg := driver.ConnConfig{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: password, TLS: driver.TLSMode(c.TLS)}
+	cfg, err := savedConnConfig(s.secrets, c, password)
+	if err != nil {
+		return StagingRun{}, err
+	}
 	var pol *policy.Policy
 	if p, ok := s.policies.forConnection(c); ok {
 		pol = &p

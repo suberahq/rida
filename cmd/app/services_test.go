@@ -212,3 +212,58 @@ func TestTestConnection(t *testing.T) {
 		t.Errorf("Test = %+v", res)
 	}
 }
+
+// The SSH tunnel is saved with the connection and its secret in the
+// keychain, which copies and deletes follow.
+func TestSSHTunnelSaved(t *testing.T) {
+	s, conns, secrets := newTestService(t)
+	res, err := s.Save(ConnectForm{
+		Name: "Prod", Driver: "postgres", Environment: store.EnvProduction, Host: "db.internal", Password: "pw",
+		SSH:       &store.SSHTunnel{Host: " bastion.example.com ", Port: 2222, User: "deploy", KeyFile: "~/.ssh/id_ed25519"},
+		SSHSecret: "passphrase",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Connection
+	got, err := conns.Get(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SSH == nil || *got.SSH != (store.SSHTunnel{Host: "bastion.example.com", Port: 2222, User: "deploy", KeyFile: "~/.ssh/id_ed25519"}) {
+		t.Fatalf("saved tunnel %+v", got.SSH)
+	}
+	if p, err := secrets.Get(c.SSHSecretKey()); err != nil || p != "passphrase" {
+		t.Fatalf("SSH secret %q, %v", p, err)
+	}
+
+	// The saved secret fills in an empty one, and the tunnel is not open
+	// until used.
+	cfg, err := s.connConfig(ConnectForm{ConnectionID: c.ID, Host: "db.internal", SSH: got.SSH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel == nil || cfg.Tunnel.Name() != "bastion.example.com:2222" {
+		t.Fatalf("tunnel %v", cfg.Tunnel)
+	}
+	_ = cfg.Tunnel.Close()
+	// No SSH host, no tunnel.
+	cfg, err = s.connConfig(ConnectForm{SSH: &store.SSHTunnel{Host: "  "}})
+	if err != nil || cfg.Tunnel != nil {
+		t.Fatalf("blank SSH host: tunnel %v, %v", cfg.Tunnel, err)
+	}
+
+	dup, err := s.Duplicate(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := secrets.Get(dup.Connection.SSHSecretKey()); err != nil || p != "passphrase" {
+		t.Fatalf("copy's SSH secret %q, %v", p, err)
+	}
+	if _, err := s.Delete(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secrets.Get(c.SSHSecretKey()); !errors.Is(err, store.ErrSecretNotFound) {
+		t.Fatalf("SSH secret after Delete: %v", err)
+	}
+}

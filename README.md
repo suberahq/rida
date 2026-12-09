@@ -65,6 +65,24 @@ Choose how a connection uses TLS: when the server offers it (the default),
 always, always with the certificate checked, or never. **Paste a URL** fills
 in the form from a `postgres://` URL, its `sslmode` included.
 
+#### Through an SSH tunnel
+
+<img src="docs/screenshots/ssh-tunnel.png" alt="A connection through an SSH tunnel: the tunnel opens, the database's private name is looked up by the SSH server, and every step passes" width="900">
+
+For a database only reachable through a bastion host, give the SSH server as
+`user@host:port` in **SSH tunnel**. Rida logs in with the key you choose, or
+the SSH agent and the usual keys in `~/.ssh`, or a password. A key's
+passphrase or the password goes to the keychain. The database's host is the
+one the SSH server sees, such as a private name or address. It is looked up
+there, and TLS still checks the certificate against it.
+
+The connection test opens the tunnel as its first step. The first time,
+Rida shows the server's host key fingerprint and connects only once you
+trust it. Trusted keys go to Rida's own `known_hosts` file; Rida also reads
+`~/.ssh/known_hosts` and never writes to it. A key that changed stops the
+connection. Queries, cancelling a query, backups and restores all go
+through the tunnel; it closes when you disconnect.
+
 ### Browse tables without waiting
 
 Open any table, view or function from the sidebar or with <kbd>⌘ K</kbd>.
@@ -716,7 +734,9 @@ Rida connects to databases that matter, so these rules hold throughout the
 code:
 
 - **Passwords live only in the OS keychain.** They are never written to
-  Rida's files, logs or history.
+  Rida's files, logs or history. So do SSH key passphrases.
+- **SSH host keys are checked.** An unknown SSH server needs your say-so,
+  and one whose key changed is refused.
 - **Nothing logs query text, parameters, passwords or connection strings.**
 - **No telemetry.** Rida makes no network calls except to your databases,
   and to the AI providers you add, only when you use Ask Rida.
@@ -833,6 +853,7 @@ cmd/app/           the application: services the interface calls
 internal/core/     sessions, running queries, row spooling, parameters
 internal/driver/   the driver interface and its capabilities
 internal/driver/postgres/   the PostgreSQL driver (pgx)
+internal/sshtunnel/  SSH tunnels to databases behind a bastion host
 internal/store/    connections, history, saved queries and settings on disk
 internal/ai/       the model interface, and clients for Anthropic and
                    OpenAI-compatible endpoints (OpenAI, Ollama, gateways)
@@ -847,7 +868,6 @@ the interface asks. That keeps new engines a matter of writing a driver.
 
 The design covers more than is built. Planned next:
 
-- **SSH tunnels,** for databases only reachable through a bastion host.
 - **More engines,** starting with SQLite.
 
 ## Contributing
