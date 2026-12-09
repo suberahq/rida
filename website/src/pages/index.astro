@@ -22,7 +22,7 @@ const year = new Date().getFullYear();
 
 <Layout
   title="Rida: the AI-native database client, fast, keyboard-first, and safe to hand to an agent"
-  description="Rida is a fast, keyboard-first PostgreSQL client for macOS, Windows and Linux. Ask your data questions in plain words, see every change before it runs, and keep your queries as files you own. Free and open source."
+  description="Rida is a fast, keyboard-first PostgreSQL and SQLite client for macOS, Windows and Linux. Ask your data questions in plain words, see every change before it runs, and keep your queries as files you own. Free and open source."
 >
   <header class="top">
     <div class="wrap top-inner">
@@ -61,7 +61,7 @@ const year = new Date().getFullYear();
   <main>
     <section class="hero">
       <div class="wrap hero-text">
-        <p class="pill">Open source · PostgreSQL · macOS, Windows and Linux</p>
+        <p class="pill">Open source · PostgreSQL and SQLite · macOS, Windows and Linux</p>
         <h1>
           The AI-native database client:
           <span class="h1-sub">fast, keyboard-first, and safe to hand to an agent.</span>
@@ -320,6 +320,10 @@ const year = new Date().getFullYear();
       <h3 class="more-title">And the details that save you time every day</h3>
       <ul class="more">
         <li><b>Connection tests that explain.</b> A failure names the step, DNS, port, TLS or login, and what to try.</li>
+        <li>
+          <b>Any route to the database.</b> An SSH tunnel through a bastion, your cloud provider's CA certificate, a client
+          certificate, or an SQLite file on this computer.
+        </li>
         <li><b>Jump anywhere with <kbd>⌘ K</kbd>.</b> Tables, views, functions, saved queries and pages.</li>
         <li><b>Filters without SQL.</b> AND and OR groups, "in the last 7 days", with a count before you apply.</li>
         <li><b>Cell viewers.</b> JSON as a tree with its path as SQL, images, files, and foreign keys you pick by name.</li>
@@ -384,8 +388,8 @@ const year = new Date().getFullYear();
           <p class="eyebrow">Download</p>
           <h2 id="download-title">Get Rida {version}</h2>
           <p class="lede">
-            Install it, connect to PostgreSQL with a <code>postgres://</code> URL or the connection form, and open your
-            first table. Rida is early: PostgreSQL is the only database it works with today.
+            Install it, connect to PostgreSQL with a <code>postgres://</code> URL or the connection form, or open an SQLite
+            file, and see your first table. Rida is early: PostgreSQL and SQLite are the databases it works with today.
           </p>
         </div>
         <div class="downloads">
