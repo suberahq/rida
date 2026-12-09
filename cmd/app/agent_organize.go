@@ -27,9 +27,10 @@ func organizeTools() []mcp.Tool {
 			"title": textArg("Shown above the tile"),
 			"show": map[string]any{"type": "string", "enum": []string{"number", "line", "bars", "list", "table"},
 				"description": "number: the first value, a second column is the value before; line: first column across, second as values; bars and list: a label and a value per row; table: the rows. Leave out to choose from the rows."},
-			"size":   map[string]any{"type": "string", "enum": []string{"small", "medium", "large"}},
-			"prefix": textArg("Before a number, such as €"),
-			"suffix": textArg("After a number, such as %"),
+			"size":            map[string]any{"type": "string", "enum": []string{"small", "medium", "large"}},
+			"prefix":          textArg("Before a number, such as €"),
+			"suffix":          textArg("After a number, such as %"),
+			"lower_is_better": map[string]any{"type": "boolean", "description": "For a number: a fall is good news, such as for failed payments"},
 		},
 	}
 	tiles := map[string]any{"type": "array", "items": tile, "minItems": 1}
@@ -70,6 +71,7 @@ type tileArg struct {
 	Size   string `json:"size"`
 	Prefix string `json:"prefix"`
 	Suffix string `json:"suffix"`
+	Lower  bool   `json:"lower_is_better"`
 }
 
 type organizeArgs struct {
@@ -282,7 +284,7 @@ func findQuery(list store.SavedList, want string) (store.SavedQuery, bool) {
 // tile is a tile argument as a board tile, saving its SQL first when it
 // gives SQL rather than a saved query.
 func (t *agentTools) tile(a store.Agent, saved *store.SavedQueries, list *store.SavedList, ta tileArg) (store.BoardTile, error) {
-	tile := store.BoardTile{Title: strings.TrimSpace(ta.Title), Show: store.TileShow(ta.Show), Size: store.TileSize(ta.Size), Prefix: ta.Prefix, Suffix: ta.Suffix}
+	tile := store.BoardTile{Title: strings.TrimSpace(ta.Title), Show: store.TileShow(ta.Show), Size: store.TileSize(ta.Size), Prefix: ta.Prefix, Suffix: ta.Suffix, LowerIsBetter: ta.Lower}
 	switch {
 	case strings.TrimSpace(ta.Query) != "" && strings.TrimSpace(ta.SQL) != "":
 		return tile, toolError("Give query or sql, not both.")

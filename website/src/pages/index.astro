@@ -6,7 +6,6 @@ import Feature from "../components/Feature.astro";
 import logo from "../../../assets/brand/rida-logo.svg";
 import logoOnDark from "../../../assets/brand/rida-logo-on-dark.svg";
 import mark from "../../../assets/brand/rida-mark.svg";
-import table from "../../../docs/screenshots/table.png";
 // The Ask panel, cropped from docs/screenshots/ask-*.png (see README.md).
 import askResults from "../assets/ask-results-panel.png";
 import askSaved from "../assets/ask-saved-query-panel.png";
@@ -22,7 +21,7 @@ const year = new Date().getFullYear();
 ---
 
 <Layout
-  title="Rida: the database client that is safe to hand to an agent"
+  title="Rida: the AI-native database client, fast, keyboard-first, and safe to hand to an agent"
   description="Rida is a fast, keyboard-first PostgreSQL client for macOS, Windows and Linux. Ask your data questions in plain words, see every change before it runs, and keep your queries as files you own. Free and open source."
 >
   <header class="top">
@@ -63,7 +62,10 @@ const year = new Date().getFullYear();
     <section class="hero">
       <div class="wrap hero-text">
         <p class="pill">Open source · PostgreSQL · macOS, Windows and Linux</p>
-        <h1>The database client that is safe to hand to an agent.</h1>
+        <h1>
+          The AI-native database client:
+          <span class="h1-sub">fast, keyboard-first, and safe to hand to an agent.</span>
+        </h1>
         <p class="lede">
           Rida opens a table of millions of rows as fast as a small one, answers questions about your data with the AI
           model you choose, and checks every change against the database before anything runs. Nothing writes unless you
@@ -87,15 +89,24 @@ const year = new Date().getFullYear();
         </p>
       </div>
       <div class="wrap">
-        <figure class="shot hero-shot">
-          <Image
-            src={table}
-            alt="Rida browsing the orders table, with one row's details and the rows that point at it"
-            widths={[800, 1280, 1600]}
-            sizes="(max-width: 1180px) 100vw, 1120px"
-            loading="eager"
-            fetchpriority="high"
-          />
+        <figure class="shot hero-shot ask-demo" id="demo">
+          <video
+            src="/media/ask-board.mp4"
+            poster="/media/ask-board-poster.jpg"
+            width="1600"
+            height="1000"
+            autoplay
+            muted
+            loop
+            playsinline
+            preload="auto"
+            aria-label="Asked what to keep an eye on in a shop, Ask Rida reads the tables, checks revenue, failed payments and stuck orders with read-only queries, says what is worth watching, and lays out a board. One click creates it, and the board opens with live numbers, a revenue chart, orders by status and best sellers."
+          ></video>
+          <figcaption>
+            <b>"What should I keep an eye on?"</b> Ask Rida looks at the tables, checks the numbers, says what is worth
+            watching and lays it out as a board. One click saves the board and its queries as files you own; it opens
+            with live numbers.
+          </figcaption>
         </figure>
       </div>
     </section>
@@ -176,8 +187,9 @@ const year = new Date().getFullYear();
               query.
             </li>
             <li>
-              <b>Saved queries it writes for you.</b> Ask for "a weekly report I can run again" and get a saved query
-              with typed parameters, checked by the database's planner. One click saves it; one more puts it on a board.
+              <b>Saved queries and boards it writes for you.</b> Ask for "a weekly report I can run again" and get a
+              saved query with typed parameters, checked by the database's planner. Ask what to track and get a whole
+              board. One click saves either. Coding agents can do the same over MCP.
             </li>
             <li>
               <b>Changes come back as SQL.</b> A change is one statement, already planned, that you open, review and run
@@ -473,6 +485,15 @@ const year = new Date().getFullYear();
 </Layout>
 
 <script>
+  // The demo plays by itself, unless the reader asked for less motion;
+  // then it waits, with controls, to be played.
+  const demo = document.querySelector<HTMLVideoElement>(".ask-demo video");
+  if (demo && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    demo.removeAttribute("autoplay");
+    demo.pause();
+    demo.controls = true;
+  }
+
   // The menu on small screens is a <details>, so it works without this;
   // the script closes it after a pick, on Escape, and on a tap outside.
   const menu = document.querySelector<HTMLDetailsElement>("details.menu");

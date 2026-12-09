@@ -218,6 +218,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
     setSection((s) => (s === "tables" || s === "query" ? (active?.kind === "query" ? "query" : "tables") : s));
   }, [activeId]);
 
+  const [showBoard, setShowBoard] = useState<{ path: string; n: number } | null>(null);
   const reloadSaved = useCallback(async () => {
     try {
       setSaved(await api.savedQueries.list());
@@ -804,6 +805,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
               />
               <BoardsView
                 active={section === "boards"}
+                show={showBoard}
                 sessionId={session.id}
                 connection={label}
                 saved={saved}
@@ -1028,6 +1030,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 }
                 draft={askDraft}
                 onSavedQuery={reloadSaved}
+                onOpenBoard={(path) => {
+                  setShowBoard((b) => ({ path, n: (b?.n ?? 0) + 1 }));
+                  setSection("boards");
+                }}
                 onClose={() => setAsking(false)}
                 onOpenSql={(sql) => {
                   newQuery(sql);

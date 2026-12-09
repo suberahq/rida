@@ -282,7 +282,7 @@ a:focus-visible {
 
 /* Hero */
 .hero {
-  padding: 88px 0 0;
+  padding: 64px 0 0;
   background:
     radial-gradient(60% 50% at 50% 0%, color-mix(in srgb, var(--frost) 55%, transparent), transparent 70%),
     linear-gradient(var(--bg), var(--tint));
@@ -304,7 +304,7 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 22px;
+  gap: 18px;
 }
 
 .pill {
@@ -319,9 +319,18 @@ a:focus-visible {
 }
 
 h1 {
-  font-size: clamp(40px, 6vw, 66px);
+  font-size: clamp(38px, 5.4vw, 58px);
   font-weight: 700;
   letter-spacing: -0.035em;
+}
+
+.h1-sub {
+  display: block;
+  margin-top: 10px;
+  font-size: 0.56em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-2);
 }
 
 .lede {
@@ -483,6 +492,39 @@ h1 {
 .ask-grid {
   max-width: 1040px;
   margin-inline: auto;
+}
+
+/* The demo fits the screen whole, caption and all: its width is capped
+   by the window's height, less the header and caption (16:10 video). */
+.hero-shot.ask-demo {
+  max-width: min(1120px, calc((100svh - 190px) * 1.6));
+  margin: 44px auto 64px;
+  border-radius: 12px;
+  border-bottom: 1px solid var(--border);
+  scroll-margin-top: 76px;
+}
+
+.ask-demo {
+  background: #fff;
+}
+
+.ask-demo video {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ask-demo figcaption {
+  padding: 14px 22px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.ask-demo figcaption b {
+  color: var(--ink);
 }
 
 .shot.panel {

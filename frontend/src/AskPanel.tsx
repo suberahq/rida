@@ -27,6 +27,8 @@ interface Props {
   draft?: { text: string; n: number } | null;
   /** Called after a saved query is saved from the chat. */
   onSavedQuery?: () => void;
+  /** Opens a board on the Boards page. */
+  onOpenBoard?: (path: string) => void;
 }
 
 /**
@@ -43,6 +45,7 @@ export function AskPanel({
   onToast,
   draft,
   onSavedQuery,
+  onOpenBoard,
 }: Props) {
   const [chat, setChat] = useState<ChatStateData | null>(null);
   const [error, setError] = useState("");
@@ -205,6 +208,7 @@ export function AskPanel({
               onOpenSql={onOpenSql}
               onToast={onToast}
               onSaved={() => onSavedQuery?.()}
+              onOpenBoard={(path) => onOpenBoard?.(path)}
               onDismiss={() => setDismissed((d) => new Set(d).add(i))}
             />
           ),
@@ -290,6 +294,7 @@ type ItemProps = {
   onOpenSql: (sql: string) => void;
   onToast: (msg: string) => void;
   onSaved: () => void;
+  onOpenBoard: (path: string) => void;
   onDismiss: () => void;
 };
 
@@ -311,6 +316,8 @@ function Item(props: ItemProps) {
       return <Step {...props} />;
     case ChatItemKind.ItemSavedQuery:
       return <DraftCard {...props} />;
+    case ChatItemKind.ItemBoard:
+      return <BoardCard {...props} />;
     case ChatItemKind.ItemProposal:
       return (
         <div className="ask-proposal">
@@ -446,7 +453,129 @@ function DraftCard({ item, index, chatId, onOpenSql, onToast, onSaved, onDismiss
   );
 }
 
-/** Adds a saved query to a board as a tile. */
+const SHOWN: Record<string, string> = {
+  number: "Number",
+  line: "Line",
+  bars: "Bars",
+  list: "List",
+  table: "Table",
+  "": "Auto",
+};
+
+/** A small drawing of how a tile shows its rows. */
+function TileGlyph({ show }: { show: string }) {
+  const p = { width: 34, height: 18, viewBox: "0 0 34 18", "aria-hidden": true, className: "ask-tile-glyph" };
+  switch (show) {
+    case "number":
+      return (
+        <svg {...p}>
+          <text x="17" y="15" fontSize="15" fontWeight="700" fill="currentColor" textAnchor="middle">
+            42
+          </text>
+        </svg>
+      );
+    case "line":
+      return (
+        <svg {...p}>
+          <path d="M1 15l7-5 6 3 8-9 11 4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "bars":
+    case "list":
+      return (
+        <svg {...p}>
+          {[30, 22, 14, 8].map((w, i) => (
+            <rect key={i} x="1" y={1 + i * 4.4} width={w} height="3" rx="1.5" fill="currentColor" />
+          ))}
+        </svg>
+      );
+    default:
+      return (
+        <svg {...p}>
+          {[2, 7, 12].map((y) => (
+            <path key={y} d={`M1 ${y + 1}h32`} stroke="currentColor" strokeWidth="1.4" />
+          ))}
+        </svg>
+      );
+  }
+}
+
+/** A board the model laid out: created, with its saved queries, only when the user says so. */
+function BoardCard({ item, index, chatId, onToast, onSaved, onOpenBoard, onDismiss }: ItemProps) {
+  const b = item.board!;
+  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
+  const failed = b.tiles.filter((t) => !t.checked).length;
+  async function create() {
+    setCreating(true);
+    try {
+      const board = await api.ask.createBoard(chatId, index);
+      onSaved();
+      onOpenBoard(board.path);
+    } catch (e) {
+      onToast(`Not created: ${String(e).replace(/^Error: /, "")}`);
+    } finally {
+      setCreating(false);
+    }
+  }
+  const fresh = b.tiles.filter((t) => !t.query || b.path).length;
+  return (
+    <div className="ask-proposal ask-draft ask-board">
+      <span className="ask-proposal-title">{b.path ? "Board · created" : "Board · ready to create"}</span>
+      <span className="strong">{b.name}</span>
+      {item.text && <span>{item.text}</span>}
+      <div className="ask-board-tiles">
+        {b.tiles.map((t, i) => (
+          <button
+            key={i}
+            type="button"
+            className={`ask-board-tile${t.size === "large" ? " wide" : ""}${open === i ? " open" : ""}${t.checked ? "" : " failed"}`}
+            onClick={() => setOpen(open === i ? null : i)}
+            aria-expanded={open === i}
+            title={t.description || undefined}
+          >
+            <TileGlyph show={t.show} />
+            <span className="ask-board-tile-title">{t.title}</span>
+            <span className="muted">
+              {SHOWN[t.show] ?? t.show}
+              {t.checked ? "" : " · failed to plan"}
+            </span>
+          </button>
+        ))}
+      </div>
+      {open !== null && b.tiles[open] && (
+        <>
+          <SqlCode sql={b.tiles[open].sql} onCopied={(ok) => onToast(ok ? "SQL copied" : "Could not copy")} />
+          {b.tiles[open].checkDetail && <span className="ask-check-error m">{b.tiles[open].checkDetail}</span>}
+        </>
+      )}
+      <span className="muted">
+        {failed > 0
+          ? `${failed} tile${failed === 1 ? "" : "s"} did not plan; ask Rida to fix ${failed === 1 ? "it" : "them"}.`
+          : b.path
+            ? `Saved as ${b.path}${b.refreshMinutes > 0 ? `, runs every ${b.refreshMinutes} min while shown` : ""}.`
+            : `Every query only reads and was planned without errors. Creating it saves ${fresh} quer${fresh === 1 ? "y" : "ies"} in ${b.folder}/.`}
+      </span>
+      <div className="ask-actions">
+        {b.path ? (
+          <button className="btn primary" onClick={() => onOpenBoard(b.path)}>
+            Open board
+          </button>
+        ) : (
+          <>
+            <button className="btn primary" onClick={create} disabled={creating || failed > 0}>
+              Create board
+            </button>
+            <button className="btn" onClick={onDismiss}>
+              Dismiss
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * A tool step. A query it ran shows its result right away, as a chart when
  * the rows have that shape, and opens to show its SQL.

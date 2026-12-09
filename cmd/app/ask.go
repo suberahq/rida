@@ -43,7 +43,9 @@ const (
 	ItemProposal  ChatItemKind = "proposal"
 	// ItemSavedQuery is a saved query the model wrote, for the user to save.
 	ItemSavedQuery ChatItemKind = "saved-query"
-	ItemError      ChatItemKind = "error"
+	// ItemBoard is a board the model laid out, for the user to create.
+	ItemBoard ChatItemKind = "board"
+	ItemError ChatItemKind = "error"
 )
 
 // StepState is how a tool step went.
@@ -79,6 +81,40 @@ type ChatItem struct {
 	PolicyBlocked bool   `json:"policyBlocked"`
 	// A saved query the model wrote; its SQL is SQL.
 	Draft *SavedDraft `json:"draft"`
+	// A board the model laid out.
+	Board *BoardDraft `json:"board"`
+}
+
+// BoardDraft is a board the model laid out. It and the saved queries its
+// tiles need are files only once the user creates it.
+type BoardDraft struct {
+	Name           string `json:"name"`
+	RefreshMinutes int    `json:"refreshMinutes"`
+	// Folder is where the tiles' new saved queries go.
+	Folder string           `json:"folder"`
+	Tiles  []BoardDraftTile `json:"tiles"`
+	// Path is the board's file, once the user has created it.
+	Path string `json:"path"`
+}
+
+// BoardDraftTile is a tile of a BoardDraft: a saved query the user has,
+// or SQL saved as a new one when the board is created.
+type BoardDraftTile struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// Query is the saved query it shows: one the user has, or the one
+	// saved from SQL when the board was created.
+	Query string `json:"query"`
+	SQL   string `json:"sql"`
+	// Checked says the database planned SQL without errors.
+	Checked     bool           `json:"checked"`
+	CheckDetail string         `json:"checkDetail"`
+	Show        store.TileShow `json:"show"`
+	Size        store.TileSize `json:"size"`
+	Prefix      string         `json:"prefix"`
+	Suffix      string         `json:"suffix"`
+	// LowerIsBetter shows a fall as good news.
+	LowerIsBetter bool `json:"lowerIsBetter"`
 }
 
 // SavedDraft is a saved query the model wrote. It is a file only once the
@@ -682,6 +718,8 @@ func (s *AskService) runTool(ctx context.Context, c *chat, call ai.ToolCall) ai.
 		return ai.ToolResult{CallID: call.ID, Content: text}
 	case "propose_saved_query":
 		return s.proposeSaved(ctx, c, call)
+	case "propose_board":
+		return s.proposeBoard(ctx, c, call)
 	}
 	return fail("there is no tool called " + call.Name)
 }
@@ -787,25 +825,11 @@ func (s *AskService) proposeSaved(ctx context.Context, c *chat, call ai.ToolCall
 	if err := plannable(sql); err != nil {
 		item.Unchecked, item.CheckDetail = true, err.Error()
 		check = "It was not checked: " + err.Error()
+	} else if err := s.plan(ctx, c.state.SessionID, sql, draft.Params); err != nil {
+		item.CheckDetail = err.Error()
+		check = "Planning it failed: " + err.Error() + ". Fix it and propose it again."
 	} else {
-		// Planned with each parameter's default, or NULL without one, in a
-		// read-only transaction: EXPLAIN does not run it.
-		values := map[string]*string{}
-		types := map[string]string{}
-		for _, p := range draft.Params {
-			types[p.Name] = p.Type
-			if v, ok := paramDefault(p); ok {
-				values[p.Name] = &v
-			} else {
-				values[p.Name] = nil
-			}
-		}
-		_, _, _, err := s.mgr.QueryReadOnlyParams(ctx, c.state.SessionID, "EXPLAIN "+sql, values, types, 1000, readTimeout)
-		item.Checked = err == nil
-		if err != nil {
-			item.CheckDetail = err.Error()
-			check = "Planning it failed: " + err.Error() + ". Fix it and propose it again."
-		}
+		item.Checked = true
 	}
 	s.add(c, item)
 	return ai.ToolResult{CallID: call.ID, Content: "Shown to the user, who saves it with one click; it is not saved yet. " + check}
@@ -1120,6 +1144,8 @@ Use list_tables to see what exists and describe to read tables' columns and keys
 
 The user keeps queries they run again as saved queries: files with a name, a description and :name parameters, which they run from Rida's Saved page and show on boards. Use list_saved_queries to see them. When the user asks for a query to keep, or a report they will run again, write it with propose_saved_query: put values they will change (dates, days, statuses, ids) in :name parameters with a type and a default, and give choices when there are a few. To change a saved query, pass its path as replace. The user saves it with one click; it is not saved until then.
 
+When the user asks what to track or keep an eye on, or for a dashboard or board, look at the tables and check a few numbers first, then say in a few lines what is worth watching and why, and lay it out with propose_board: four to six tiles, each one statement that only reads, shown as a number (with the value before to compare, when there is one), a line over time, bars, a list or a table. The user creates it with one click.
+
 You cannot change data or schema. When a change would help, call propose_change with one SQL statement and a one-line summary: Rida shows it to the user, who reviews it and runs it themselves. Never say a change was made.
 
 Be brief and concrete. Lead with what you found, give the numbers, and say what you are unsure of. Do not repeat the tools' output in full; the user sees each step.`
@@ -1187,6 +1213,7 @@ func askTools() []ai.Tool {
 				"required": []string{"name", "sql"},
 			},
 		},
+		boardTool(),
 		{
 			Name:        "propose_change",
 			Description: "Propose one statement that changes data or schema, for the user to review and run. It does not run.",
@@ -1200,4 +1227,21 @@ func askTools() []ai.Tool {
 			},
 		},
 	}
+}
+
+// plan has the database plan sql, with each parameter's default or NULL
+// without one, in a read-only transaction: EXPLAIN does not run it.
+func (s *AskService) plan(ctx context.Context, sessionID, sql string, params []store.SavedParam) error {
+	values := map[string]*string{}
+	types := map[string]string{}
+	for _, p := range params {
+		types[p.Name] = p.Type
+		if v, ok := paramDefault(p); ok {
+			values[p.Name] = &v
+		} else {
+			values[p.Name] = nil
+		}
+	}
+	_, _, _, err := s.mgr.QueryReadOnlyParams(ctx, sessionID, "EXPLAIN "+sql, values, types, 1000, readTimeout)
+	return err
 }

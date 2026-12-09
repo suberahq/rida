@@ -37,6 +37,8 @@ type Props = {
   /** Opens Ask Rida with a question started. */
   onAsk: (text: string) => void;
   onToast: (text: string) => void;
+  /** A board to show, by path, each time n changes. */
+  show?: { path: string; n: number } | null;
 };
 
 type Run = { data?: TileResultData; running: boolean };
@@ -91,7 +93,7 @@ export function AddToBoard({ query, onToast }: { query: string; onToast: (msg: s
  * run read-only, parameters with the same name filled once above them, and
  * a refresh every few minutes while the board is shown.
  */
-export function BoardsView({ active, sessionId, connection, saved, onOpen, onAsk, onToast }: Props) {
+export function BoardsView({ active, sessionId, connection, saved, onOpen, onAsk, onToast, show }: Props) {
   const [list, setList] = useState<BoardInfo[] | null>(null);
   const [dir, setDir] = useState("");
   const [path, setPath] = useState("");
@@ -127,6 +129,10 @@ export function BoardsView({ active, sessionId, connection, saved, onOpen, onAsk
   useEffect(() => {
     if (active && list === null) reloadList();
   }, [active]);
+
+  useEffect(() => {
+    if (show) void reloadList(show.path);
+  }, [show?.n]);
 
   // An agent may make a board, or add tiles to the one shown. The board
   // shown loads again unless you are editing it, which would lose your edits.

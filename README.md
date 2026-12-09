@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>A fast, keyboard-first database client, built to be safe to hand to an agent.</strong>
+  <strong>The AI-native database client: fast, keyboard-first, and safe to hand to an agent.</strong>
 </p>
 
 <p align="center">
@@ -17,7 +17,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/table.png" alt="Rida browsing the orders table, with one row's details and the rows that point at it" width="900">
+  <img src="docs/screenshots/ask-board.gif" alt="Asked what to keep an eye on in a shop, Ask Rida reads the tables, checks revenue, failed payments and stuck orders with read-only queries, says what is worth watching, and lays out a board; one click creates it, and the board opens with live numbers, a revenue chart, orders by status and best sellers" width="900">
+</p>
+
+<p align="center">
+  <em>Ask what to keep an eye on. Rida checks your data with read-only
+  queries, says what is worth watching, and lays it out as a board you
+  create with one click: plain files you own, with live numbers.</em>
 </p>
 
 Rida is a desktop database client for people who live in their databases:
@@ -31,8 +37,13 @@ national animal.
 
 Rida is early. It works with **PostgreSQL** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
-charts, and writes saved queries you keep; agents with guarded access come
-next; see [What's next](#whats-next).
+charts, and writes the saved queries and boards you keep. Coding agents
+reach your databases through Rida over MCP, with reads masked and writes
+waiting for your approval; see [What's next](#whats-next).
+
+<p align="center">
+  <img src="docs/screenshots/table.png" alt="Rida browsing the orders table, with one row's details and the rows that point at it" width="900">
+</p>
 
 ## Contents
 
@@ -421,6 +432,13 @@ runs:
   database plans it before you see it. **Save** writes the file; then add it
   to a board from the same card. It can read your saved queries to reuse or
   change one, and changing one is shown as a replacement you approve.
+- **Boards it lays out.** Ask what to track, or for a dashboard, and Ask
+  Rida checks a few numbers, says what is worth watching, and proposes a
+  board: four to six tiles, each a query that only reads, shown as a
+  number against the period before, a line, bars, a list or a table. Every
+  query is planned by the database first. **Create board** saves the board
+  and a saved query for each tile, in a folder named after the board, and
+  opens it with live numbers.
 - **Changes you run.** It never writes: a change comes back as one statement,
   already checked by the database's planner, that you open in a query tab,
   review and run yourself.

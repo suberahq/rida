@@ -64,6 +64,8 @@ import type {
   About,
   AIProviderView,
   AISettingsView,
+  BoardDraft,
+  BoardDraftTile,
   ChatItem,
   ChatState,
   SavedDraft,
@@ -954,6 +956,8 @@ export const api = {
     },
     /** Saves the saved query the model wrote in a chat item; saving again writes over it. */
     saveDraft: async (chatId: string, item: number) => savedData(await AskSvc.SaveDraft(chatId, item)),
+    /** Creates the board the model laid out in a chat item, and the saved queries its tiles need. */
+    createBoard: async (chatId: string, item: number) => boardData(await AskSvc.CreateBoard(chatId, item)),
     /** Columns that look personal or secret and are not masked yet. */
     suggestMasks: async (sessionId: string) => (await AskSvc.SuggestMasks(sessionId)) ?? [],
     /** Reads one value of a column, read-only, and masks it as a model would see it. */
@@ -1116,10 +1120,12 @@ export function onTestProgress(l: (testId: string, steps: TestStep[]) => void): 
 }
 
 export type SavedDraftData = Omit<SavedDraft, "tags" | "params"> & { tags: string[]; params: SavedParamData[] };
-export type ChatItemData = Omit<ChatItem, "columns" | "rows" | "draft"> & {
+export type BoardDraftData = Omit<BoardDraft, "tiles"> & { tiles: BoardDraftTile[] };
+export type ChatItemData = Omit<ChatItem, "columns" | "rows" | "draft" | "board"> & {
   columns: string[];
   rows: (string | null)[][];
   draft: SavedDraftData | null;
+  board: BoardDraftData | null;
 };
 export type ChatStateData = Omit<ChatState, "items"> & { items: ChatItemData[] };
 export type AISettingsData = Omit<AISettingsView, "providers" | "masked" | "maskModes"> & {
@@ -1174,6 +1180,7 @@ function chatState(c: ChatState): ChatStateData {
             params: (it.draft.params ?? []).map((p) => ({ ...p, choices: p.choices ?? [] })),
           }
         : null,
+      board: it.board ? { ...it.board, tiles: it.board.tiles ?? [] } : null,
     })),
   };
 }
