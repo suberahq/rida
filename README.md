@@ -814,6 +814,7 @@ are kept separately, on your computer.
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move between rows in the results |
 | <kbd>←</kbd> <kbd>→</kbd> | Move between cells of the picked row |
 | <kbd>Space</kbd> | Open the cell in its viewer |
+| <kbd>⌘ C</kbd> / <kbd>Ctrl C</kbd> | Copy the focused cell, or the selected rows for a spreadsheet |
 | <kbd>E</kbd> | Edit the picked row |
 | <kbd>⌘ N</kbd> / <kbd>Ctrl N</kbd> | Add a row |
 | <kbd>Shift</kbd> click, <kbd>⌘</kbd> click, <kbd>⌘ A</kbd> | Select rows for a bulk change |

@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Clipboard } from "@wailsio/runtime";
 import { PlanView, type PlanState } from "./PlanView";
 import {
   api,
@@ -207,6 +208,15 @@ export const ended = (p: Progress | null | undefined) =>
 
 const isBusy = (err: unknown) =>
   String(err instanceof Error ? err.message : err).includes("already running");
+
+/** The most rows, from first to last selected, that Copy reads. */
+const MAX_COPY_SPAN = 10_000;
+
+/** A value as a tab-separated field, quoted when it holds a tab, newline or quote. */
+function tsvField(v: string | null): string {
+  if (v === null) return "";
+  return /[\t\n\r"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
 
 /** The query editor's height at first, its least, and the least left for results. */
 const EDITOR_HEIGHT = 136;
@@ -1211,6 +1221,55 @@ export const TabView = forwardRef<TabHandle, Props>(
       });
     }
 
+    /**
+     * Copies the selected rows, the focused cell, or the picked row, as
+     * text a spreadsheet pastes into cells: tab-separated, with a header
+     * row for rows. NULL is an empty cell.
+     */
+    async function copySelection() {
+      const cur = currentRef.current;
+      if (!cur) return;
+      const names = columns.map((c) => c.name);
+      let rows: Row[];
+      if (selection.size > 0) {
+        const picked = [...selection].sort((a, b) => a - b);
+        const first = picked[0];
+        const last = picked[picked.length - 1];
+        if (last - first >= MAX_COPY_SPAN) {
+          props.onToast(
+            `Copy takes up to ${MAX_COPY_SPAN.toLocaleString()} rows; export the result instead.`,
+          );
+          return;
+        }
+        const got = await api.rows(cur.id, first, last - first + 1);
+        rows = picked.map((i) => got[i - first]).filter(Boolean);
+      } else if (shownPick && cellCol !== null) {
+        const v = shownPick.values[cellCol];
+        await writeClipboard(v ?? "", "Copied the value");
+        return;
+      } else if (shownPick) {
+        rows = [shownPick.values];
+      } else return;
+      const text = [names, ...rows]
+        .map((r) => r.map(tsvField).join("\t"))
+        .join("\n");
+      await writeClipboard(
+        text,
+        rows.length === 1 ? "Copied 1 row" : `Copied ${rows.length} rows`,
+      );
+    }
+
+    async function writeClipboard(text: string, done: string) {
+      try {
+        // The app's clipboard, not the page's: the rows are read first,
+        // and the page may only write while a key press is handled.
+        await Clipboard.SetText(text);
+        props.onToast(done);
+      } catch {
+        props.onToast("Could not copy to the clipboard");
+      }
+    }
+
     /** Grid shortcuts for editing; true when e was one. */
     function onShortcut(e: React.KeyboardEvent): boolean {
       const mod = e.metaKey || e.ctrlKey;
@@ -1851,6 +1910,22 @@ export const TabView = forwardRef<TabHandle, Props>(
                 <div
                   className="results"
                   onKeyDown={(e) => {
+                    // Cmd C copies rows or a cell, unless text is selected.
+                    if (
+                      (e.metaKey || e.ctrlKey) &&
+                      !e.altKey &&
+                      e.key.toLowerCase() === "c" &&
+                      !(
+                        e.target instanceof HTMLInputElement ||
+                        e.target instanceof HTMLTextAreaElement
+                      ) &&
+                      !window.getSelection()?.toString() &&
+                      (selection.size > 0 || shownPick)
+                    ) {
+                      e.preventDefault();
+                      void copySelection();
+                      return;
+                    }
                     if (editable && onShortcut(e)) return;
                     // E edits the picked row, as in the design.
                     if (

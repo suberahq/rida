@@ -34,6 +34,7 @@ const SHORTCUTS: [string, string][] = [
   ["↑ ↓", "Move between rows in the results"],
   ["← →", "Move between cells of the picked row"],
   ["Space", "Open the cell in its viewer"],
+  [`${MOD} C`, "Copy the focused cell, or the selected rows for a spreadsheet"],
   ["E", "Edit the picked row"],
   [`${MOD} N`, "Add a row"],
   [`Shift click, ${MOD} click, ${MOD} A`, "Select rows for a bulk change"],
