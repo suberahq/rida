@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -75,5 +76,23 @@ func TestAgentActivity(t *testing.T) {
 	next := again.Today(day1.Add(24 * time.Hour))
 	if len(next.Counts) != 0 || next.Last["cursor"].IsZero() {
 		t.Fatalf("a new day: %+v", next)
+	}
+}
+
+// Agents saved before the organize tools existed get them; one switched
+// off keeps them off.
+func TestAgentToolsOrganizeDefault(t *testing.T) {
+	var old, off AgentTools
+	if err := json.Unmarshal([]byte(`{"schema":true,"read":true}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if !old.Organize || !old.Schema || old.Write {
+		t.Errorf("saved before organize: %+v", old)
+	}
+	if err := json.Unmarshal([]byte(`{"schema":true,"organize":false}`), &off); err != nil {
+		t.Fatal(err)
+	}
+	if off.Organize {
+		t.Error("organize switched off came back on")
 	}
 }

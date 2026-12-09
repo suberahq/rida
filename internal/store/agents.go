@@ -39,6 +39,19 @@ type AgentTools struct {
 	Organize bool `json:"organize"`
 }
 
+// UnmarshalJSON turns Organize on when the key is missing: agents saved
+// before it existed get it as new ones do, since it never touches the
+// database. One switched off is saved as false and stays off.
+func (t *AgentTools) UnmarshalJSON(b []byte) error {
+	type plain AgentTools
+	p := plain{Organize: true}
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*t = AgentTools(p)
+	return nil
+}
+
 // Agent is a program that uses Rida's tools over MCP, with an identity of
 // its own so its actions are told apart.
 type Agent struct {
