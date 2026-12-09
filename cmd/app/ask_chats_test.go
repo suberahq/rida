@@ -88,6 +88,28 @@ func TestAskKeepsChats(t *testing.T) {
 	if list, _ := ask.Chats("s1"); len(list) != 1 {
 		t.Errorf("one chat, kept again: %+v", list)
 	}
+	// Ended while it works, a chat goes on, and is kept when done.
+	model.steps = append(model.steps, ai.Response{Stop: ai.StopEnd, Message: ai.Message{Role: ai.RoleAssistant, Text: "Done while away."}})
+	model.mu.Lock()
+	if err := ask.Send(st.ID, "Count again", ""); err != nil {
+		t.Fatal(err)
+	}
+	if cur := ask.Current("s1"); cur == nil || cur.ID != st.ID || !cur.Busy {
+		t.Fatalf("current while working: %+v", cur)
+	}
+	ask.End(st.ID)
+	if cur := ask.Current("s1"); cur != nil {
+		t.Errorf("current after the end: %+v", cur)
+	}
+	model.mu.Unlock()
+	wait()
+	kept, _ := ask.Open("s1", st.ID)
+	if last := kept.Items[len(kept.Items)-1]; last.Text != "Done while away." {
+		t.Errorf("kept after the end: %+v", last)
+	}
+	if cur := ask.Current("s1"); cur == nil || cur.ID != st.ID || cur.Busy {
+		t.Errorf("current after opening: %+v", cur)
+	}
 	if err := ask.DeleteChat("s1", chat.ID); err != nil {
 		t.Fatal(err)
 	}

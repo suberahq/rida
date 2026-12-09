@@ -16,13 +16,13 @@ import (
 // kept, as history keeps statements and never values.
 
 // keep writes a chat once it has a question in it. A chat on a connection
-// that is not saved is not kept.
+// that is not saved is not kept, nor one deleted while it worked.
 func (s *AskService) keep(c *chat) {
 	if s.kept == nil {
 		return
 	}
 	s.mu.Lock()
-	if c.connID == "" || c.state.Busy || !asked(c.state.Items) {
+	if c.connID == "" || c.state.Busy || !asked(c.state.Items) || s.chats[c.state.ID] != c {
 		s.mu.Unlock()
 		return
 	}
@@ -86,6 +86,7 @@ func (s *AskService) Chats(sessionID string) ([]store.ChatInfo, error) {
 func (s *AskService) Open(sessionID, chatID string) (ChatState, error) {
 	s.mu.Lock()
 	if c, ok := s.chats[chatID]; ok && c.state.SessionID == sessionID {
+		c.ending, c.touched = false, time.Now()
 		st := cloneState(c.state)
 		s.mu.Unlock()
 		return st, nil
@@ -112,7 +113,7 @@ func (s *AskService) Open(sessionID, chatID string) (ChatState, error) {
 			items[i].State, items[i].Detail = AskStepFailed, "Stopped before it finished."
 		}
 	}
-	c.state.ID, c.state.Items, c.started = kept.ID, items, kept.Started
+	c.state.ID, c.state.Items, c.started, c.touched = kept.ID, items, kept.Started, time.Now()
 	c.history = historyOf(items)
 	s.mu.Lock()
 	s.chats[c.state.ID] = c
@@ -123,7 +124,7 @@ func (s *AskService) Open(sessionID, chatID string) (ChatState, error) {
 
 // DeleteChat forgets a kept chat, and ends it if it is open.
 func (s *AskService) DeleteChat(sessionID, chatID string) error {
-	s.End(chatID)
+	s.drop(chatID)
 	conn, ok := s.history.connection(sessionID)
 	if s.kept == nil || !ok || conn.ID == "" {
 		return nil

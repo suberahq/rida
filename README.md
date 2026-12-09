@@ -721,6 +721,9 @@ runs:
   They are kept in Rida's own folder, a folder per connection, without the
   rows the steps read: carrying a chat on, the model is told what was said
   and which queries ran, and runs them again to see rows.
+- **Work that goes on.** Close the panel, or move to another part of Rida,
+  and Ask Rida keeps working; open it again to see where it got to. When it
+  finishes with the panel closed, Rida says so.
 
 <img src="docs/screenshots/ask-saved-query.png" alt="A saved query Ask Rida wrote, with :weeks and :currency parameters, planned without errors and ready to save, above its answer with a table of orders by status" width="900">
 

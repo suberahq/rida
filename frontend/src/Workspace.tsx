@@ -6,6 +6,7 @@ import {
   onAgentOpen,
   onAgentRequest,
   onAgents,
+  onAskChat,
   type WriteRequestData,
   FilterOp,
   Notify,
@@ -148,6 +149,20 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   // Ask Rida beside the sections, and a nudge for settings to show AI.
   const [asking, setAsking] = useState(false);
   const [askDraft, setAskDraft] = useState<{ text: string; n: number } | null>(null);
+  // A chat left working with the panel closed says when it is done.
+  const askingRef = useRef(asking);
+  askingRef.current = asking;
+  useEffect(() => {
+    const working = new Set<string>();
+    return onAskChat((c) => {
+      if (c.sessionId !== session.id) return;
+      if (c.busy) {
+        working.add(c.id);
+      } else if (working.delete(c.id) && !askingRef.current) {
+        setToast("Ask Rida is done. Open Ask Rida to see the answer.");
+      }
+    });
+  }, [session.id]);
   // In a narrow window the tables list hides, and opens over the tabs.
   const [listOpen, setListOpen] = useState(false);
   // Side panel widths, dragged at their inner edge and kept across launches.

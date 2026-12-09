@@ -78,8 +78,19 @@ export function AskPanel({
     }
   }
 
-  /** Carries on the latest kept chat, or starts one. */
+  /** Opens on the chat still held, which may have worked on while the
+   * panel was closed; else carries on the latest kept chat, or starts one. */
   async function resume() {
+    const held = await api.ask.current(sessionId).catch(() => null);
+    if (held) {
+      chatId.current = held.id;
+      setChat(held);
+      setKept(null);
+      setError("");
+      setDismissed(new Set());
+      input.current?.focus();
+      return;
+    }
     const list = await api.ask.chats(sessionId).catch(() => []);
     await start(list[0]?.id ?? "");
   }
@@ -108,10 +119,9 @@ export function AskPanel({
   useEffect(() => {
     const off = onAskChat((c) => c.id === chatId.current && setChat(c));
     resume();
-    return () => {
-      off();
-      if (chatId.current) api.ask.end(chatId.current).catch(() => {});
-    };
+    // Closing the panel leaves the chat working: it is kept when done, and
+    // the panel opens on it again.
+    return off;
   }, [sessionId]);
 
   // The chat stays at its end as it grows (a chart takes its size a moment

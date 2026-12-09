@@ -951,6 +951,11 @@ export const api = {
   },
   ask: {
     start: async (sessionId: string) => chatState(await AskSvc.Start(sessionId)),
+    /** The session's chat still held, working or done, which the panel opens on; null when none. */
+    current: async (sessionId: string) => {
+      const c = await AskSvc.Current(sessionId);
+      return c ? chatState(c) : null;
+    },
     /** The chats kept for the session's connection, the latest first. */
     chats: async (sessionId: string): Promise<ChatInfoData[]> =>
       ((await AskSvc.Chats(sessionId)) ?? []) as unknown as ChatInfoData[],

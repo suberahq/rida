@@ -190,6 +190,12 @@ type chat struct {
 	connID    string
 	// started is when the chat began, as it is kept.
 	started time.Time
+	// touched is when the chat was last started, opened or asked, to
+	// find the one the panel shows when it opens again.
+	touched time.Time
+	// ending is set when the chat was ended while it worked: it finishes,
+	// is kept, and is then forgotten.
+	ending bool
 	// env is the connection's environment, in words.
 	env string
 }
@@ -242,6 +248,7 @@ func (s *AskService) Start(sessionID string) (ChatState, error) {
 	}
 	c.state.ID = s.newChatID()
 	s.mu.Lock()
+	c.touched = time.Now()
 	s.chats[c.state.ID] = c
 	s.mu.Unlock()
 	return c.state, nil
@@ -340,6 +347,7 @@ func (s *AskService) Send(chatID, text, focus string) error {
 	}
 	c.state.Items = append(c.state.Items, ChatItem{Kind: ItemUser, Text: text})
 	c.state.Busy = true
+	c.ending, c.touched = false, time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), chatTimeout)
 	c.cancel = cancel
 	c.history = append(c.history, ai.Message{Role: ai.RoleUser, Text: c.preamble(focus) + text})
@@ -371,8 +379,22 @@ func (s *AskService) Stop(chatID string) {
 	}
 }
 
-// End forgets a chat.
+// End forgets a chat. One still working goes on, so its answer is kept,
+// and is forgotten when it is done; Stop stops it.
 func (s *AskService) End(chatID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.chats[chatID]; ok {
+		if c.state.Busy {
+			c.ending = true
+			return
+		}
+		delete(s.chats, chatID)
+	}
+}
+
+// drop stops a chat and forgets it.
+func (s *AskService) drop(chatID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.chats[chatID]; ok {
@@ -381,6 +403,25 @@ func (s *AskService) End(chatID string) {
 		}
 		delete(s.chats, chatID)
 	}
+}
+
+// Current is the session's chat Ask Rida still holds, the one last
+// started, opened or asked, working or not; nil when there is none. The
+// panel opens on it, so a chat left while it worked shows how it went.
+func (s *AskService) Current(sessionID string) *ChatState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var last *chat
+	for _, c := range s.chats {
+		if c.state.SessionID == sessionID && !c.ending && (last == nil || c.touched.After(last.touched)) {
+			last = c
+		}
+	}
+	if last == nil {
+		return nil
+	}
+	st := cloneState(last.state)
+	return &st
 }
 
 // LastSent is what the last request to any model contained.
@@ -527,6 +568,11 @@ func (s *AskService) work(ctx context.Context, c *chat) {
 		s.mu.Unlock()
 		s.emit(cloneState(state))
 		s.keep(c)
+		s.mu.Lock()
+		if c.ending && !c.state.Busy {
+			delete(s.chats, c.state.ID)
+		}
+		s.mu.Unlock()
 	}()
 	tools := askTools()
 	for step := 0; step < maxSteps; step++ {
