@@ -70,6 +70,7 @@ func (msDriver) Capabilities() driver.Capabilities {
 		EditRows:         true,
 		Explain:          true,
 		Activity:         true,
+		Health:           true,
 	}
 }
 

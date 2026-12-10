@@ -28,7 +28,15 @@ const RESULT: Record<string, string> = {
 };
 
 /** Checks whose items are tables, or indexes of a table, to open. */
-const TABLE_ITEMS = new Set(["missing-indexes", "bloat", "vacuum", "unused-indexes", "invalid-indexes"]);
+const TABLE_ITEMS = new Set([
+  "missing-indexes",
+  "bloat",
+  "vacuum",
+  "unused-indexes",
+  "invalid-indexes",
+  "auto-increment",
+  "identity",
+]);
 
 /**
  * HealthView is the design's health dashboard: figures for the database,

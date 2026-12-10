@@ -189,9 +189,16 @@ tried before you approve. **Activity** lists MySQL's process list with the
 transaction each session holds open, and, from performance_schema, the
 InnoDB locks each holds or waits for and the session it waits on; it
 stops a statement with KILL QUERY and ends a session with KILL. Without
-the PROCESS privilege it shows only your own sessions. Importing files,
-editing structure in place, Health, Backup and Restore are not built for
-MySQL yet, nor Explain on MariaDB.
+the PROCESS privilege it shows only your own sessions.
+
+**Health** on MySQL and MariaDB checks every database you can see for long
+queries, idle transactions, unused indexes, large tables mostly read by
+full scans, AUTO_INCREMENT columns near their type's limit, replication
+that has stopped or fallen behind, and connections in use, with the
+buffer pool's hit rate above them. Index use comes from
+performance_schema and counts since the server started; with it off,
+those two checks are skipped. Importing files, editing structure in place,
+Backup and Restore are not built for MySQL yet, nor Explain on MariaDB.
 
 #### A SQL Server database
 
@@ -217,8 +224,8 @@ Writes are tried first in a transaction that is rolled back, schema changes
 included, since SQL Server can roll those back too. SQL Server has no
 read-only session, so Rida keeps one itself: Ask Rida, agents, lookups and
 read-only policies run only statements that read, inside a transaction that
-is always rolled back. Editing structure, Import, Health and Windows or
-Microsoft Entra logins are not built for SQL Server yet.
+is always rolled back. Editing structure, Import and Windows or Microsoft
+Entra logins are not built for SQL Server yet.
 
 **Activity** lists the users' sessions with the statement each runs, or
 ran last, what it waits for and who blocks it, how long its transaction is
@@ -227,6 +234,14 @@ VIEW SERVER STATE to show sessions other than your own. SQL Server stops a
 statement only from the session that sent it, so the monitor cannot cancel
 another session's statement; it ends the session with KILL, which rolls
 back its transaction.
+
+**Health** on SQL Server checks for long queries, idle transactions,
+unused indexes, the indexes the optimizer wanted while planning queries
+(with the CREATE INDEX for each, leaving out those another one covers),
+IDENTITY columns near their type's limit, a transaction log filling up and
+what keeps it from being reused, and connections in use. Index use and
+the cache hit rate count since the server started, and need VIEW SERVER
+STATE.
 
 **Explain** reads SQL Server's XML showplan as a tree of steps with their
 costs, or, for a statement that only reads, runs it in a transaction that
@@ -631,11 +646,12 @@ with the reason for each. Files are read on your computer.
 
 <img src="docs/screenshots/health.png" alt="Health: database size, connections, cache hit rate and oldest transaction, then eleven checks with a long query, bloat, a sequence near its limit and an invalid index found" width="900">
 
-**Health** runs eleven fixed checks against the database's statistics: long
+**Health** runs fixed checks against the database's statistics. On
+PostgreSQL there are eleven: long
 queries, transactions left idle, unused and missing indexes, dead rows,
 tables due a vacuum, transaction ID wraparound, sequences near their limit,
 invalid indexes, replication lag and stale slots, and connections in use.
-Each says pass, warning or fail and why, in plain words. Expand one to see
+MySQL and SQL Server have checks of their own, listed under each engine. Each says pass, warning or fail and why, in plain words. Expand one to see
 what it found and what it measures; where there is something to do, it
 offers the SQL to review in a query tab, the tables to open, or the activity
 monitor. Nothing runs by itself. A check that cannot tell yet, such as
@@ -1224,8 +1240,8 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
-  structure, editing ClickHouse rows, Health, Activity on ClickHouse, and
-  Explain on ClickHouse.
+  structure, editing ClickHouse rows, and Health, Activity and Explain on
+  ClickHouse.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by
