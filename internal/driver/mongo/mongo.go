@@ -56,7 +56,9 @@ func (mgDriver) Info() driver.Info {
 	}
 }
 
-func (mgDriver) Capabilities() driver.Capabilities { return driver.Capabilities{} }
+func (mgDriver) Capabilities() driver.Capabilities {
+	return driver.Capabilities{Activity: true, Health: true}
+}
 
 func (mgDriver) Dialect() driver.Dialect { return dialect{} }
 
@@ -126,7 +128,10 @@ func offersTLS(ctx context.Context, cfg driver.ConnConfig) bool {
 }
 
 func open(ctx context.Context, cfg driver.ConnConfig, srv, secure bool, authSource string) (*mgConn, error) {
-	opts := options.Client().SetAppName("Rida").SetServerSelectionTimeout(selectTimeout).SetConnectTimeout(10 * time.Second).SetMaxPoolSize(2)
+	// The name tells this connection's own operations from the server's
+	// others, in Activity.
+	app := "Rida " + newAppID()
+	opts := options.Client().SetAppName(app).SetServerSelectionTimeout(selectTimeout).SetConnectTimeout(10 * time.Second).SetMaxPoolSize(2)
 	host := cfg.Host
 	if srv {
 		opts.ApplyURI("mongodb+srv://" + host + "/")
@@ -174,7 +179,7 @@ func open(ctx context.Context, cfg driver.ConnConfig, srv, secure bool, authSour
 	if err != nil {
 		return nil, err
 	}
-	c := &mgConn{client: client, dbName: cfg.Database, samples: map[string]sample{}}
+	c := &mgConn{app: app, client: client, dbName: cfg.Database, samples: map[string]sample{}, sessionNumbers: map[string]int32{}}
 	if c.dbName == "" {
 		c.dbName = "test"
 	}
@@ -193,6 +198,7 @@ func (d tunnelDialer) DialContext(ctx context.Context, network, addr string) (ne
 }
 
 type mgConn struct {
+	app     string // the name the connection gives the server
 	client  *mongo.Client
 	db      *mongo.Database
 	dbName  string
@@ -202,6 +208,10 @@ type mgConn struct {
 	closed   bool
 	readOnly bool
 	samples  map[string]sample
+	// sessionNumbers number idle sessions holding a transaction, which
+	// have no connection to go by, for Activity.
+	sessionNumbers map[string]int32
+	lastNumber     int32
 }
 
 // hello reads the server's version, and checks the login by listing the

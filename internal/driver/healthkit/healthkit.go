@@ -175,8 +175,13 @@ func IdleTransactions(sessions []Session) driver.HealthCheck {
 // ConnectionUse weighs the sessions open against the server's limit, and
 // lists them by program.
 func ConnectionUse(sessions []Session, max int) driver.HealthCheck {
+	return ConnectionCount(sessions, len(sessions), max)
+}
+
+// ConnectionCount is ConnectionUse for a server that counts its
+// connections, n, beyond the sessions the login may list.
+func ConnectionCount(sessions []Session, n, max int) driver.HealthCheck {
 	ch := Check("connections", "Connection usage", AboutConnections)
-	n := len(sessions)
 	if max <= 0 {
 		ch.Status, ch.Detail = driver.HealthSkipped, fmt.Sprintf("%s open; the server's limit is unknown", Many(n, "session", "sessions"))
 		return ch

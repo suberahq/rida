@@ -80,9 +80,7 @@ func (c *rdConn) Health(ctx context.Context) (driver.Health, error) {
 	h.Largest = c.largest(ctx)
 	act, aerr := c.Activity(ctx)
 	sessions := hk.Sessions(act)
-	if aerr == nil {
-		h.Connections = len(sessions)
-	}
+	h.Connections = int(num(inf, "connected_clients"))
 	h.Checks = append(h.Checks,
 		memoryCheck(inf),
 		evictionsCheck(inf),
@@ -94,10 +92,10 @@ func (c *rdConn) Health(ctx context.Context) (driver.Health, error) {
 	if aerr != nil {
 		h.Checks = append(h.Checks, hk.Skipped("connections", "Connections", hk.AboutConnections, "Rida may not list the clients: "+aerr.Error()))
 	} else {
-		ch := hk.ConnectionUse(sessions, h.MaxConnections)
+		ch := hk.ConnectionCount(sessions, h.Connections, h.MaxConnections)
 		if r := num(inf, "rejected_connections"); r > 0 && ch.Status == driver.HealthPass {
 			ch.Status = driver.HealthWarning
-			ch.Detail += fmt.Sprintf(" %s refused since the server started, at maxclients.", hk.Many(int(r), "1 connection was", hk.Number(r)+" connections were"))
+			ch.Detail += fmt.Sprintf("; %s refused since the server started, at maxclients", hk.Many(int(r), "1 connection was", hk.Number(r)+" connections were"))
 		}
 		h.Checks = append(h.Checks, ch)
 	}
@@ -131,11 +129,11 @@ func memoryCheck(inf map[string]string) driver.HealthCheck {
 		limit, against = num(inf, "total_system_memory"), "the machine's memory"
 	}
 	if limit <= 0 {
-		ch.Detail = hk.ByteSize(used) + " in use; Redis does not say how much it may use."
+		ch.Detail = hk.ByteSize(used) + " in use; Redis does not say how much it may use"
 		return ch
 	}
 	share := float64(used) / float64(limit)
-	ch.Detail = fmt.Sprintf("%s in use, %s of %s (%s).", hk.ByteSize(used), hk.Percent(share), against, hk.ByteSize(limit))
+	ch.Detail = fmt.Sprintf("%s in use, %s of %s (%s)", hk.ByteSize(used), hk.Percent(share), against, hk.ByteSize(limit))
 	full := "keys are evicted by " + policy
 	if policy == "noeviction" || policy == "" {
 		full = "writes are refused"
@@ -143,10 +141,10 @@ func memoryCheck(inf map[string]string) driver.HealthCheck {
 	switch {
 	case share >= memoryFail:
 		ch.Status = driver.HealthFail
-		ch.Detail += " At the limit " + full + "."
+		ch.Detail += "; at the limit " + full
 	case share >= memoryWarn:
 		ch.Status = driver.HealthWarning
-		ch.Detail += " At the limit " + full + "."
+		ch.Detail += "; at the limit " + full
 	}
 	return ch
 }
@@ -155,11 +153,11 @@ func evictionsCheck(inf map[string]string) driver.HealthCheck {
 	ch := hk.Check("evictions", "Evicted keys", aboutEvictions)
 	n := num(inf, "evicted_keys")
 	if n == 0 {
-		ch.Detail = "No key was evicted since the server started."
+		ch.Detail = "No key was evicted since the server started"
 		return ch
 	}
 	ch.Status = driver.HealthWarning
-	ch.Detail = fmt.Sprintf("%s evicted since the server started, to stay under maxmemory. If Redis holds more than a cache, raise maxmemory.",
+	ch.Detail = fmt.Sprintf("%s evicted since the server started, to stay under maxmemory; if Redis holds more than a cache, raise maxmemory",
 		hk.Many(int(n), "1 key was", hk.Number(n)+" keys were"))
 	return ch
 }
@@ -179,7 +177,7 @@ func (c *rdConn) persistenceCheck(ctx context.Context, inf map[string]string) dr
 	}
 	if len(problems) > 0 {
 		ch.Status = driver.HealthFail
-		ch.Detail = upperFirst(strings.Join(problems, ", and ")) + "; read the server's log for why."
+		ch.Detail = upperFirst(strings.Join(problems, ", and ")) + "; read the server's log for why"
 		return ch
 	}
 	saves := ""
@@ -192,16 +190,16 @@ func (c *rdConn) persistenceCheck(ctx context.Context, inf map[string]string) dr
 	age := time.Since(time.Unix(num(inf, "rdb_last_save_time"), 0))
 	switch {
 	case aof:
-		ch.Detail = "Every write goes to the append-only file, and the last writes worked."
+		ch.Detail = "Every write goes to the append-only file, and the last writes worked"
 	case saves == "":
 		ch.Status = driver.HealthWarning
-		ch.Detail = "Neither snapshots nor an append-only file are on, so a restart loses every key."
+		ch.Detail = "Neither snapshots nor an append-only file are on, so a restart loses every key"
 	case changes > 0 && age > saveStale:
 		ch.Status = driver.HealthWarning
-		ch.Detail = fmt.Sprintf("The last snapshot is %s old, and %s since are not saved.", hk.Duration(age.Milliseconds()),
+		ch.Detail = fmt.Sprintf("The last snapshot is %s old, and %s since are not saved", hk.Duration(age.Milliseconds()),
 			hk.Many(int(changes), "1 change", hk.Number(changes)+" changes"))
 	default:
-		ch.Detail = "Snapshots are on, and the last one worked."
+		ch.Detail = "Snapshots are on, and the last one worked"
 	}
 	return ch
 }
@@ -210,10 +208,10 @@ func fragmentationCheck(inf map[string]string) driver.HealthCheck {
 	ch := hk.Check("fragmentation", "Fragmentation", aboutFrag)
 	ratio, _ := strconv.ParseFloat(inf["mem_fragmentation_ratio"], 64)
 	waste := num(inf, "used_memory_rss") - num(inf, "used_memory")
-	ch.Detail = fmt.Sprintf("The server holds %.2f times the memory its data uses.", ratio)
+	ch.Detail = fmt.Sprintf("The server holds %.2f times the memory its data uses", ratio)
 	if ratio > fragWarn && waste >= fragWaste {
 		ch.Status = driver.HealthWarning
-		ch.Detail += fmt.Sprintf(" %s is unused; activedefrag can give it back.", hk.ByteSize(waste))
+		ch.Detail += fmt.Sprintf("; %s is unused, and activedefrag can give it back", hk.ByteSize(waste))
 	}
 	return ch
 }
@@ -239,11 +237,11 @@ func (c *rdConn) slowCheck(ctx context.Context) driver.HealthCheck {
 		ch.Items = append(ch.Items, driver.HealthItem{Name: name, Detail: detail, Bytes: -1})
 	}
 	if len(ch.Items) == 0 {
-		ch.Detail = "No command in the last hour was slow enough for the slow log."
+		ch.Detail = "No command in the last hour was slow enough for the slow log"
 		return ch
 	}
 	ch.Status = driver.HealthWarning
-	ch.Detail = fmt.Sprintf("%s in the last hour; the slowest took %s, while every other client waited.",
+	ch.Detail = fmt.Sprintf("%s in the last hour; the slowest took %s, while every other client waited",
 		hk.Many(len(ch.Items), "1 slow command", fmt.Sprintf("%d slow commands", len(ch.Items))), durationText(worst))
 	ch.Items = hk.Limit(ch.Items)
 	return ch
@@ -262,18 +260,18 @@ func replicationCheck(inf map[string]string) driver.HealthCheck {
 		ch.Items = append(ch.Items, driver.HealthItem{Name: inf["master_host"] + ":" + inf["master_port"], Bytes: -1})
 		if inf["master_link_status"] != "up" {
 			ch.Status = driver.HealthFail
-			ch.Detail = "This replica is not connected to its primary, so it serves old data."
+			ch.Detail = "This replica is not connected to its primary, so it serves old data"
 			if down := num(inf, "master_link_down_since_seconds"); down > 0 {
-				ch.Detail = fmt.Sprintf("This replica lost its primary %s ago, so it serves old data.", hk.Duration(down*1000))
+				ch.Detail = fmt.Sprintf("This replica lost its primary %s ago, so it serves old data", hk.Duration(down*1000))
 			}
 			return ch
 		}
-		ch.Detail = "This replica is connected to its primary."
+		ch.Detail = "This replica is connected to its primary"
 		return ch
 	}
 	n := num(inf, "connected_slaves")
 	if n == 0 {
-		return hk.Skipped(ch.ID, ch.Name, ch.About, "The server has no replicas.")
+		return hk.Skipped(ch.ID, ch.Name, ch.About, "The server has no replicas")
 	}
 	var worst int64
 	for i := int64(0); i < n; i++ {
@@ -288,7 +286,7 @@ func replicationCheck(inf map[string]string) driver.HealthCheck {
 		item := driver.HealthItem{Name: fields["ip"] + ":" + fields["port"], Detail: fields["state"] + ", " + hk.Duration(lag) + " behind", Bytes: -1}
 		ch.Items = append(ch.Items, item)
 	}
-	ch.Detail = fmt.Sprintf("%s; the furthest is %s behind.", hk.Many(int(n), "1 replica", fmt.Sprintf("%d replicas", n)), hk.Duration(worst))
+	ch.Detail = fmt.Sprintf("%s; the furthest is %s behind", hk.Many(int(n), "1 replica", fmt.Sprintf("%d replicas", n)), hk.Duration(worst))
 	switch {
 	case worst >= lagFail.Milliseconds():
 		ch.Status = driver.HealthFail

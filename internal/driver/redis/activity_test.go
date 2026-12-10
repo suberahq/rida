@@ -110,7 +110,7 @@ func TestHealth(t *testing.T) {
 			t.Errorf("no %s check", id)
 		}
 	}
-	if p := got["persistence"]; p.Status != driver.HealthPass || p.Detail != "Every write goes to the append-only file, and the last writes worked." {
+	if p := got["persistence"]; p.Status != driver.HealthPass || p.Detail != "Every write goes to the append-only file, and the last writes worked" {
 		t.Errorf("persistence %+v", p)
 	}
 	if r := got["replication"]; r.Status != driver.HealthSkipped {

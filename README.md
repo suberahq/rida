@@ -324,9 +324,21 @@ finds and aggregations are reads, and an `updateMany` or `deleteMany` with
 an empty filter counts as a write without WHERE. MongoDB cannot try a
 write first and roll it back, so writes run as reviewed. Read-only
 sessions and Ask Rida refuse any statement that writes, and an agent's
-writes wait for your approval. Explain,
-editing documents in the grid, Import, Health and Activity are not built
-for MongoDB yet.
+writes wait for your approval.
+
+**Activity** lists the server's operations from `$currentOp`: each
+client's user, program, address and database, what it is running as
+JSON, for how long, and whether it waits for a lock; and on a replica
+set, sessions idle inside a transaction. Without the inprog privilege it
+shows the login's own. **Cancel statement** stops an operation with
+killOp; **End session** runs killSessions, which also aborts its
+transaction. MongoDB cannot close another client's connection. **Health**
+shows the size of the database's collections and indexes, the cache hit
+rate, connections and the largest collections, and checks long-running
+operations, idle transactions, indexes no query has used (with a script
+of `dropIndex` calls to review), large collections read whole, the
+replica set's members and lag, and changes waiting in the cache. Explain,
+editing documents in the grid and Import are not built for MongoDB yet.
 
 #### A Redis database
 
@@ -1325,7 +1337,7 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
-  Explain on MongoDB, and Health and Activity on MongoDB.
+  and Explain on MongoDB.
 - **More of Weaviate:** adding and changing objects, and searching by
   meaning from the grid.
 
