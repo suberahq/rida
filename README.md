@@ -213,9 +213,19 @@ Writes are tried first in a transaction that is rolled back, schema changes
 included, since SQL Server can roll those back too. SQL Server has no
 read-only session, so Rida keeps one itself: Ask Rida, agents, lookups and
 read-only policies run only statements that read, inside a transaction that
-is always rolled back. Explain, editing structure, Import, Health, Activity
-and Windows or Microsoft Entra logins are not built for SQL Server yet;
-without a plan to price, a policy's cost limit stops every write.
+is always rolled back. Editing structure, Import, Health, Activity and
+Windows or Microsoft Entra logins are not built for SQL Server yet.
+
+**Explain** reads SQL Server's XML showplan as a tree of steps with their
+costs, or, for a statement that only reads, runs it in a transaction that
+is rolled back to measure each step's rows and time. It shows the indexes
+SQL Server says it misses, with the CREATE INDEX to review, a scan that
+reads most of a big table to keep a few rows, a sort that spilled to
+tempdb, and estimates far from what was read, with UPDATE STATISTICS to
+refresh them. Planned without running, parameters are planned as variables
+of their types, not for their values. A policy's cost limit judges a write
+by its plan; SQL Server's costs are its own units, far smaller than
+PostgreSQL's, so set the limit from the costs Explain shows.
 
 **Editing rows** works as it does on PostgreSQL: each change is tried in a
 transaction that is rolled back, and the review shows what would fail before
@@ -1202,7 +1212,7 @@ The design covers more than is built. Planned next:
   each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
   structure, editing ClickHouse rows, Health and Activity, and Explain on
-  ClickHouse and SQL Server.
+  ClickHouse.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by
