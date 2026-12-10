@@ -504,6 +504,16 @@ REST line, and the undo script writes each object back whole, vectors
 included. A commit that fails part way keeps the changes before it, and
 says so.
 
+**Import** adds each row of a CSV or Excel file as an object, into a
+tenant's table too, its values written as their properties' types and a
+reference as the ids it points to. Objects get vectors only from a
+vectorizer. A row with an `_id` already there is skipped or updates the
+object; rows with an `_id` go in one at a time, since a batch would
+replace an object another session added meanwhile, and rows without one
+go in by batch with an id Rida makes. A failure keeps what came before,
+and the undo script deletes the objects added and writes updated ones back
+whole.
+
 **Health** reads the cluster's nodes and shards. Its figures are the
 objects held, how many nodes are healthy, the shards and the objects
 waiting to be indexed, with the largest collections and tenants by
