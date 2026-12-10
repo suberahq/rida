@@ -185,9 +185,13 @@ roll back, and says so when you try.
 MySQL commits a change to a table, and anything a procedure does, as it
 runs, so a write review tries only INSERT, UPDATE, DELETE and REPLACE first
 and rolls them back; for other statements it says that nothing could be
-tried before you approve. Importing files, editing structure in place,
-Health, Activity, Backup and Restore are not built for MySQL yet, nor
-Explain on MariaDB.
+tried before you approve. **Activity** lists MySQL's process list with the
+transaction each session holds open, and, from performance_schema, the
+InnoDB locks each holds or waits for and the session it waits on; it
+stops a statement with KILL QUERY and ends a session with KILL. Without
+the PROCESS privilege it shows only your own sessions. Importing files,
+editing structure in place, Health, Backup and Restore are not built for
+MySQL yet, nor Explain on MariaDB.
 
 #### A SQL Server database
 
@@ -213,8 +217,16 @@ Writes are tried first in a transaction that is rolled back, schema changes
 included, since SQL Server can roll those back too. SQL Server has no
 read-only session, so Rida keeps one itself: Ask Rida, agents, lookups and
 read-only policies run only statements that read, inside a transaction that
-is always rolled back. Editing structure, Import, Health, Activity and
-Windows or Microsoft Entra logins are not built for SQL Server yet.
+is always rolled back. Editing structure, Import, Health and Windows or
+Microsoft Entra logins are not built for SQL Server yet.
+
+**Activity** lists the users' sessions with the statement each runs, or
+ran last, what it waits for and who blocks it, how long its transaction is
+open, and the locks it holds on this database's tables and rows; it needs
+VIEW SERVER STATE to show sessions other than your own. SQL Server stops a
+statement only from the session that sent it, so the monitor cannot cancel
+another session's statement; it ends the session with KILL, which rolls
+back its transaction.
 
 **Explain** reads SQL Server's XML showplan as a tree of steps with their
 costs, or, for a statement that only reads, runs it in a transaction that
@@ -639,7 +651,8 @@ own connection, with short lock and statement timeouts.
 
 <img src="docs/screenshots/activity.png" alt="The activity monitor: a session left idle in a transaction holds a row that two others wait for" width="900">
 
-**Activity**, opened from Health, lists the server's sessions every two seconds, the ones causing
+**Activity**, opened from Health (or in its place, on an engine without
+health checks), lists the server's sessions every two seconds, the ones causing
 trouble first: a session blocking others, sessions waiting for a lock, and
 transactions left open. Pick one to see its statement, the locks it holds
 and who it blocks, then cancel its statement or end the session. Ending a
@@ -1211,8 +1224,8 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
-  structure, editing ClickHouse rows, Health and Activity, and Explain on
-  ClickHouse.
+  structure, editing ClickHouse rows, Health, Activity on ClickHouse, and
+  Explain on ClickHouse.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

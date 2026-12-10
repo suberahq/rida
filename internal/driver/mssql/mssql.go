@@ -69,6 +69,7 @@ func (msDriver) Capabilities() driver.Capabilities {
 		TransactionalDDL: true,
 		EditRows:         true,
 		Explain:          true,
+		Activity:         true,
 	}
 }
 
@@ -330,10 +331,13 @@ func (c *msConn) queryRows(ctx context.Context, query string, args ...any) (*sql
 	return rows, c.fail(ctx, err)
 }
 
+// followSQL is what follow runs, which the activity monitor leaves out.
+const followSQL = "SELECT @@TRANCOUNT"
+
 // follow reads whether the session is in a transaction after a statement.
 func (c *msConn) follow(ctx context.Context) {
 	var n int
-	if c.conn.QueryRowContext(context.WithoutCancel(ctx), "SELECT @@TRANCOUNT").Scan(&n) == nil {
+	if c.conn.QueryRowContext(context.WithoutCancel(ctx), followSQL).Scan(&n) == nil {
 		c.mu.Lock()
 		c.inTx = n > 0
 		c.mu.Unlock()

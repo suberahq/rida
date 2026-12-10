@@ -291,6 +291,9 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   /** Shows a section; Tables and Query bring forward their latest tab. */
   function show(s: Section) {
     if (unused.has(s)) return;
+    // An engine with sessions to watch but no health checks: Health is
+    // the activity monitor.
+    if (s === "health" && !session.capabilities.Health && session.capabilities.Activity) s = "activity";
     if (s === "tables" || s === "query") {
       const wanted = (t: TabSpec) => (s === "query" ? t.kind === "query" : t.kind !== "query");
       const latest = [...shownOrder.current].reverse().find((id) => tabs.some((t) => t.id === id && wanted(t)));
