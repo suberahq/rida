@@ -347,8 +347,21 @@ and what it read and dropped. Updates and deletes are planned without
 running. The plan check points out large collections read whole for a
 filter, large sorts done in memory, and index scans that leave most
 documents read for nothing, each with a `createIndex` to review that puts
-the fields matched exactly first, then the sort, then ranges. Editing
-documents in the grid and Import are not built for MongoDB yet.
+the fields matched exactly first, then the sort, then ranges.
+
+**Editing documents in the grid** changes a document's top-level fields,
+adds documents and deletes them. A value goes back as the type its field
+holds in that document, or in the collection's sample when the document
+lacks it: a number stays a long or a decimal, an ObjectId and a date stay
+themselves, and embedded documents and arrays are written as Extended
+JSON. A new document without an `_id` gets an ObjectId. Each change
+applies only while the document still holds what Rida read, and the
+review shows each as the mongosh statement it runs, with an undo script
+that puts the documents back. MongoDB changes documents one at a time
+without a transaction, so a commit that fails part way keeps the changes
+before it, and says so. A document's `_id`, binary data and regular
+expressions are not changed from the grid. Import is not built for
+MongoDB yet.
 
 #### A Redis database
 
@@ -1346,7 +1359,7 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of MongoDB and Redis:** editing documents and keys in the grid.
+- **More of Redis:** editing keys in the grid.
 - **More of Weaviate:** adding and changing objects, and searching by
   meaning from the grid.
 

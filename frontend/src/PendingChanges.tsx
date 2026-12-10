@@ -1,6 +1,6 @@
 import { Clipboard } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
-import { api, RowChangeKind, type DbObject, type RowsPlanData, type SessionInfo } from "./api";
+import { api, engineInfo, RowChangeKind, type DbObject, type RowsPlanData, type SessionInfo } from "./api";
 import { envLabel } from "./ConnectForm";
 import { fieldCount, kindLabel, listWords, plural, type PendingChange } from "./edits";
 import { SqlText } from "./SavedView";
@@ -344,7 +344,7 @@ export function PendingChanges(props: Props) {
           Discard all
         </button>
         <button className="btn" onClick={copySql} disabled={!fresh}>
-          Copy SQL
+          Copy {engineInfo(session.driver)?.queryLanguage || "SQL"}
         </button>
         <button
           className={`btn ${production ? "prod" : "primary"}`}

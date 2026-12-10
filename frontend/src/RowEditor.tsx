@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
   api,
+  engineInfo,
   RowChangeKind,
   type Column,
   type ColumnRef,
@@ -439,7 +440,8 @@ export function RowEditor(props: Props) {
           <h2>What will run</h2>
           {!checked ? (
             <p className="muted">
-              Change a field and the SQL appears here, checked against the database before anything is sent.
+              Change a field and the {engineInfo(session.driver)?.queryLanguage || "SQL"} appears here, checked against
+              the database before anything is sent.
             </p>
           ) : planError ? (
             <div className="message failed">{planError}</div>

@@ -514,7 +514,8 @@ func (c *mgConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 	for _, f := range s.cols {
 		sc := driver.StructColumn{Name: f.Name, Type: f.Type, NotNull: f.Name == "_id" || rules.required[f.Name]}
 		if f.Name == "_id" {
-			sc.Keys = append(sc.Keys, "pk")
+			// MongoDB gives a document without one an ObjectId.
+			sc.Keys, sc.Default = append(sc.Keys, "pk"), "ObjectId()"
 		} else if unique[f.Name] {
 			sc.Keys = append(sc.Keys, "unique")
 		}
@@ -598,12 +599,4 @@ func (c *mgConn) PlanStructure(context.Context, driver.Object, []driver.ColumnCh
 
 func (c *mgConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *mgConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *mgConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
 }
