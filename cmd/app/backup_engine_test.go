@@ -299,10 +299,10 @@ func TestRedisBackupAndRestore(t *testing.T) {
 	rs := &RestoreService{backups: bs, mgr: mgr, history: history, log: log, emit: func(p RestoreProgress) { restores <- p }}
 
 	prep, err := bs.Prepare(ctx, sess.ID)
-	if err != nil || !prep.Script || prep.Structure || prep.Database != "db0" || prep.Note == "" || prep.Problem != "" {
+	if err != nil || !prep.Script || prep.Structure || prep.Ext != ".redis" || prep.Database != "db0" || prep.Note == "" || prep.Problem != "" {
 		t.Fatalf("prep = %+v, %v", prep, err)
 	}
-	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatPlain, Dir: prep.Dir, FileName: "keys.sql",
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatPlain, Dir: prep.Dir, FileName: "keys.redis",
 		Tables: []string{"db0." + p + "*"}, Data: true, Verify: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -338,6 +338,87 @@ func TestRedisBackupAndRestore(t *testing.T) {
 	_, rows, _, err = mgr.QueryReadOnly(ctx, sess.ID, "EXISTS "+p+"1", nil, 10, 5*time.Second)
 	if err != nil || len(rows) != 1 || rows[0][0] == nil || *rows[0][0] != "1" {
 		t.Errorf("a removed key was not restored: %v %v", rows, err)
+	}
+}
+
+// TestMongoBackupAndRestore backs a MongoDB database up and restores it
+// into a new one, through the services, when RIDA_TEST_MONGO=1.
+func TestMongoBackupAndRestore(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MONGO") != "1" {
+		t.Skip("set RIDA_TEST_MONGO=1 to test against MongoDB")
+	}
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	// The dev server's root login, from docker-compose.yml, may make
+	// databases.
+	cfg := driver.ConnConfig{Host: "127.0.0.1", Port: 27017, User: "root", Password: "Rida-dev-1", TLS: driver.TLSPrefer,
+		Options: map[string]string{"authSource": "admin"}}
+	cfg.Database = fmt.Sprintf("rida_bk_%d", time.Now().UnixNano())
+	restored := cfg.Database + "_r"
+	d, _ := driver.Lookup("mongodb")
+	setup, err := d.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer setup.Close(ctx)
+	maker := setup.(driver.DatabaseMaker)
+	t.Cleanup(func() {
+		_ = maker.DropDatabase(context.Background(), cfg.Database)
+		_ = maker.DropDatabase(context.Background(), restored)
+	})
+	st, err := setup.Query(ctx, `db.orders.insertMany([{n: 1, total: NumberDecimal("9.50")}, {n: 2, total: NumberDecimal("12")}])`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	mgr := core.NewManager(core.Options{})
+	sess, err := mgr.Connect(ctx, "mongodb", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Disconnect(ctx, sess.ID)
+	history := &historyRecorder{sessions: map[string]store.Connection{}}
+	history.track(sess.ID, store.Connection{Name: "docs", Driver: "mongodb"})
+	backups := make(chan BackupProgress, 1000)
+	restores := make(chan RestoreProgress, 1000)
+	log := slog.New(slog.DiscardHandler)
+	bs := &BackupService{mgr: mgr, history: history, log: log, emit: func(p BackupProgress) { backups <- p }}
+	rs := &RestoreService{backups: bs, mgr: mgr, history: history, log: log, emit: func(p RestoreProgress) { restores <- p }}
+
+	prep, err := bs.Prepare(ctx, sess.ID)
+	if err != nil || !prep.Script || !prep.Structure || prep.Ext != ".js" || prep.Database != cfg.Database || prep.Problem != "" {
+		t.Fatalf("prep = %+v, %v", prep, err)
+	}
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatPlain, Dir: prep.Dir, FileName: "docs.js", Data: true, Verify: true}); err != nil {
+		t.Fatal(err)
+	}
+	end := waitBackup(t, backups)
+	if end.State != "done" || end.Info.Meta.Verified != backup.VerifyPassed {
+		t.Fatalf("backup ended %+v", end)
+	}
+	check, err := rs.Inspect(ctx, sess.ID, end.Info.Path)
+	if err != nil || !check.NewDatabase || check.ToolProblem != "" || len(check.Archive.Tables) != 1 || check.Archive.Tables[0].Rows != 2 {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if _, err := rs.Start(sess.ID, backup.RestoreOptions{Path: end.Info.Path, Into: backup.IntoNew, Database: restored}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range restores {
+		if r.State == "running" {
+			continue
+		}
+		if r.State != "done" {
+			t.Fatalf("restore ended %+v", r)
+		}
+		break
+	}
+	_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, `db.runCommand({count: "orders"})`, nil, 10, 5*time.Second)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%v %v", rows, err)
+	}
+	if dbs, _ := maker.Databases(ctx); !slices.Contains(dbs, restored) {
+		t.Errorf("no %s among %v", restored, dbs)
 	}
 }
 

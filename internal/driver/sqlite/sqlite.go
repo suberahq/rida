@@ -61,7 +61,7 @@ func (sqliteDriver) Info() driver.Info {
 	return driver.Info{
 		Label:           "SQLite",
 		Order:           30,
-		CopyExt:         ".db",
+		BackupExt:       ".db",
 		BackupNote:      "SQLite copies the file itself while people keep reading and writing; a page written meanwhile starts the copy again, so it is consistent.",
 		ColumnTypes:     []string{"INTEGER", "REAL", "TEXT", "BLOB", "ANY", "NUMERIC", "DATE", "DATETIME", "BOOLEAN", "VARCHAR(255)"},
 		DefaultExamples: []string{"'pending'", "0", "CURRENT_TIMESTAMP"},

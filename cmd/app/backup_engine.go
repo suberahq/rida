@@ -44,8 +44,8 @@ func engineFormat(d driver.Driver) backup.Format {
 
 // engineExt ends the engine's backup files.
 func engineExt(d driver.Driver) string {
-	if d.Capabilities().Copy {
-		return d.Info().CopyExt
+	if ext := d.Info().BackupExt; ext != "" {
+		return ext
 	}
 	return ".sql"
 }

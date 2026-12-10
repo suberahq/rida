@@ -41,9 +41,10 @@ type Info struct {
 	// EditLanguage names the language of the statements an edit in the
 	// grid runs, when it is not QueryLanguage: "REST".
 	EditLanguage string `json:"editLanguage"`
-	// CopyExt ends the file of a copy backup, for engines with
-	// Capabilities.Copy: ".db".
-	CopyExt string `json:"copyExt"`
+	// BackupExt ends the file of a backup the engine takes itself
+	// (Capabilities.Copy or Dump): ".db", ".sql", ".js"; ".sql" when
+	// empty.
+	BackupExt string `json:"backupExt"`
 	// DumpStructure is true when a script backup (Capabilities.Dump) can
 	// hold the structure alone, without rows, and leave out the rows of
 	// chosen tables. Keys and values are all a Redis script holds.

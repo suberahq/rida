@@ -41,6 +41,7 @@ function holds(counts: Record<string, number>): string {
     ["FUNCTION", "function", "functions"],
     ["PROCEDURE", "procedure", "procedures"],
     ["TRIGGER", "trigger", "triggers"],
+    ["INDEX", "index", "indexes"],
     ["SEQUENCE", "sequence", "sequences"],
     ["TYPE", "type", "types"],
   ];

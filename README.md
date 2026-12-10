@@ -406,6 +406,20 @@ one another session added meanwhile is a conflict, a batch that fails
 keeps the documents before it, and the undo script deletes the documents
 added and puts updated fields back.
 
+**Backup** needs no `mongodump`: Rida writes the database, or chosen
+collections, with or without their documents, as a script of mongosh
+statements, a `.js` file: each collection dropped and made again with its
+own options (capped, validator, time series and the rest), its documents
+inserted, then its indexes with every option, and the views last, after
+the views they are on. Values keep their BSON types, written as
+`NumberLong`, `NumberDecimal`, `ISODate`, `UUID`, `BinData`, `Timestamp`
+and the rest, so a document restores byte for byte. Each collection is
+read as it is when Rida reaches it; there is no one snapshot of the whole
+database. **Restore** runs the script into a new database, removed again
+if the restore fails or is stopped, or into the current one after you
+type its name. A script that drops the database or runs other commands is
+refused.
+
 #### A Redis database
 
 Switch **Engine** to Redis, or paste a URL such as `redis://host:6379/0`;
@@ -931,9 +945,10 @@ masked.
 
 **Back up…** in the connection menu, or Backup in the command bar, takes a
 backup. An SQLite file is copied by SQLite itself, as
-[above](#an-sqlite-file), and Rida writes a MySQL or Redis database as a
-script itself, as above for [MySQL](#a-mysql-server) and
-[Redis](#a-redis-database); the rest of this section is
+[above](#an-sqlite-file), and Rida writes a MySQL, MongoDB or Redis
+database as a script itself, as above for [MySQL](#a-mysql-server),
+[MongoDB](#a-mongodb-database) and [Redis](#a-redis-database); the rest of
+this section is
 PostgreSQL's, which uses the `pg_dump` installed on your computer. Back up the whole
 database, chosen tables, or the structure alone. Leave out the rows of
 tables such as sessions, and save the roles beside it, without passwords.

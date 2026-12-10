@@ -42,6 +42,11 @@ func (mgDriver) Name() string { return Name }
 func (mgDriver) Info() driver.Info {
 	return driver.Info{
 		Label:         "MongoDB",
+		DumpStructure: true,
+		BackupExt:     ".js",
+		BackupNote: "Rida writes the mongosh statements itself, over a connection of its own: each collection with its " +
+			"options, documents and indexes, and the views. Values keep their BSON types. Each collection is read as it is " +
+			"when Rida reaches it; there is no one snapshot of the whole database.",
 		Order:         50,
 		DefaultPort:   27017,
 		URLSchemes:    []string{"mongodb", "mongodb+srv"},
@@ -57,7 +62,7 @@ func (mgDriver) Info() driver.Info {
 }
 
 func (mgDriver) Capabilities() driver.Capabilities {
-	return driver.Capabilities{Activity: true, Health: true, Explain: true, EditRows: true, Import: true}
+	return driver.Capabilities{Activity: true, Health: true, Explain: true, EditRows: true, Import: true, Backup: true, Dump: true}
 }
 
 func (mgDriver) Dialect() driver.Dialect { return dialect{} }

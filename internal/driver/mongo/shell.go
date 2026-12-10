@@ -1,6 +1,7 @@
 package mongo
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -551,6 +552,15 @@ func (p *parser) word() (any, error) {
 			return "", true
 		}()
 		return bson.Regex{Pattern: text, Options: opts}, nil
+	case "BinData":
+		if len(args) == 2 {
+			sub, ok := toInt64(args[0])
+			data, err := base64.StdEncoding.DecodeString(fmt.Sprint(args[1]))
+			if !ok || sub < 0 || sub > 255 || err != nil {
+				return nil, p.fail("BinData takes a subtype and base64 data")
+			}
+			return bson.Binary{Subtype: byte(sub), Data: data}, nil
+		}
 	case "Timestamp":
 		if len(args) == 2 {
 			t, _ := toInt64(args[0])

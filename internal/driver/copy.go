@@ -4,7 +4,7 @@ import "context"
 
 // CopyConn is a connection whose database Rida backs up and restores by
 // copying it whole, with the engine's own means rather than outside
-// tools. Capabilities.Copy reports it; Info.CopyExt names the file.
+// tools. Capabilities.Copy reports it; Info.BackupExt names the file.
 type CopyConn interface {
 	// CopyTo writes a consistent copy of the database to path, which does
 	// not exist, reporting the bytes written so far.
