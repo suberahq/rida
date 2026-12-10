@@ -77,7 +77,7 @@ func (wvDriver) Info() driver.Info {
 }
 
 func (wvDriver) Capabilities() driver.Capabilities {
-	return driver.Capabilities{EditRows: true, SearchByMeaning: true}
+	return driver.Capabilities{EditRows: true, SearchByMeaning: true, Health: true}
 }
 
 func (wvDriver) Dialect() driver.Dialect { return dialect{} }

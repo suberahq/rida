@@ -1,6 +1,14 @@
 import { isSchemaChange } from "./change";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { api, HealthAction, HealthStatus, type HealthCheckData, type HealthData, type SessionInfo } from "./api";
+import {
+  api,
+  HealthAction,
+  HealthStatus,
+  type HealthCheckData,
+  type HealthData,
+  type LargeTable,
+  type SessionInfo,
+} from "./api";
 
 interface Props {
   id: string;
@@ -142,7 +150,10 @@ export function HealthView({
     ? report.checks.filter((c) => c.status === HealthStatus.HealthWarning || c.status === HealthStatus.HealthFail)
     : report.checks;
   const unused = report.checks.find((c) => c.id === "unused-indexes" && c.status === HealthStatus.HealthWarning);
-  const biggest = Math.max(1, ...report.largest.map((t) => t.bytes));
+  // An engine may measure its tables in a count, such as objects, not bytes.
+  const unit = report.largestUnit;
+  const measure = (t: LargeTable) => (unit ? t.count : t.bytes);
+  const biggest = Math.max(1, ...report.largest.map(measure));
 
   function act(c: HealthCheckData) {
     switch (c.action) {
@@ -165,38 +176,51 @@ export function HealthView({
       <main className="health-main">
         {error && <div className="message failed">{error}</div>}
         <div className="stat-cards">
-          <Tile
-            label={report.sizeLabel || "Database size"}
-            value={report.databaseBytes >= 0 ? bytes(report.databaseBytes) : "—"}
-          >
-            {sizeNote(report, now)}
-          </Tile>
-          <Tile
-            label="Connections"
-            value={
-              report.maxConnections > 0
-                ? `${report.connections} of ${report.maxConnections}`
-                : String(report.connections)
-            }
-          >
-            {report.maxConnections > 0
-              ? `${Math.round((report.connections / report.maxConnections) * 100)}% in use`
-              : ""}
-          </Tile>
-          <Tile label={report.hitLabel || "Cache hit rate"} value={report.cacheHit >= 0 ? pct(report.cacheHit) : "—"}>
-            {report.cacheHit < 0
-              ? "Nothing read yet"
-              : report.cacheHit >= 0.99
-                ? "Target above 99%"
-                : "Below the 99% target"}
-          </Tile>
-          <Tile label="Oldest transaction" value={report.oldestXactMs >= 0 ? dur(report.oldestXactMs) : "None"}>
-            {report.longXacts > 0
-              ? `${report.longXacts} over 5 min to look at`
-              : report.oldestXactMs >= 0
-                ? "None over 5 min"
-                : "No transaction open"}
-          </Tile>
+          {report.figures.length > 0 ? (
+            report.figures.map((f) => (
+              <Tile key={f.label} label={f.label} value={f.value}>
+                {f.note}
+              </Tile>
+            ))
+          ) : (
+            <>
+              <Tile
+                label={report.sizeLabel || "Database size"}
+                value={report.databaseBytes >= 0 ? bytes(report.databaseBytes) : "—"}
+              >
+                {sizeNote(report, now)}
+              </Tile>
+              <Tile
+                label="Connections"
+                value={
+                  report.maxConnections > 0
+                    ? `${report.connections} of ${report.maxConnections}`
+                    : String(report.connections)
+                }
+              >
+                {report.maxConnections > 0
+                  ? `${Math.round((report.connections / report.maxConnections) * 100)}% in use`
+                  : ""}
+              </Tile>
+              <Tile
+                label={report.hitLabel || "Cache hit rate"}
+                value={report.cacheHit >= 0 ? pct(report.cacheHit) : "—"}
+              >
+                {report.cacheHit < 0
+                  ? "Nothing read yet"
+                  : report.cacheHit >= 0.99
+                    ? "Target above 99%"
+                    : "Below the 99% target"}
+              </Tile>
+              <Tile label="Oldest transaction" value={report.oldestXactMs >= 0 ? dur(report.oldestXactMs) : "None"}>
+                {report.longXacts > 0
+                  ? `${report.longXacts} over 5 min to look at`
+                  : report.oldestXactMs >= 0
+                    ? "None over 5 min"
+                    : "No transaction open"}
+              </Tile>
+            </>
+          )}
         </div>
         <div className="health-checks-head">
           <h2>Checks</h2>
@@ -303,7 +327,9 @@ export function HealthView({
       <aside className="health-side" aria-label="Storage">
         <div className="activity-title">
           <span>{report.largestLabel || "Largest tables"}</span>
-          <span className="muted">Total size, with indexes</span>
+          <span className="muted">
+            {unit ? `${unit[0].toUpperCase()}${unit.slice(1)} in each` : "Total size, with indexes"}
+          </span>
         </div>
         {report.largest.length === 0 ? (
           <p className="muted">No tables yet.</p>
@@ -319,9 +345,9 @@ export function HealthView({
                   {t.name}
                 </button>
                 <span className="health-bar" aria-hidden="true">
-                  <span style={{ width: `${Math.max(2, (t.bytes / biggest) * 100)}%` }} />
+                  <span style={{ width: `${Math.max(2, (measure(t) / biggest) * 100)}%` }} />
                 </span>
-                <span className="m health-bar-size">{bytes(t.bytes)}</span>
+                <span className="m health-bar-size">{unit ? t.count.toLocaleString("en-US") : bytes(t.bytes)}</span>
               </Fragment>
             ))}
           </div>
@@ -380,6 +406,7 @@ function askText(r: HealthData, connection: string): string {
   if (r.databaseBytes >= 0) lines.push(`- ${r.sizeLabel || "Database size"}: ${bytes(r.databaseBytes)}`);
   if (r.maxConnections > 0) lines.push(`- Connections: ${r.connections} of ${r.maxConnections}`);
   if (r.cacheHit >= 0) lines.push(`- ${r.hitLabel || "Cache hit rate"}: ${pct(r.cacheHit)}`);
+  for (const f of r.figures) lines.push(`- ${f.label}: ${f.value}${f.note ? ` (${f.note})` : ""}`);
   for (const c of r.checks) lines.push(`- ${c.name}: ${RESULT[c.status] ?? c.status}. ${c.detail}`);
   return lines.join("\n");
 }

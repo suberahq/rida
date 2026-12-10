@@ -490,7 +490,16 @@ Rida reads each object again just before changing it and leaves it alone
 if it changed since the grid read it. The review shows each change as its
 REST line, and the undo script writes each object back whole, vectors
 included. A commit that fails part way keeps the changes before it, and
-says so. Health is not built for Weaviate yet; Weaviate has no list of
+says so.
+
+**Health** reads the cluster's nodes and shards. Its figures are the
+objects held, how many nodes are healthy, the shards and the objects
+waiting to be indexed, with the largest collections and tenants by
+objects beside them. The checks find nodes that are down; shards set
+read-only, as Weaviate does when the disk fills up, with the REST lines
+that set them ready again once space is freed; a long indexing queue,
+which slows searches; collections a cluster keeps on one node; and large
+collections whose vectors are not compressed. Weaviate has no list of
 running queries for Activity, nor query plans for Explain.
 
 #### A ClickHouse server
@@ -1405,8 +1414,6 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of Weaviate:** Health, from its nodes and shards. Weaviate has
-  no list of running queries for Activity, nor plans for Explain.
 
 ## Contributing
 

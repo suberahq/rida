@@ -103,6 +103,7 @@ import type {
 export { TermKind } from "../bindings/github.com/suberahq/rida/internal/store/models";
 import type {
   HealthCheck as HealthCheckModel,
+  HealthFigure,
   HealthItem,
   LargeTable,
 } from "../bindings/github.com/suberahq/rida/internal/driver/models";
@@ -741,6 +742,7 @@ export const api = {
         ...r,
         checks: (r.checks ?? []).map((c) => ({ ...c, items: c.items ?? [] })),
         largest: r.largest ?? [],
+        figures: r.figures ?? [],
         sizeSince: r.sizeSince ?? null,
       };
     },
@@ -1037,12 +1039,14 @@ function notesData(v: NotesView): NotesData {
 /** A health check with its items present. */
 export type HealthCheckData = Omit<HealthCheckModel, "items"> & { items: HealthItem[] };
 /** A run of the health checks with its lists present. */
-export type HealthData = Omit<HealthReport, "checks" | "largest" | "sizeSince"> & {
+export type HealthData = Omit<HealthReport, "checks" | "largest" | "figures" | "sizeSince"> & {
   checks: HealthCheckData[];
   largest: LargeTable[];
+  /** The engine's own figures, shown in place of the usual four when there are any. */
+  figures: HealthFigure[];
   sizeSince: string | null;
 };
-export type { HealthItem, LargeTable };
+export type { HealthFigure, HealthItem, LargeTable };
 
 /** A table's structure with its lists present. */
 export type StructColumnData = Omit<StructColumn, "keys" | "views" | "choices" | "checks"> & {

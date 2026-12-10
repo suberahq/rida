@@ -69,6 +69,17 @@ type LargeTable struct {
 	Schema string `json:"schema"`
 	Name   string `json:"name"`
 	Bytes  int64  `json:"bytes"`
+	// Count is how many of Health.LargestUnit it holds, when the engine
+	// measures tables that way and not in bytes.
+	Count int64 `json:"count"`
+}
+
+// HealthFigure is one of the figures above the checks, as the engine
+// words it.
+type HealthFigure struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Note  string `json:"note"`
 }
 
 // Health is a database's health checks and the figures above them.
@@ -98,6 +109,12 @@ type Health struct {
 	SizeLabel    string `json:"sizeLabel"`
 	HitLabel     string `json:"hitLabel"`
 	LargestLabel string `json:"largestLabel"`
+	// LargestUnit, when set, says Largest counts these, such as
+	// "objects", in each LargeTable's Count.
+	LargestUnit string `json:"largestUnit"`
+	// Figures, when set, are shown in place of the size, connections,
+	// cache hit rate and oldest transaction, for an engine without them.
+	Figures []HealthFigure `json:"figures"`
 }
 
 // HealthConn is a Conn that can run health checks. Capabilities.Health
