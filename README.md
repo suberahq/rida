@@ -364,8 +364,16 @@ review shows each as the mongosh statement it runs, with an undo script
 that puts the documents back. MongoDB changes documents one at a time
 without a transaction, so a commit that fails part way keeps the changes
 before it, and says so. A document's `_id`, binary data and regular
-expressions are not changed from the grid. Import is not built for
-MongoDB yet.
+expressions are not changed from the grid.
+
+**Import** adds each row of a CSV or Excel file as a document. Values take
+the types their fields hold in the collection's sample, a field it lacks
+takes text, and an empty value leaves the field out. Rows whose `_id`, or
+the fields of a unique index, match a document already there are skipped
+or update it. Documents go in a thousand at a time without a transaction:
+one another session added meanwhile is a conflict, a batch that fails
+keeps the documents before it, and the undo script deletes the documents
+added and puts updated fields back.
 
 #### A Redis database
 

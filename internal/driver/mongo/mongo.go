@@ -57,7 +57,7 @@ func (mgDriver) Info() driver.Info {
 }
 
 func (mgDriver) Capabilities() driver.Capabilities {
-	return driver.Capabilities{Activity: true, Health: true, Explain: true, EditRows: true}
+	return driver.Capabilities{Activity: true, Health: true, Explain: true, EditRows: true, Import: true}
 }
 
 func (mgDriver) Dialect() driver.Dialect { return dialect{} }
