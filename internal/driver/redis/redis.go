@@ -57,7 +57,7 @@ func (rdDriver) Info() driver.Info {
 }
 
 func (rdDriver) Capabilities() driver.Capabilities {
-	return driver.Capabilities{Activity: true, Health: true}
+	return driver.Capabilities{Activity: true, Health: true, EditRows: true}
 }
 
 func (rdDriver) Dialect() driver.Dialect { return dialect{} }

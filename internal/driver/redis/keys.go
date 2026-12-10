@@ -1050,9 +1050,15 @@ func (c *rdConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 		return ts, err
 	}
 	for _, col := range cols {
-		sc := driver.StructColumn{Name: col.Name, Type: col.Type, NotNull: col.Name == "key" || col.Name == "type"}
-		if col.Name == "key" {
+		sc := driver.StructColumn{Name: col.Name, Type: col.Type, NotNull: col.Name == "key"}
+		switch col.Name {
+		case "key":
 			sc.Keys = []string{"pk"}
+		case "type":
+			// A key added without one holds a string.
+			sc.Default, sc.Choices = "string", writable
+		case "length":
+			sc.Generated = "how many items the key holds"
 		}
 		ts.Columns = append(ts.Columns, sc)
 	}
@@ -1137,12 +1143,4 @@ func (c *rdConn) PlanStructure(context.Context, driver.Object, []driver.ColumnCh
 
 func (c *rdConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *rdConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *rdConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
 }

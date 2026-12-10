@@ -411,7 +411,18 @@ key hit rate and the key patterns taking the most memory, and checks
 memory against maxmemory and what happens at the limit, evicted keys,
 whether data is saved to disk and the last save worked, fragmentation,
 the last hour's slow log, replication, and clients against maxclients.
-Editing keys in the grid and Import are not built for Redis yet.
+
+**Editing keys in the grid** changes a string's value, a hash's fields,
+the top-level fields of a JSON value (numbers stay numbers, and the
+fields keep their order), a RedisJSON document, the items of a list, set
+or sorted set short enough to show whole, and a key's TTL; it adds keys
+of those types and deletes keys of any type. Each change runs as one
+script that first compares the key's DUMP with the one Rida read, so an
+edit never overwrites someone else's, and the review shows the commands
+it runs. The undo script RESTOREs each key from that DUMP, exactly as it
+was. Redis has no transaction across keys, so a commit that fails part
+way keeps the changes before it, and says so. Keys over 4 MB serialized
+are changed with commands. Import is not built for Redis yet.
 
 #### A Weaviate server
 
@@ -1359,7 +1370,6 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of Redis:** editing keys in the grid.
 - **More of Weaviate:** adding and changing objects, and searching by
   meaning from the grid.
 
