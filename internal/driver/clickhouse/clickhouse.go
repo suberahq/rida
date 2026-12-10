@@ -79,12 +79,13 @@ func (chDriver) Info() driver.Info {
 
 func (chDriver) Capabilities() driver.Capabilities {
 	return driver.Capabilities{
-		Schemas:      true,
-		ServerCancel: true,
-		Explain:      true,
-		Activity:     true,
-		Health:       true,
-		Import:       true,
+		Schemas:       true,
+		ServerCancel:  true,
+		Explain:       true,
+		Activity:      true,
+		Health:        true,
+		Import:        true,
+		EditStructure: true,
 	}
 }
 

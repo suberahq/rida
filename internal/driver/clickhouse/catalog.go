@@ -465,17 +465,6 @@ func (c *chConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 	return st, nil
 }
 
-// Changing structure and rows is not built for ClickHouse; the
-// capabilities say so, and these refuse.
-
-func (c *chConn) PlanStructure(context.Context, driver.Object, []driver.ColumnChange) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *chConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
 func (c *chConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
 	return driver.RowsPlan{}, errors.ErrUnsupported
 }

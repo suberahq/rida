@@ -454,8 +454,20 @@ fault are found. A NULL in a column that is not Nullable is a problem, not
 a silent default. The rows are written in batches of 5,000, each one block
 that is written whole or not at all, and the import lists the materialized
 views the rows also reach. ClickHouse cannot tell imported rows from the
-rest, so there is no undo script. Editing rows and structure are not built
-for ClickHouse yet.
+rest, so there is no undo script.
+
+**Edit structure** renames, adds, drops and retypes columns and changes
+defaults; NOT NULL makes a column's type Nullable or not. Types are
+checked by the server and written as it spells them. ClickHouse rewrites
+a column's data for a new type in the background, and a value that does
+not convert would leave that rewrite stuck and the table unreadable, so
+Rida first converts the column's values the same way without keeping
+them, and refuses a change that fails or that changes numbers, such as
+12.50 becoming 12. The sorting key cannot be renamed or dropped, and the
+plan names the indexes and the views, materialized ones included, that a
+change breaks. ClickHouse has no transactions: each ALTER TABLE is
+checked whole, but one that fails leaves the ones before it made.
+Editing rows is not built for ClickHouse yet.
 
 ### Browse tables without waiting
 
@@ -1294,7 +1306,7 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of ClickHouse:** editing structure and rows.
+- **More of ClickHouse:** editing rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by
