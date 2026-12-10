@@ -84,6 +84,7 @@ func (chDriver) Capabilities() driver.Capabilities {
 		Explain:      true,
 		Activity:     true,
 		Health:       true,
+		Import:       true,
 	}
 }
 

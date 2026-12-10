@@ -431,7 +431,16 @@ for long-running queries, tables whose busiest partition has so many parts
 that inserts slow down, mutations that fail or run for over an hour (with
 the KILL MUTATION to review), replicated tables that are read-only or
 behind, disks filling up, detached parts, and connections in use, with the
-mark cache's hit rate above them. Editing rows and structure are not built
+mark cache's hit rate above them.
+
+**Import** checks values with ClickHouse's own conversions, then writes the
+rows into a temporary copy of the table, which keeps its constraints and
+defaults, and drops it; a batch that fails is split until the rows at
+fault are found. A NULL in a column that is not Nullable is a problem, not
+a silent default. The rows are written in batches of 5,000, each one block
+that is written whole or not at all, and the import lists the materialized
+views the rows also reach. ClickHouse cannot tell imported rows from the
+rest, so there is no undo script. Editing rows and structure are not built
 for ClickHouse yet.
 
 ### Browse tables without waiting
@@ -669,7 +678,8 @@ numbers such as `1,204.10`, and matches the file's columns to the table's.
 Before anything is written it checks every row: types, required values,
 check constraints, foreign keys, keys repeated in the file and keys already
 in the table, which you can skip, update or stop on. The rows go in one
-transaction, or a transaction per batch, and afterwards you can save an undo script and the skipped rows
+transaction, or a transaction per batch (on ClickHouse, which has no
+transactions, in batches), and afterwards you can save an undo script and the skipped rows
 with the reason for each. Files are read on your computer.
 
 ### Check the database's health
@@ -1270,8 +1280,8 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of MySQL, ClickHouse and SQL Server:** editing structure,
-  importing into ClickHouse, and editing ClickHouse rows.
+- **More of MySQL, ClickHouse and SQL Server:** editing structure, and
+  editing ClickHouse rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

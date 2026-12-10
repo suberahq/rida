@@ -351,6 +351,8 @@ type ImportCheckView struct {
 	Preview    [][]*string     `json:"preview"`
 	Dates      int             `json:"dates"`
 	DatesRead  int             `json:"datesRead"`
+	// NoUndo says why the import cannot be undone, when it cannot.
+	NoUndo string `json:"noUndo"`
 }
 
 // ImportProblem is a row that would not import.
@@ -365,7 +367,7 @@ const shownProblems = 200
 // problemKind sorts a row problem: "type", "required" or "other".
 func problemKind(msg string) string {
 	switch {
-	case strings.Contains(msg, " is not a valid "):
+	case strings.Contains(msg, " is not a valid "), strings.HasPrefix(msg, "Not a valid value for "), strings.HasPrefix(msg, "Out of range for "):
 		return "type"
 	case strings.HasSuffix(msg, " cannot be NULL."), strings.Contains(msg, " needs a value"):
 		return "required"
@@ -376,7 +378,7 @@ func problemKind(msg string) string {
 func (s *ImportService) view(b *built, ch driver.ImportCheck) *ImportCheckView {
 	v := &ImportCheckView{Rows: len(b.rows.Rows), Columns: b.rows.Columns, Unmapped: []string{}, Problems: []ImportProblem{},
 		Missing: ch.Missing, Match: ch.Match, Duplicates: len(ch.Duplicates), Existing: len(ch.Existing),
-		Triggers: ch.Triggers, Preview: ch.Preview, Dates: b.dates, DatesRead: b.datesRead}
+		Triggers: ch.Triggers, Preview: ch.Preview, Dates: b.dates, DatesRead: b.datesRead, NoUndo: ch.NoUndo}
 	for j, h := range b.table.Headers {
 		if !slices.Contains(b.fileCols, j) {
 			v.Unmapped = append(v.Unmapped, h)

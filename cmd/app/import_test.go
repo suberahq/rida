@@ -127,6 +127,8 @@ func TestImportService(t *testing.T) {
 func TestProblemKind(t *testing.T) {
 	for msg, want := range map[string]string{
 		`"x" is not a valid integer: bad.`:                          "type",
+		"Not a valid value for placed_at (datetime2).":              "type",
+		"Out of range for customer_id (UInt32).":                    "type",
 		"name cannot be NULL.":                                      "required",
 		"name needs a value: it cannot be NULL and has no default.": "required",
 		"Breaks the check constraint c: x > 0.":                     "other",

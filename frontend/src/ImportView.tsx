@@ -517,6 +517,7 @@ export function ImportView({
           onOnMatch={setOnMatch}
           oneTx={oneTx}
           onOneTx={setOneTx}
+          transactions={session.capabilities.Transactions}
           allProblems={allProblems}
           onAllProblems={setAllProblems}
           production={production}
@@ -535,6 +536,7 @@ export function ImportView({
           table={table}
           result={result}
           oneTx={oneTx}
+          transactions={session.capabilities.Transactions}
           onSaveUndo={() => save("undo")}
           onSaveSkipped={() => save("skipped")}
           onAnother={() => {
@@ -626,6 +628,8 @@ interface MapProps {
   onOnMatch: (m: ImportOnMatch) => void;
   oneTx: boolean;
   onOneTx: (v: boolean) => void;
+  /** Whether the engine has transactions; without, each batch is written alone. */
+  transactions: boolean;
   allProblems: boolean;
   onAllProblems: (v: boolean) => void;
   production: boolean;
@@ -852,15 +856,24 @@ function MapStep(p: MapProps) {
               )}
             </label>
           )}
-          <label className="check-row">
-            <input type="checkbox" checked={p.oneTx} onChange={(e) => p.onOneTx(e.target.checked)} />
-            Import in one transaction
-          </label>
-          <span className="muted">
-            {p.oneTx
-              ? "All rows are added, or none."
-              : "Each batch of 2,000 rows commits alone; a failure keeps the batches before it."}
-          </span>
+          {p.transactions ? (
+            <>
+              <label className="check-row">
+                <input type="checkbox" checked={p.oneTx} onChange={(e) => p.onOneTx(e.target.checked)} />
+                Import in one transaction
+              </label>
+              <span className="muted">
+                {p.oneTx
+                  ? "All rows are added, or none."
+                  : "Each batch of rows commits alone; a failure keeps the batches before it."}
+              </span>
+            </>
+          ) : (
+            <span className="muted">
+              The database has no transactions: each batch of rows is written alone, and a failure keeps the batches
+              before it.
+            </span>
+          )}
           {check && check.triggers.length > 0 && (
             <div className="re-card warn">
               <strong>Triggers fire for each row</strong>
@@ -878,7 +891,8 @@ function MapStep(p: MapProps) {
             </div>
           ) : (
             <span className="muted">
-              An undo script is kept for the rows the import adds or changes; save it from the last step.
+              {check?.noUndo ||
+                "An undo script is kept for the rows the import adds or changes; save it from the last step."}
             </span>
           )}
         </aside>
@@ -918,6 +932,7 @@ function ResultStep({
   table,
   result,
   oneTx,
+  transactions,
   onSaveUndo,
   onSaveSkipped,
   onAnother,
@@ -928,6 +943,7 @@ function ResultStep({
   table: DbObject;
   result: ImportResultData;
   oneTx: boolean;
+  transactions: boolean;
   onSaveUndo: () => void;
   onSaveSkipped: () => void;
   onAnother: () => void;
@@ -936,7 +952,7 @@ function ResultStep({
   const r = result;
   const match = r.check.match.join(", ");
   const written = r.added + r.updated;
-  const status = r.error ? (written > 0 ? "Partly committed" : "Nothing saved") : "Committed";
+  const status = r.error ? (written > 0 ? "Partly written" : "Nothing saved") : transactions ? "Committed" : "Written";
   return (
     <>
       <div className="import-body">
@@ -946,7 +962,7 @@ function ResultStep({
             <span className={`pill ${r.error ? (written > 0 ? "warn" : "bad") : "ok"}`}>{status}</span>
             <span className="muted">
               {file.name} → {table.name} · {fmtMs(r.elapsedMs)} ·{" "}
-              {oneTx ? "one transaction" : "a transaction per batch"}
+              {!transactions ? "written in batches" : oneTx ? "one transaction" : "a transaction per batch"}
             </span>
           </div>
           {r.error && <div className="re-card bad">{r.error}</div>}
@@ -1036,6 +1052,7 @@ function ResultStep({
               </button>
             </div>
           )}
+          {r.check.noUndo && r.added > 0 && <span className="muted">{r.check.noUndo}</span>}
           <div className="spacer-v" />
           <span className="muted">Recorded in query history as one write.</span>
         </aside>

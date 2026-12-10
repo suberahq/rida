@@ -48,6 +48,9 @@ type ImportCheck struct {
 	// Preview is the first rows without problems as the table would store
 	// them, one value per column.
 	Preview [][]*string
+	// NoUndo says why the engine cannot undo an import, and what a
+	// failure leaves; empty when it keeps an undo script.
+	NoUndo string
 }
 
 // ImportOptions say how to write the rows.
