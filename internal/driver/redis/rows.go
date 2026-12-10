@@ -141,7 +141,12 @@ func (c *rdConn) prepare(ctx context.Context, changes []driver.RowChange) (drive
 		kc.exact = true
 		switch ch.Kind {
 		case driver.RowInsert:
-			c.insert(ctx, ch, kc, problem)
+			if k := ch.Values["key"]; k != nil && *k != "" {
+				if n, err := c.client.Exists(ctx, *k).Result(); err == nil && n > 0 {
+					problem("key", "A key with this name exists; edit it instead")
+				}
+			}
+			c.insert(ch, kc, problem)
 		case driver.RowUpdate, driver.RowDelete:
 			key, ok := ch.Key["key"]
 			if !ok {
@@ -291,16 +296,13 @@ func (c *rdConn) update(rec *record, whole string, pttl int64, ch driver.RowChan
 }
 
 // insert turns a new row's cells into commands that make the key.
-func (c *rdConn) insert(ctx context.Context, ch driver.RowChange, kc *keyChange, problem func(col, msg string)) {
+func (c *rdConn) insert(ch driver.RowChange, kc *keyChange, problem func(col, msg string)) {
 	k := ch.Values["key"]
 	if k == nil || *k == "" {
 		problem("key", "A key needs a name")
 		return
 	}
 	kc.key = *k
-	if n, err := c.client.Exists(ctx, *k).Result(); err == nil && n > 0 {
-		problem("key", "A key with this name exists; edit it instead")
-	}
 	typ := "string"
 	if t := ch.Values["type"]; t != nil && *t != "" {
 		typ = *t

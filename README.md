@@ -481,6 +481,17 @@ was. Redis has no transaction across keys, so a commit that fails part
 way keeps the changes before it, and says so. Keys over 4 MB serialized
 are changed with commands. Import is not built for Redis yet.
 
+**Importing** a file adds a key for each row to a table, as the grid adds
+one: a hash's fields, a JSON document's fields or a whole value, and a TTL
+in seconds. The key column takes the whole name, or for a pattern with one
+`*` just the part it stands for, so `42` in `customer:*` is
+`customer:42`. New keys take the type the table's keys have. A key already
+there is skipped or updated, and each key is written by a script that
+first checks it is as read, so a key another client wrote meanwhile is a
+conflict, not lost. Redis has no transactions across keys: a failure keeps
+the keys before it, and the undo script deletes the keys added and
+restores updated ones.
+
 **Backup** writes the database's keys, or those of chosen patterns, as a
 script of commands, one a line as redis-cli takes them: for each key, DEL
 and the commands that make it again, with its expiry as an absolute time.
