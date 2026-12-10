@@ -34,7 +34,8 @@ interface Props {
   /** A query is running; Run waits for it. */
   busy: boolean;
   onRun: (q: SavedQueryData, values: Record<string, string>) => void;
-  onExplain: (q: SavedQueryData, values: Record<string, string>) => void;
+  /** Absent when the engine does not explain statements. */
+  onExplain?: (q: SavedQueryData, values: Record<string, string>) => void;
   onOpenInEditor: (q: SavedQueryData, values: Record<string, string>) => void;
   /** Selects a query by path; a new n selects again. */
   select: { path: string; n: number } | null;
@@ -336,7 +337,7 @@ export function SavedView(props: Props) {
                 })
               }
               onRun={(v) => props.onRun(current, v)}
-              onExplain={(v) => props.onExplain(current, v)}
+              onExplain={props.onExplain && ((v) => props.onExplain?.(current, v))}
               onOpenInEditor={(v) => props.onOpenInEditor(current, v)}
               onToast={props.onToast}
             />
@@ -442,7 +443,7 @@ function SavedDetails({
   onEdit: () => void;
   onFavorite: () => void;
   onRun: (values: Record<string, string>) => void;
-  onExplain: (values: Record<string, string>) => void;
+  onExplain?: (values: Record<string, string>) => void;
   onOpenInEditor: (values: Record<string, string>) => void;
   onToast: (msg: string) => void;
 }) {
@@ -509,9 +510,11 @@ function SavedDetails({
           <button className="btn" onClick={() => onOpenInEditor(values)}>
             Open in editor
           </button>
-          <button className="btn" disabled={busy} onClick={() => onExplain(values)}>
-            Explain
-          </button>
+          {onExplain && (
+            <button className="btn" disabled={busy} onClick={() => onExplain(values)}>
+              Explain
+            </button>
+          )}
           <AddToBoard query={q.path} onToast={onToast} />
         </div>
         <div className="muted">

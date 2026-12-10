@@ -337,8 +337,18 @@ shows the size of the database's collections and indexes, the cache hit
 rate, connections and the largest collections, and checks long-running
 operations, idle transactions, indexes no query has used (with a script
 of `dropIndex` calls to review), large collections read whole, the
-replica set's members and lag, and changes waiting in the cache. Explain,
-editing documents in the grid and Import are not built for MongoDB yet.
+replica set's members and lag, and changes waiting in the cache.
+
+**Explain** plans finds, aggregations, counts, distinct, updates and
+deletes with the explain command, and runs one that reads to measure it.
+Each stage says what it does: a collection scan, an index scan with its
+bounds, a fetch, a sort in memory, a lookup; measured, what it returned
+and what it read and dropped. Updates and deletes are planned without
+running. The plan check points out large collections read whole for a
+filter, large sorts done in memory, and index scans that leave most
+documents read for nothing, each with a `createIndex` to review that puts
+the fields matched exactly first, then the sort, then ranges. Editing
+documents in the grid and Import are not built for MongoDB yet.
 
 #### A Redis database
 
@@ -1336,8 +1346,7 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of MongoDB and Redis:** editing documents and keys in the grid,
-  and Explain on MongoDB.
+- **More of MongoDB and Redis:** editing documents and keys in the grid.
 - **More of Weaviate:** adding and changing objects, and searching by
   meaning from the grid.
 

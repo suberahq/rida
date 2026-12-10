@@ -35,6 +35,9 @@ type Plan struct {
 	// NoShares is true when the engine neither costs nor times its steps,
 	// as SQLite: each Share is 0, and the steps are only listed.
 	NoShares bool `json:"noShares"`
+	// Unit names what the statement reads and returns, such as
+	// "documents"; empty for rows.
+	Unit string `json:"unit"`
 	// Checks says what the plan check looks for, when the engine's
 	// checks differ from the usual ones.
 	Checks   string        `json:"checks"`

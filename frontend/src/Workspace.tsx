@@ -333,13 +333,14 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   }
 
   /** Opens a new query tab, with sql in its editor; run starts it at once. */
-  function newQuery(sql = "", run = false, title?: string, saved?: SavedTabRef) {
+  function newQuery(sql = "", run: boolean | "explain" = false, title?: string, saved?: SavedTabRef) {
     const tab: TabSpec = {
       id: newTabId(),
       kind: "query",
       title: title ?? `Query ${++queryCount.current}`,
       initialSql: sql,
-      runOnOpen: run,
+      runOnOpen: run === true,
+      explainOnOpen: run === "explain",
       saved,
     };
     setTabs((ts) => [...ts, tab]);
@@ -350,7 +351,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
   /** Opens a saved query in a tab: to run, to EXPLAIN, or only to edit. */
   function openSaved(q: SavedQueryData, values: Record<string, string>, how: "run" | "explain" | "edit") {
     if (how === "explain") {
-      newQuery(`EXPLAIN ${q.sql}`, true, `Explain · ${q.name}`, {
+      newQuery(q.sql, "explain", `Explain · ${q.name}`, {
         query: q,
         values,
         record: false,
@@ -821,7 +822,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace(
                 connection={label}
                 busy={busy}
                 onRun={(q, v) => openSaved(q, v, "run")}
-                onExplain={(q, v) => openSaved(q, v, "explain")}
+                onExplain={session.capabilities.Explain ? (q, v) => openSaved(q, v, "explain") : undefined}
                 onOpenInEditor={(q, v) => openSaved(q, v, "edit")}
                 select={savedSelect}
                 focusSearch={savedSearch}

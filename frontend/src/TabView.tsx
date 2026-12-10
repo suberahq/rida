@@ -94,6 +94,8 @@ export type TabSpec =
       title: string;
       initialSql: string;
       runOnOpen?: boolean;
+      /** Show the statement's plan on opening, instead of running it. */
+      explainOnOpen?: boolean;
       /** The saved query this tab came from, and its parameter values. */
       saved?: SavedTabRef;
     }
@@ -368,6 +370,10 @@ export const TabView = forwardRef<TabHandle, Props>(
           if (!(e instanceof PolicyHold))
             setError(e instanceof Error ? e.message : String(e));
         });
+      else if (tab.kind === "query" && tab.explainOnOpen)
+        explain().catch((e) =>
+          setError(e instanceof Error ? e.message : String(e)),
+        );
     }, []); // once, on opening
 
     // Load an object tab when it opens, and again for each new request.
@@ -1752,7 +1758,9 @@ export const TabView = forwardRef<TabHandle, Props>(
                       spellCheck={false}
                       autoCapitalize="off"
                       autoCorrect="off"
-                      aria-label={engineInfo(session.driver)?.queryLanguage || "SQL"}
+                      aria-label={
+                        engineInfo(session.driver)?.queryLanguage || "SQL"
+                      }
                       placeholder={`${engineInfo(session.driver)?.queryLanguage || "SELECT"} …`}
                     />
                   </div>

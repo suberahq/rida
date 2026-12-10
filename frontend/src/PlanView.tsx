@@ -10,6 +10,7 @@ export type PlanState =
 const fmtMs = (ms: number) =>
   ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
 const fmtNum = (n: number) => Math.round(n).toLocaleString("en-US");
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const pct = (share: number) => (share >= 0.995 ? "100%" : share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
 
 /**
@@ -66,6 +67,7 @@ export function PlanView({
   // An engine that neither costs nor times its steps, as SQLite: the
   // steps are listed in the order it takes them.
   const listed = p.noShares;
+  const unit = p.unit || "rows";
   return (
     <div className="plan-view">
       <div className="plan-main">
@@ -96,11 +98,11 @@ export function PlanView({
                 <>
                   <span className="muted">Total time</span>
                   <span className="m">{fmtMs(p.executionMs)}</span>
-                  <span className="muted">Rows returned</span>
+                  <span className="muted">{cap(unit)} returned</span>
                   <span className="m">{fmtNum(p.root.rows)}</span>
                   {p.rowsRead > 0 && (
                     <>
-                      <span className="muted">Rows read</span>
+                      <span className="muted">{cap(unit)} read</span>
                       <span className="m">{fmtNum(p.rowsRead)}</span>
                     </>
                   )}
@@ -121,7 +123,7 @@ export function PlanView({
               <span className="m">{fmtNum(p.totalCost)}</span>
               {p.analyzed && (
                 <>
-                  <span className="muted">Rows scanned</span>
+                  <span className="muted">{cap(unit)} scanned</span>
                   <span className="m">{fmtNum(p.rowsRead)}</span>
                 </>
               )}
