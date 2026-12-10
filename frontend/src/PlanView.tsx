@@ -98,6 +98,12 @@ export function PlanView({
                   <span className="m">{fmtMs(p.executionMs)}</span>
                   <span className="muted">Rows returned</span>
                   <span className="m">{fmtNum(p.root.rows)}</span>
+                  {p.rowsRead > 0 && (
+                    <>
+                      <span className="muted">Rows read</span>
+                      <span className="m">{fmtNum(p.rowsRead)}</span>
+                    </>
+                  )}
                 </>
               )}
               <span className="muted">Steps</span>
@@ -133,9 +139,10 @@ export function PlanView({
           <div className="plan-finding ok-card">
             <span className="strong">Nothing stands out</span>
             <span>
-              {listed
-                ? "No table read whole inside a join, no temporary indexes, no large table read whole or sorted."
-                : "No full scans that discard most rows, no badly estimated steps, nothing spilled to disk."}
+              {p.checks ||
+                (listed
+                  ? "No table read whole inside a join, no temporary indexes, no large table read whole or sorted."
+                  : "No full scans that discard most rows, no badly estimated steps, nothing spilled to disk.")}
             </span>
           </div>
         )}

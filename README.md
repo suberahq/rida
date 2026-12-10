@@ -401,8 +401,17 @@ back. A write review says so before you approve; a policy whose row, time or
 cost limit needs a rollback refuses writes, and says why. Reads for Ask
 Rida, agents and lookups run with ClickHouse's own `readonly` setting, which
 no statement or SETTINGS clause can turn off; a connection whose policy
-keeps you read-only runs every statement that way. Explain, editing rows and
-structure, Health and Activity are not built for ClickHouse yet.
+keeps you read-only runs every statement that way.
+
+**Explain** lists the steps of a SELECT, and for each table it reads, how
+far the partition key, primary key and data-skipping indexes narrow it:
+parts and granules kept of those there are, and about how many rows that
+is. ClickHouse neither costs nor times its steps, so a SELECT runs,
+read-only, to measure the whole: its time, the rows it read and the rows it
+returned. The plan check points out a large table read whole while the
+statement filters it, and offers a data-skipping index on a filtered column
+to review. ClickHouse plans only SELECT. Editing rows and structure, Health
+and Activity are not built for ClickHouse yet.
 
 ### Browse tables without waiting
 
@@ -1240,7 +1249,7 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
-  structure, editing ClickHouse rows, and Health, Activity and Explain on
+  structure, editing ClickHouse rows, and Health and Activity on
   ClickHouse.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.

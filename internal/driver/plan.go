@@ -34,7 +34,10 @@ type Plan struct {
 	Slowest string `json:"slowest"`
 	// NoShares is true when the engine neither costs nor times its steps,
 	// as SQLite: each Share is 0, and the steps are only listed.
-	NoShares bool          `json:"noShares"`
+	NoShares bool `json:"noShares"`
+	// Checks says what the plan check looks for, when the engine's
+	// checks differ from the usual ones.
+	Checks   string        `json:"checks"`
 	Findings []PlanFinding `json:"findings"`
 	// Raw is the plan as the engine wrote it.
 	Raw string `json:"raw"`

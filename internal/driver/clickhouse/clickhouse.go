@@ -81,6 +81,7 @@ func (chDriver) Capabilities() driver.Capabilities {
 	return driver.Capabilities{
 		Schemas:      true,
 		ServerCancel: true,
+		Explain:      true,
 	}
 }
 
