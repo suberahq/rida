@@ -657,6 +657,21 @@ The sorting and partition keys cannot change in a row. Changes run one by
 one: a failure keeps the ones before it, which history can undo, and the
 review says so. Materialized views see inserts only.
 
+**Backup** needs no `clickhouse-client`: Rida writes the database, or
+chosen tables, with or without their rows, as a script of SQL. Each table
+is made again from its own definition and filled with the rows as the
+server writes them, so every type comes back as it was; DateTime values
+read and write in UTC. Views, materialized views (with their rows, when
+they keep their own) and dictionaries come last, each after what it reads,
+and names lose their database, so the script restores into any database.
+A dictionary whose password the server hides cannot be backed up whole;
+back up chosen tables instead. ClickHouse has no snapshot, so each table
+is read as it is when Rida reaches it, and a large table makes a large
+file. **Restore** runs the script into a new database, removed again if
+the restore fails or is stopped, or into the current one after you type
+its name. A script that names another database or runs other statements
+is refused.
+
 ### Browse tables without waiting
 
 Open any table, view or function from the sidebar or with <kbd>⌘ K</kbd>.
@@ -945,10 +960,10 @@ masked.
 
 **Back up…** in the connection menu, or Backup in the command bar, takes a
 backup. An SQLite file is copied by SQLite itself, as
-[above](#an-sqlite-file), and Rida writes a MySQL, MongoDB or Redis
-database as a script itself, as above for [MySQL](#a-mysql-server),
-[MongoDB](#a-mongodb-database) and [Redis](#a-redis-database); the rest of
-this section is
+[above](#an-sqlite-file), and Rida writes a MySQL, ClickHouse, MongoDB or
+Redis database as a script itself, as above for [MySQL](#a-mysql-server),
+[ClickHouse](#a-clickhouse-server), [MongoDB](#a-mongodb-database) and
+[Redis](#a-redis-database); the rest of this section is
 PostgreSQL's, which uses the `pg_dump` installed on your computer. Back up the whole
 database, chosen tables, or the structure alone. Leave out the rows of
 tables such as sessions, and save the roles beside it, without passwords.

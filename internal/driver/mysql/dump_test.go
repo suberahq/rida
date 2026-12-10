@@ -4,65 +4,18 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/driver/sqlscript"
 )
 
 var (
 	_ driver.DumpConn      = (*mysqlConn)(nil)
 	_ driver.DatabaseMaker = (*mysqlConn)(nil)
 )
-
-func statements(t *testing.T, src string) []string {
-	t.Helper()
-	sc := newScript(strings.NewReader(src))
-	var out []string
-	for {
-		st, err := sc.next()
-		if err == io.EOF {
-			return out
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, st)
-	}
-}
-
-func TestScript(t *testing.T) {
-	got := statements(t, `-- a comment; with a semicolon
-/*!40101 SET NAMES utf8mb4 */;
-INSERT INTO t VALUES ('a;b', 'it\'s', "x;y", `+"`c;d`"+`); # trailing; comment
-/* plain; comment */ SELECT 1;
-DELIMITER ;;
-CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 'two
-lines;'; END;;
-DELIMITER ;
-SELECT 2 -- end
-;`)
-	want := []string{
-		"/*!40101 SET NAMES utf8mb4 */",
-		"INSERT INTO t VALUES ('a;b', 'it\\'s', \"x;y\", `c;d`)",
-		"SELECT 1",
-		"CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 'two\nlines;'; END",
-		"SELECT 2",
-	}
-	if len(got) != len(want) {
-		t.Fatalf("got %d statements: %q", len(got), got)
-	}
-	for i := range want {
-		if strings.TrimSpace(got[i]) != want[i] {
-			t.Errorf("statement %d = %q, want %q", i, got[i], want[i])
-		}
-	}
-	if _, err := newScript(strings.NewReader("SELECT 'open")).next(); err != errScriptOpen {
-		t.Errorf("an open quote: %v", err)
-	}
-}
 
 func TestReadDumpRefusesSwitches(t *testing.T) {
 	c := &mysqlConn{}
@@ -73,7 +26,7 @@ func TestReadDumpRefusesSwitches(t *testing.T) {
 	if sum.Problem == "" || !sum.Complete || len(sum.Tables) != 1 {
 		t.Errorf("summary %+v", sum)
 	}
-	if n := tuples("INSERT INTO t VALUES (1,'a)'),(2,'(b'),\n(3,NULL)"); n != 3 {
+	if n := sqlscript.Tuples("INSERT INTO t VALUES (1,'a)'),(2,'(b'),\n(3,NULL)"); n != 3 {
 		t.Errorf("tuples = %d", n)
 	}
 	if !excluded("audit_tmp_1", []string{" sessions", "audit_tmp_*"}) || excluded("audit", []string{"audit_tmp_*"}) {

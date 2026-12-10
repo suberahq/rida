@@ -1,4 +1,7 @@
-package mysql
+// Package sqlscript reads a file of SQL statements as MySQL's and
+// ClickHouse's clients do, for engines that restore a script by running
+// it statement by statement.
+package sqlscript
 
 import (
 	"bufio"
@@ -9,29 +12,30 @@ import (
 	"unicode"
 )
 
-// script reads a file of statements as MySQL's own client does: a
+// Script reads a file of statements as MySQL's own client does: a
 // statement ends at the delimiter outside quotes and comments, DELIMITER
 // lines change the delimiter, and plain comments are dropped while
 // /*!…*/ comments, which the server runs, are kept.
-type script struct {
+type Script struct {
 	r     *bufio.Reader
 	delim string
-	// comment, when set, is given each -- comment line's text.
-	comment func(string)
+	// Comment, when set, is given each -- comment line's text.
+	Comment func(string)
 	// read counts the bytes read.
 	read int64
 }
 
-func newScript(r io.Reader) *script {
-	return &script{r: bufio.NewReaderSize(r, 1<<16), delim: ";"}
+// New reads statements from r.
+func New(r io.Reader) *Script {
+	return &Script{r: bufio.NewReaderSize(r, 1<<16), delim: ";"}
 }
 
-// errScriptOpen is a script that ends inside a quote or a comment.
-var errScriptOpen = errors.New("the script ends inside a quoted value or a comment: it was cut short")
+// ErrOpen is a script that ends inside a quote or a comment.
+var ErrOpen = errors.New("the script ends inside a quoted value or a comment: it was cut short")
 
-// next returns the next statement, without its delimiter; io.EOF after
+// Next returns the next statement, without its delimiter; io.EOF after
 // the last.
-func (s *script) next() (string, error) {
+func (s *Script) Next() (string, error) {
 	var buf bytes.Buffer
 	const (
 		normal = iota
@@ -47,7 +51,7 @@ func (s *script) next() (string, error) {
 		b, err := s.r.ReadByte()
 		if err == io.EOF {
 			if state != normal {
-				return "", errScriptOpen
+				return "", ErrOpen
 			}
 			if st := strings.TrimSpace(buf.String()); st != "" && !onlyComments(st) {
 				return st, nil
@@ -156,15 +160,49 @@ func (s *script) next() (string, error) {
 }
 
 // skipLine reads to the end of the line, giving a -- comment's text.
-func (s *script) skipLine(dashes bool) {
+func (s *Script) skipLine(dashes bool) {
 	line, _ := s.r.ReadString('\n')
 	s.read += int64(len(line))
-	if dashes && s.comment != nil {
-		s.comment(strings.TrimSpace(line))
+	if dashes && s.Comment != nil {
+		s.Comment(strings.TrimSpace(line))
 	}
 }
 
 // onlyComments is a statement with nothing left but space.
 func onlyComments(st string) bool {
 	return strings.IndexFunc(st, func(r rune) bool { return !unicode.IsSpace(r) }) < 0
+}
+
+// Tuples counts the rows of an INSERT … VALUES (…), (…).
+func Tuples(st string) int64 {
+	i := strings.Index(strings.ToUpper(st), "VALUES")
+	if i < 0 {
+		return 0
+	}
+	var n int64
+	depth := 0
+	var quote byte
+	for j := i + 6; j < len(st); j++ {
+		ch := st[j]
+		if quote != 0 {
+			if ch == '\\' && quote != '`' {
+				j++
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			if depth == 0 {
+				n++
+			}
+			depth++
+		case ')':
+			depth--
+		}
+	}
+	return n
 }

@@ -74,6 +74,10 @@ func (chDriver) Info() driver.Info {
 		DefaultExamples: []string{"'pending'", "0", "now()"},
 		StructureNote:   "ClickHouse changes a table with ALTER TABLE as it runs; new columns go last.",
 		PasswordEnv:     "CLICKHOUSE_PASSWORD",
+		DumpStructure:   true,
+		BackupNote: "Rida writes the SQL itself, over a connection of its own: each table's definition and its rows " +
+			"as the server writes them, then the views, materialized views and dictionaries. ClickHouse has no " +
+			"snapshot, so each table is read as it is when Rida reaches it. Large tables make a large file.",
 	}
 }
 
@@ -85,6 +89,8 @@ func (chDriver) Capabilities() driver.Capabilities {
 		Activity:      true,
 		Health:        true,
 		Import:        true,
+		Backup:        true,
+		Dump:          true,
 		EditStructure: true,
 		EditRows:      true,
 	}

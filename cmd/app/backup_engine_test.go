@@ -422,6 +422,90 @@ func TestMongoBackupAndRestore(t *testing.T) {
 	}
 }
 
+// TestClickHouseBackupAndRestore backs a ClickHouse database up and
+// restores it into a new one, through the services, when
+// RIDA_TEST_CLICKHOUSE=1.
+func TestClickHouseBackupAndRestore(t *testing.T) {
+	if os.Getenv("RIDA_TEST_CLICKHOUSE") != "1" {
+		t.Skip("set RIDA_TEST_CLICKHOUSE=1 to test against ClickHouse")
+	}
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	cfg := driver.ConnConfig{Host: "127.0.0.1", Port: 8123, User: "rida", Password: "rida"}
+	d, _ := driver.Lookup("clickhouse")
+	setup, err := d.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer setup.Close(ctx)
+	maker := setup.(driver.DatabaseMaker)
+	cfg.Database = fmt.Sprintf("rida_bk_%d", time.Now().UnixNano())
+	restored := cfg.Database + "_r"
+	if err := maker.CreateDatabase(ctx, cfg.Database); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = maker.DropDatabase(context.Background(), cfg.Database)
+		_ = maker.DropDatabase(context.Background(), restored)
+	})
+	for _, q := range []string{
+		"CREATE TABLE " + cfg.Database + ".orders (n UInt32, total Decimal(10, 2)) ENGINE = MergeTree ORDER BY n",
+		"INSERT INTO " + cfg.Database + ".orders VALUES (1, 9.5), (2, 12)",
+	} {
+		st, err := setup.Query(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+	}
+
+	mgr := core.NewManager(core.Options{})
+	sess, err := mgr.Connect(ctx, "clickhouse", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Disconnect(ctx, sess.ID)
+	history := &historyRecorder{sessions: map[string]store.Connection{}}
+	history.track(sess.ID, store.Connection{Name: "events", Driver: "clickhouse"})
+	backups := make(chan BackupProgress, 1000)
+	restores := make(chan RestoreProgress, 1000)
+	log := slog.New(slog.DiscardHandler)
+	bs := &BackupService{mgr: mgr, history: history, log: log, emit: func(p BackupProgress) { backups <- p }}
+	rs := &RestoreService{backups: bs, mgr: mgr, history: history, log: log, emit: func(p RestoreProgress) { restores <- p }}
+
+	prep, err := bs.Prepare(ctx, sess.ID)
+	if err != nil || !prep.Script || !prep.Structure || prep.Ext != ".sql" || prep.Database != cfg.Database || prep.Problem != "" {
+		t.Fatalf("prep = %+v, %v", prep, err)
+	}
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatPlain, Dir: prep.Dir, FileName: "events.sql", Data: true, Verify: true}); err != nil {
+		t.Fatal(err)
+	}
+	end := waitBackup(t, backups)
+	if end.State != "done" || end.Info.Meta.Verified != backup.VerifyPassed {
+		t.Fatalf("backup ended %+v", end)
+	}
+	check, err := rs.Inspect(ctx, sess.ID, end.Info.Path)
+	if err != nil || !check.NewDatabase || check.ToolProblem != "" || len(check.Archive.Tables) != 1 || check.Archive.Tables[0].Rows != 2 {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if _, err := rs.Start(sess.ID, backup.RestoreOptions{Path: end.Info.Path, Into: backup.IntoNew, Database: restored}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range restores {
+		if r.State == "running" {
+			continue
+		}
+		if r.State != "done" {
+			t.Fatalf("restore ended %+v", r)
+		}
+		break
+	}
+	_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, "SELECT sum(total) FROM "+restored+".orders", nil, 10, 5*time.Second)
+	if err != nil || len(rows) != 1 || rows[0][0] == nil || *rows[0][0] != "21.50" {
+		t.Fatalf("%v %v", rows, err)
+	}
+}
+
 func waitBackup(t *testing.T, ch chan BackupProgress) BackupProgress {
 	t.Helper()
 	timeout := time.After(20 * time.Second)

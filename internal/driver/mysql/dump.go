@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/driver/sqlscript"
 )
 
 // A backup of a MySQL database is a script Rida writes over the
@@ -448,9 +449,9 @@ func unquote(id string) string {
 
 func (c *mysqlConn) ReadDump(ctx context.Context, r io.Reader) (driver.DumpSummary, error) {
 	sum := driver.DumpSummary{Counts: map[string]int{}}
-	sc := newScript(r)
+	sc := sqlscript.New(r)
 	last := ""
-	sc.comment = func(line string) {
+	sc.Comment = func(line string) {
 		if line == "" {
 			return
 		}
@@ -467,7 +468,7 @@ func (c *mysqlConn) ReadDump(ctx context.Context, r io.Reader) (driver.DumpSumma
 		if err := ctx.Err(); err != nil {
 			return sum, err
 		}
-		st, err := sc.next()
+		st, err := sc.Next()
 		if err == io.EOF {
 			break
 		}
@@ -498,7 +499,7 @@ func (c *mysqlConn) ReadDump(ctx context.Context, r io.Reader) (driver.DumpSumma
 		case insertInto.MatchString(st):
 			name := unquote(insertInto.FindStringSubmatch(st)[1])
 			if i, ok := rowsOf[name]; ok {
-				sum.Tables[i].Rows += tuples(st)
+				sum.Tables[i].Rows += sqlscript.Tuples(st)
 			}
 		case createOther.MatchString(st):
 			sum.Counts[strings.ToUpper(createOther.FindStringSubmatch(st)[1])]++
@@ -516,51 +517,17 @@ func firstWords(st string) string {
 	return strings.Join(f, " ")
 }
 
-// tuples counts the rows of an INSERT … VALUES (…), (…).
-func tuples(st string) int64 {
-	i := strings.Index(strings.ToUpper(st), "VALUES")
-	if i < 0 {
-		return 0
-	}
-	var n int64
-	depth := 0
-	var quote byte
-	for j := i + 6; j < len(st); j++ {
-		ch := st[j]
-		if quote != 0 {
-			if ch == '\\' && quote != '`' {
-				j++
-			} else if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch ch {
-		case '\'', '"', '`':
-			quote = ch
-		case '(':
-			if depth == 0 {
-				n++
-			}
-			depth++
-		case ')':
-			depth--
-		}
-	}
-	return n
-}
-
 func (c *mysqlConn) Load(ctx context.Context, r io.Reader, progress func(driver.LoadProgress)) error {
 	if c.InTransaction() {
 		return errors.New("a transaction is open on this connection; commit or roll it back first")
 	}
-	sc := newScript(r)
+	sc := sqlscript.New(r)
 	var p driver.LoadProgress
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		st, err := sc.next()
+		st, err := sc.Next()
 		if err == io.EOF {
 			return nil
 		}
