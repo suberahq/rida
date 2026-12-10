@@ -92,7 +92,15 @@ func TestActivity(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the waiter still waits")
 	}
-	if err := c.EndSession(ctx, h.PID); !errors.Is(err, driver.ErrSessionGone) {
+	// A session still closing may take a second KILL; once gone, it is gone.
+	var err error
+	for i := 0; i < 50; i++ {
+		if err = c.EndSession(ctx, h.PID); errors.Is(err, driver.ErrSessionGone) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !errors.Is(err, driver.ErrSessionGone) {
 		t.Errorf("ended twice: %v", err)
 	}
 	if err := c.EndSession(ctx, int32(c.ProcessID())); err == nil {

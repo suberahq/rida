@@ -59,7 +59,7 @@ func (c *msConn) Activity(ctx context.Context) (driver.Activity, error) {
 	if err != nil {
 		return driver.Activity{}, err
 	}
-	var out driver.Activity
+	out := driver.Activity{NoCancel: cancelNote}
 	byID := map[int32]int{}
 	for rows.Next() {
 		var s driver.ServerSession
@@ -145,8 +145,10 @@ func lockMode(m string) string {
 // CancelStatement cannot stop another session's statement: SQL Server
 // stops one only from the session that sent it, or by ending the session.
 func (c *msConn) CancelStatement(context.Context, int32) error {
-	return errors.New("SQL Server stops another session's statement only by ending the session; end it instead")
+	return errors.New(cancelNote)
 }
+
+const cancelNote = "SQL Server stops another session's statement only by ending the session; end it instead"
 
 // EndSession ends a session with KILL, which rolls back its transaction.
 func (c *msConn) EndSession(ctx context.Context, pid int32) error {

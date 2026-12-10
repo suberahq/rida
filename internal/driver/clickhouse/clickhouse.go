@@ -82,6 +82,8 @@ func (chDriver) Capabilities() driver.Capabilities {
 		Schemas:      true,
 		ServerCancel: true,
 		Explain:      true,
+		Activity:     true,
+		Health:       true,
 	}
 }
 
@@ -242,6 +244,10 @@ type chConn struct {
 	mu       sync.Mutex
 	closed   bool
 	readOnly bool
+	// queryNumbers are the numbers the activity monitor gives running
+	// queries, by query ID.
+	queryNumbers map[string]int32
+	lastNumber   int32
 }
 
 func newID() string {

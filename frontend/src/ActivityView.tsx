@@ -145,7 +145,7 @@ export function ActivityView({ id, active, session, environment }: Props) {
           <div className="activity-scroll">
             <div className="activity-table m" role="table" aria-label={VIEW_LABEL[view]}>
               <div className={`activity-row activity-head ${view}`} role="row">
-                <span role="columnheader">PID</span>
+                <span role="columnheader">{sessions.some((s) => s.ref) ? "Query" : "PID"}</span>
                 {view === "locks" ? (
                   <>
                     <span role="columnheader">Waits for</span>
@@ -208,6 +208,8 @@ export function ActivityView({ id, active, session, environment }: Props) {
               blocks={blocking.get(shown.pid) ?? []}
               own={shown.pid === session.processId}
               confirm={environment === "production" || environment === ""}
+              noCancel={data?.noCancel ?? ""}
+              noEnd={data?.noEnd ?? ""}
               sessionId={session.id}
               onPick={setPicked}
               onDone={read}
@@ -231,6 +233,8 @@ function SessionDetails({
   blocks,
   own,
   confirm,
+  noCancel,
+  noEnd,
   sessionId,
   onPick,
   onDone,
@@ -240,6 +244,9 @@ function SessionDetails({
   blocks: number[];
   own: boolean;
   confirm: boolean;
+  /** Why the engine cannot cancel a statement, or end a session, if it cannot. */
+  noCancel: string;
+  noEnd: string;
   sessionId: string;
   onPick: (pid: number) => void;
   onDone: () => void;
@@ -274,7 +281,7 @@ function SessionDetails({
     <>
       <div className="activity-title">
         <span>
-          Session <span className="m">{s.pid}</span>
+          {s.ref ? "Query" : "Session"} <span className="m">{s.pid}</span>
         </span>
         <span className={STATE_TONE[state]}>
           {capitalize(stateLabel(s, true))} · {fmtAge(age(s))}
@@ -290,6 +297,12 @@ function SessionDetails({
           <dt>User and app</dt>
           <dd>{[s.user, s.application].filter(Boolean).join(" · ") || s.kind}</dd>
         </div>
+        {s.ref && (
+          <div>
+            <dt>Query ID</dt>
+            <dd className="m">{s.ref}</dd>
+          </div>
+        )}
         {s.client && (
           <div>
             <dt>Client</dt>
@@ -396,23 +409,28 @@ function SessionDetails({
         </div>
       ) : (
         <div className="row-gap">
-          <button
-            className="btn"
-            disabled={working || !running}
-            title={running ? "Stop the statement; the session stays" : "Nothing is running"}
-            onClick={() => act("cancel")}
-          >
-            Cancel statement
-          </button>
-          <button className="btn danger" disabled={working} onClick={() => setEnding(true)}>
-            End session
-          </button>
+          {!noCancel && (
+            <button
+              className="btn"
+              disabled={working || !running}
+              title={running ? "Stop the statement; the session stays" : "Nothing is running"}
+              onClick={() => act("cancel")}
+            >
+              Cancel statement
+            </button>
+          )}
+          {!noEnd && (
+            <button className="btn danger" disabled={working} onClick={() => setEnding(true)}>
+              End session
+            </button>
+          )}
         </div>
       )}
       <div className="spacer-v" />
       <p className="muted activity-foot-note">
-        Ending a session rolls back its open transaction.
-        {confirm && " On production, and on connections without an environment, you type its number first."}
+        {noEnd ? `${noEnd} ` : "Ending a session rolls back its open transaction."}
+        {noCancel && ` ${noCancel}.`}
+        {confirm && !noEnd && " On production, and on connections without an environment, you type its number first."}
         {own && " This is Rida's own connection for this window."}
       </p>
     </>

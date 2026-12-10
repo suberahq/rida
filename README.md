@@ -232,8 +232,8 @@ ran last, what it waits for and who blocks it, how long its transaction is
 open, and the locks it holds on this database's tables and rows; it needs
 VIEW SERVER STATE to show sessions other than your own. SQL Server stops a
 statement only from the session that sent it, so the monitor cannot cancel
-another session's statement; it ends the session with KILL, which rolls
-back its transaction.
+another session's statement, and offers only to end the session, with
+KILL, which rolls back its transaction.
 
 **Health** on SQL Server checks for long queries, idle transactions,
 unused indexes, the indexes the optimizer wanted while planning queries
@@ -410,8 +410,18 @@ is. ClickHouse neither costs nor times its steps, so a SELECT runs,
 read-only, to measure the whole: its time, the rows it read and the rows it
 returned. The plan check points out a large table read whole while the
 statement filters it, and offers a data-skipping index on a filtered column
-to review. ClickHouse plans only SELECT. Editing rows and structure, Health
-and Activity are not built for ClickHouse yet.
+to review. ClickHouse plans only SELECT.
+
+**Activity** lists the queries running on the server, numbered while they
+run, with each one's query ID, user, program, rows read and memory so far;
+**Cancel statement** stops one with KILL QUERY. ClickHouse has no
+transactions or locks to show, and no sessions to end. **Health** checks
+for long-running queries, tables whose busiest partition has so many parts
+that inserts slow down, mutations that fail or run for over an hour (with
+the KILL MUTATION to review), replicated tables that are read-only or
+behind, disks filling up, detached parts, and connections in use, with the
+mark cache's hit rate above them. Editing rows and structure are not built
+for ClickHouse yet.
 
 ### Browse tables without waiting
 
@@ -660,7 +670,8 @@ PostgreSQL there are eleven: long
 queries, transactions left idle, unused and missing indexes, dead rows,
 tables due a vacuum, transaction ID wraparound, sequences near their limit,
 invalid indexes, replication lag and stale slots, and connections in use.
-MySQL and SQL Server have checks of their own, listed under each engine. Each says pass, warning or fail and why, in plain words. Expand one to see
+MySQL, SQL Server and ClickHouse have checks of their own, listed under
+each engine. Each says pass, warning or fail and why, in plain words. Expand one to see
 what it found and what it measures; where there is something to do, it
 offers the SQL to review in a query tab, the tables to open, or the activity
 monitor. Nothing runs by itself. A check that cannot tell yet, such as
@@ -1249,8 +1260,7 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MySQL, ClickHouse and SQL Server:** importing files, editing
-  structure, editing ClickHouse rows, and Health and Activity on
-  ClickHouse.
+  structure, and editing ClickHouse rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

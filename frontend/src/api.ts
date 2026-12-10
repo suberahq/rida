@@ -749,6 +749,8 @@ export const api = {
       const a = await MonitorSvc.Activity(sessionId);
       return {
         truncated: a.truncated,
+        noCancel: a.noCancel,
+        noEnd: a.noEnd,
         sessions: (a.sessions ?? []).map((x) => ({ ...x, blockedBy: x.blockedBy ?? [], locks: x.locks ?? [] })),
       };
     },
@@ -1273,6 +1275,9 @@ export type ServerSessionData = Omit<ServerSession, "blockedBy" | "locks"> & {
 export interface ServerActivity {
   sessions: ServerSessionData[];
   truncated: boolean;
+  /** Why the engine cannot cancel a statement, or end a session, when it cannot. */
+  noCancel: string;
+  noEnd: string;
 }
 export type { SessionLock };
 

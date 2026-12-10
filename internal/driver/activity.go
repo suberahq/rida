@@ -8,7 +8,11 @@ import (
 // ServerSession is one session on the server, for the activity monitor.
 // Durations are in milliseconds, -1 when unknown.
 type ServerSession struct {
-	PID         int32  `json:"pid"`
+	PID int32 `json:"pid"`
+	// Ref is the engine's own name for the session or query, when it is
+	// not PID: ClickHouse numbers no sessions, so Rida numbers its
+	// running queries, and Ref is the query's ID.
+	Ref         string `json:"ref"`
 	User        string `json:"user"`
 	Application string `json:"application"`
 	Client      string `json:"client"`
@@ -57,6 +61,10 @@ type Activity struct {
 	Sessions []ServerSession `json:"sessions"`
 	// Truncated is true when there were more sessions than were read.
 	Truncated bool `json:"truncated"`
+	// NoCancel and NoEnd say why the engine cannot cancel a session's
+	// statement, or end a session, when it cannot.
+	NoCancel string `json:"noCancel"`
+	NoEnd    string `json:"noEnd"`
 }
 
 // ErrSessionGone is returned when acting on a session that has ended.
