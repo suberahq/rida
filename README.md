@@ -467,6 +467,19 @@ was. Redis has no transaction across keys, so a commit that fails part
 way keeps the changes before it, and says so. Keys over 4 MB serialized
 are changed with commands. Import is not built for Redis yet.
 
+**Backup** writes the database's keys, or those of chosen patterns, as a
+script of commands, one a line as redis-cli takes them: for each key, DEL
+and the commands that make it again, with its expiry as an absolute time.
+Strings, hashes, lists, sets, sorted sets, streams and JSON values are
+written as readable commands; a module's other types, such as a time
+series, as DUMP payloads for RESTORE, which restore only into the same
+Redis version or a newer one. Redis has no snapshot to read from, so keys
+changed while it runs are saved as they are found. **Restore** runs the
+script into the current database after you type its name, `db0` for the
+first; Redis's databases are fixed, so there is no new one to restore
+into. Keys the script holds are replaced, others are left as they are,
+and a script that switches or empties databases is refused.
+
 #### A Weaviate server
 
 Switch **Engine** to Weaviate, or paste a URL such as
@@ -918,8 +931,9 @@ masked.
 
 **Back up…** in the connection menu, or Backup in the command bar, takes a
 backup. An SQLite file is copied by SQLite itself, as
-[above](#an-sqlite-file), and Rida writes a MySQL database as a script
-itself, as [above](#a-mysql-server); the rest of this section is
+[above](#an-sqlite-file), and Rida writes a MySQL or Redis database as a
+script itself, as above for [MySQL](#a-mysql-server) and
+[Redis](#a-redis-database); the rest of this section is
 PostgreSQL's, which uses the `pg_dump` installed on your computer. Back up the whole
 database, chosen tables, or the structure alone. Leave out the rows of
 tables such as sessions, and save the roles beside it, without passwords.

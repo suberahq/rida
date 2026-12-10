@@ -12,7 +12,10 @@ import (
 	"github.com/suberahq/rida/internal/driver"
 )
 
-var _ driver.DumpConn = (*mysqlConn)(nil)
+var (
+	_ driver.DumpConn      = (*mysqlConn)(nil)
+	_ driver.DatabaseMaker = (*mysqlConn)(nil)
+)
 
 func statements(t *testing.T, src string) []string {
 	t.Helper()

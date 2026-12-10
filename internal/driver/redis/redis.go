@@ -38,6 +38,9 @@ func (rdDriver) Name() string { return Name }
 
 func (rdDriver) Info() driver.Info {
 	return driver.Info{
+		BackupNote: "Rida writes the commands itself, over a connection of its own. Redis has no snapshot to read from, so " +
+			"keys changed while it runs are saved as it finds them. Types of modules other than JSON are saved as DUMP " +
+			"payloads, which restore only into the same Redis version or a newer one.",
 		Label:         "Redis",
 		Order:         60,
 		DefaultPort:   6379,
@@ -57,7 +60,7 @@ func (rdDriver) Info() driver.Info {
 }
 
 func (rdDriver) Capabilities() driver.Capabilities {
-	return driver.Capabilities{Activity: true, Health: true, EditRows: true}
+	return driver.Capabilities{Activity: true, Health: true, EditRows: true, Backup: true, Dump: true}
 }
 
 func (rdDriver) Dialect() driver.Dialect { return dialect{} }

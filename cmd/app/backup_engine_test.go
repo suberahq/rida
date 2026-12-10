@@ -128,7 +128,7 @@ func TestScriptBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close(ctx)
-	ac := admin.(driver.DumpConn)
+	ac := admin.(driver.DatabaseMaker)
 	db := fmt.Sprintf("rida_bk_%d", time.Now().UnixNano())
 	restored := db + "_r"
 	if err := ac.CreateDatabase(ctx, db); err != nil {
@@ -253,6 +253,91 @@ func TestScriptBackupAndRestore(t *testing.T) {
 	}
 	if dbs, _ := ac.Databases(ctx); slices.Contains(dbs, failed) {
 		t.Error("the database a failed restore made is still there")
+	}
+}
+
+// TestRedisBackupAndRestore backs chosen Redis keys up and restores them
+// into the database, the only place a Redis script goes, when
+// RIDA_TEST_REDIS=1.
+func TestRedisBackupAndRestore(t *testing.T) {
+	if os.Getenv("RIDA_TEST_REDIS") != "1" {
+		t.Skip("set RIDA_TEST_REDIS=1 to test against Redis")
+	}
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	mgr := core.NewManager(core.Options{})
+	sess, err := mgr.Connect(ctx, "redis", driver.ConnConfig{Host: "127.0.0.1", Port: 6379, User: "rida", Password: "rida"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Disconnect(ctx, sess.ID)
+	d, _ := driver.Lookup("redis")
+	setup, err := d.Open(ctx, driver.ConnConfig{Host: "127.0.0.1", Port: 6379, User: "rida", Password: "rida"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer setup.Close(ctx)
+	run := func(cmd string) {
+		t.Helper()
+		st, err := setup.Query(context.Background(), cmd)
+		if err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+		st.Close()
+	}
+	p := fmt.Sprintf("ridabk:%d:", time.Now().UnixNano())
+	run("HSET " + p + "1 name Ann")
+	run("HSET " + p + "2 name Bo")
+	defer run("DEL " + p + "1 " + p + "2")
+
+	history := &historyRecorder{sessions: map[string]store.Connection{}}
+	history.track(sess.ID, store.Connection{Name: "cache", Driver: "redis"})
+	backups := make(chan BackupProgress, 1000)
+	restores := make(chan RestoreProgress, 1000)
+	log := slog.New(slog.DiscardHandler)
+	bs := &BackupService{mgr: mgr, history: history, log: log, emit: func(p BackupProgress) { backups <- p }}
+	rs := &RestoreService{backups: bs, mgr: mgr, history: history, log: log, emit: func(p RestoreProgress) { restores <- p }}
+
+	prep, err := bs.Prepare(ctx, sess.ID)
+	if err != nil || !prep.Script || prep.Structure || prep.Database != "db0" || prep.Note == "" || prep.Problem != "" {
+		t.Fatalf("prep = %+v, %v", prep, err)
+	}
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatPlain, Dir: prep.Dir, FileName: "keys.sql",
+		Tables: []string{"db0." + p + "*"}, Data: true, Verify: true}); err != nil {
+		t.Fatal(err)
+	}
+	end := waitBackup(t, backups)
+	if end.State != "done" || end.Info.Meta.Verified != backup.VerifyPassed {
+		t.Fatalf("backup ended %+v", end)
+	}
+	check, err := rs.Inspect(ctx, sess.ID, end.Info.Path)
+	if err != nil || !check.Script || check.NewDatabase || check.ToolProblem != "" || len(check.Archive.Tables) != 1 || check.Archive.Tables[0].Rows != 2 {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if _, err := rs.Start(sess.ID, backup.RestoreOptions{Path: end.Info.Path, Into: backup.IntoNew, Database: "db3"}); err == nil {
+		t.Error("a Redis script went into a new database")
+	}
+	run("DEL " + p + "1")
+	run("HSET " + p + "2 name Changed")
+	if _, err := rs.Start(sess.ID, backup.RestoreOptions{Path: end.Info.Path, Into: backup.IntoCurrent, Database: "db0"}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range restores {
+		if r.State == "running" {
+			continue
+		}
+		if r.State != "done" {
+			t.Fatalf("restore ended %+v", r)
+		}
+		break
+	}
+	_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, "HGET "+p+"2 name", nil, 10, 5*time.Second)
+	if err != nil || len(rows) != 1 || rows[0][0] == nil || *rows[0][0] != "Bo" {
+		t.Errorf("after restore: %v %v", rows, err)
+	}
+	_, rows, _, err = mgr.QueryReadOnly(ctx, sess.ID, "EXISTS "+p+"1", nil, 10, 5*time.Second)
+	if err != nil || len(rows) != 1 || rows[0][0] == nil || *rows[0][0] != "1" {
+		t.Errorf("a removed key was not restored: %v %v", rows, err)
 	}
 }
 

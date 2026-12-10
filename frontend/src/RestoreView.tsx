@@ -128,6 +128,8 @@ export function RestoreView({ id, active, session, environment, request, onChang
     try {
       const c = await api.restore.inspect(session.id, p);
       setCheck(c);
+      // A server whose databases are fixed restores only into the current one.
+      if (c.script && !c.newDatabase) setInto(RestoreInto.IntoCurrent);
       const db = prep?.database ?? c.archive.info.meta?.database ?? "database";
       setNewName(defaultName(c.archive.info.meta?.database || db, c.archive.info.taken, c.databases));
       setData(true);
@@ -387,7 +389,7 @@ export function RestoreView({ id, active, session, environment, request, onChang
 
           <fieldset className="restore-into" disabled={running}>
             <legend>Restore into</legend>
-            {!copy && (
+            {!copy && !(script && !check?.newDatabase) && (
               <label className={`restore-choice${!current ? " on" : ""}`}>
                 <input
                   type="radio"

@@ -47,6 +47,10 @@ type inspected struct {
 	archive  backup.Archive
 	existing backup.Existing
 	major    int
+	// database is the current database's name, for an engine that
+	// restores by itself, and newDatabase whether it can make another.
+	database    string
+	newDatabase bool
 }
 
 // RestorePrep is what the restore screen needs to start.
@@ -83,6 +87,9 @@ type RestoreCheck struct {
 	// restored.
 	Copy   bool `json:"copy"`
 	Script bool `json:"script"`
+	// NewDatabase is true when a script can go into a new database; a
+	// server whose databases are fixed restores into the current one.
+	NewDatabase bool `json:"newDatabase"`
 	// Tool is the pg_restore, or psql for a SQL script, a restore uses;
 	// ToolProblem says why it will not do.
 	Tool        backup.Tool `json:"tool"`

@@ -315,12 +315,15 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                       ["some", "Chosen tables"],
                       ["structure", "Structure only, no rows"],
                     ] as [What, string][]
-                  ).map(([w, label]) => (
-                    <label key={w} className="check">
-                      <input type="radio" name="backup-what" checked={what === w} onChange={() => setWhat(w)} />
-                      <span>{label}</span>
-                    </label>
-                  ))}
+                  )
+                    // An engine whose script is only keys and values has no structure to save alone.
+                    .filter(([w]) => w !== "structure" || !prep?.script || prep.structure)
+                    .map(([w, label]) => (
+                      <label key={w} className="check">
+                        <input type="radio" name="backup-what" checked={what === w} onChange={() => setWhat(w)} />
+                        <span>{label}</span>
+                      </label>
+                    ))}
                 </fieldset>
                 {!prep?.script && (
                   <fieldset className="backup-group">
@@ -418,17 +421,19 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                     </span>
                   </label>
                 )}
-                <label className="field">
-                  <span className="field-label">Leave out the rows of</span>
-                  <input
-                    className="input m"
-                    placeholder="sessions, audit_tmp_*"
-                    value={exclude}
-                    disabled={!data}
-                    onChange={(e) => setExclude(e.target.value)}
-                  />
-                  <span className="muted">Their structure is still saved</span>
-                </label>
+                {(!prep?.script || prep.structure) && (
+                  <label className="field">
+                    <span className="field-label">Leave out the rows of</span>
+                    <input
+                      className="input m"
+                      placeholder="sessions, audit_tmp_*"
+                      value={exclude}
+                      disabled={!data}
+                      onChange={(e) => setExclude(e.target.value)}
+                    />
+                    <span className="muted">Their structure is still saved</span>
+                  </label>
+                )}
               </>
             )}
             <label className="field">
@@ -562,12 +567,19 @@ export function BackupView({ id, active, session, environment, objects, onToast,
             No
           </dd>
         </dl>
-        <div className="side-card side-info">
-          <strong>A consistent snapshot</strong>
-          <span>
-            The backup sees the database as it was the moment it starts. People can keep working while it runs.
-          </span>
-        </div>
+        {prep?.note ? (
+          <div className="side-card side-info">
+            <strong>While it runs</strong>
+            <span>{prep.note}</span>
+          </div>
+        ) : (
+          <div className="side-card side-info">
+            <strong>A consistent snapshot</strong>
+            <span>
+              The backup sees the database as it was the moment it starts. People can keep working while it runs.
+            </span>
+          </div>
+        )}
         {production && (
           <div className="side-card side-warn">
             <strong>Reading from production</strong>
@@ -579,11 +591,7 @@ export function BackupView({ id, active, session, environment, objects, onToast,
           {prep?.copy ? (
             <>Copied by {prep.tool.version} itself, with no other tools. </>
           ) : prep?.script ? (
-            <>
-              Rida writes the {prep.tool.version} statements itself, over a connection of its own, in one consistent
-              snapshot, with no other tools. Who made each view, trigger and routine is left out, so whoever restores it
-              owns them.{" "}
-            </>
+            <>Written by Rida as {prep.tool.version} statements, with no other tools. </>
           ) : prep?.tool.path ? (
             <>
               Uses pg_dump {prep.tool.version} found at <span className="m">{prep.tool.path}</span>.{" "}

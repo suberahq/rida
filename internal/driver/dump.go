@@ -19,6 +19,14 @@ type DumpConn interface {
 	Load(ctx context.Context, r io.Reader, progress func(LoadProgress)) error
 	// Size is about how much space the database takes; -1 when not known.
 	Size(ctx context.Context) (int64, error)
+	// Database is the name of the database the connection is on, as a
+	// restore into it asks to type.
+	Database(ctx context.Context) (string, error)
+}
+
+// DatabaseMaker is a DumpConn whose server makes databases, so a script
+// can be restored into a new one.
+type DatabaseMaker interface {
 	// Databases are the server's databases, to keep a new name new.
 	Databases(ctx context.Context) ([]string, error)
 	// CreateDatabase makes an empty database like this one, to load a
@@ -32,7 +40,8 @@ type DumpOptions struct {
 	// Tables are the tables to dump, as schema.name; none is the whole
 	// database, its views and routines included.
 	Tables []string
-	// Data writes the rows; without it only the structure.
+	// Data writes the rows; without it only the structure, for an
+	// engine whose Info.DumpStructure is set.
 	Data bool
 	// ExcludeData are tables whose rows are left out, by name; * matches
 	// any run of characters.

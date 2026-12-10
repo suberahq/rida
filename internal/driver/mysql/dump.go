@@ -596,6 +596,12 @@ func (c *mysqlConn) Size(ctx context.Context) (int64, error) {
 	return n.Int64, nil
 }
 
+func (c *mysqlConn) Database(ctx context.Context) (string, error) {
+	var db string
+	err := c.queryRow(ctx, "SELECT IFNULL(DATABASE(), '')", nil, &db)
+	return db, err
+}
+
 func (c *mysqlConn) Databases(ctx context.Context) ([]string, error) {
 	rows, err := c.queryRows(ctx, "SHOW DATABASES")
 	if err != nil {

@@ -81,9 +81,14 @@ func engineConn(ctx context.Context, d driver.Driver, cfg driver.ConnConfig) (dr
 		return nil, f, err
 	}
 	f.server = conn.ServerVersion()
-	if dc, ok := conn.(driver.DumpConn); ok && f.size < 0 {
-		if n, err := dc.Size(ctx); err == nil {
-			f.size = n
+	if dc, ok := conn.(driver.DumpConn); ok {
+		if name, err := dc.Database(ctx); err == nil {
+			f.database = name
+		}
+		if f.size < 0 {
+			if n, err := dc.Size(ctx); err == nil {
+				f.size = n
+			}
 		}
 	}
 	return conn, f, nil
@@ -92,16 +97,17 @@ func engineConn(ctx context.Context, d driver.Driver, cfg driver.ConnConfig) (dr
 // prepareEngine is Prepare for an engine that backs up by itself.
 func (s *BackupService) prepareEngine(ctx context.Context, sessionID string, d driver.Driver, cfg driver.ConnConfig) (BackupPrep, error) {
 	caps := d.Capabilities()
-	prep := BackupPrep{Stamp: time.Now().Format("2006-01-02_1504"), Copy: caps.Copy, Script: !caps.Copy, Ext: engineExt(d)}
-	if !caps.File && cfg.Database == "" {
-		prep.Problem = "Choose a database for this connection to back up."
-		return prep, nil
-	}
+	prep := BackupPrep{Stamp: time.Now().Format("2006-01-02_1504"), Copy: caps.Copy, Script: !caps.Copy,
+		Structure: !caps.Copy && d.Info().DumpStructure, Ext: engineExt(d), Note: d.Info().BackupNote}
 	conn, f, err := engineConn(ctx, d, cfg)
 	if err != nil {
 		return prep, err
 	}
 	conn.Close(ctx)
+	if f.database == "" {
+		prep.Problem = "Choose a database for this connection to back up."
+		return prep, nil
+	}
 	prep.Server, prep.Database, prep.DatabaseSize = f.server, f.database, f.size
 	prep.Tool = backup.Tool{Version: engineName(d, f.server)}
 	prep.Dir, prep.DirShown, err = backup.DefaultDir(store.ConnectionFolder(connectionName(s.history, sessionID)))

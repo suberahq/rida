@@ -23,15 +23,15 @@ import (
 func (s *RestoreService) prepareEngine(ctx context.Context, sessionID string, d driver.Driver, cfg driver.ConnConfig) (RestorePrep, error) {
 	caps := d.Capabilities()
 	prep := RestorePrep{Backups: []backup.Info{}, Copy: caps.Copy, Script: !caps.Copy}
-	if !caps.File && cfg.Database == "" {
-		prep.Problem = "Choose a database for this connection to restore into."
-		return prep, nil
-	}
 	conn, f, err := engineConn(ctx, d, cfg)
 	if err != nil {
 		return prep, err
 	}
 	conn.Close(ctx)
+	if f.database == "" {
+		prep.Problem = "Choose a database for this connection to restore into."
+		return prep, nil
+	}
 	prep.Server, prep.Database = f.server, f.database
 	if prep.Dir, prep.DirShown, err = backup.DefaultDir(store.ConnectionFolder(connectionName(s.history, sessionID))); err != nil {
 		return prep, err
@@ -101,8 +101,11 @@ func (s *RestoreService) inspectEngine(ctx context.Context, sessionID, path stri
 			// says neither.
 			c.ToolProblem = "The script ends before the dump does: it was cut short, so restoring it would leave the database half made."
 		}
-		if dbs, err := cn.Databases(ctx); err == nil {
-			c.Databases = dbs
+		if dm, ok := conn.(driver.DatabaseMaker); ok {
+			c.NewDatabase = true
+			if dbs, err := dm.Databases(ctx); err == nil {
+				c.Databases = dbs
+			}
 		}
 		inScript := map[string]bool{}
 		for _, t := range c.Archive.Tables {
@@ -122,7 +125,7 @@ func (s *RestoreService) inspectEngine(ctx context.Context, sessionID, path stri
 	if s.read == nil {
 		s.read = map[string]*inspected{}
 	}
-	s.read[sessionID] = &inspected{path: path, mod: modTime(path), archive: c.Archive}
+	s.read[sessionID] = &inspected{path: path, mod: modTime(path), archive: c.Archive, database: f.database, newDatabase: c.NewDatabase}
 	s.mu.Unlock()
 	return c, nil
 }
@@ -134,11 +137,14 @@ func (s *RestoreService) startEngine(sessionID string, d driver.Driver, cfg driv
 	if d.Capabilities().Copy && o.Into != backup.IntoCurrent {
 		return "", errors.New("a copy restores only into the database it replaces")
 	}
-	o, _, err := s.prepared(sessionID, o)
+	o, in, err := s.prepared(sessionID, o)
 	if err != nil {
 		return "", err
 	}
-	if err := o.Check(copyName(d, cfg)); err != nil {
+	if o.Into == backup.IntoNew && !in.newDatabase {
+		return "", errors.New("this server's databases are fixed; restore into the current one")
+	}
+	if err := o.Check(in.database); err != nil {
 		return "", err
 	}
 	if o.Into == backup.IntoCurrent && s.mgr != nil {
@@ -245,8 +251,12 @@ func (s *RestoreService) loadScript(ctx context.Context, d driver.Driver, cfg dr
 	}
 	target := admin
 	if o.Into == backup.IntoNew {
+		maker, ok := admin.(driver.DatabaseMaker)
+		if !ok {
+			return errors.New("this server's databases are fixed; restore into the current one")
+		}
 		emit(backup.StageCreating, 0, total, o.Database)
-		if err := admin.CreateDatabase(ctx, o.Database); err != nil {
+		if err := maker.CreateDatabase(ctx, o.Database); err != nil {
 			return err
 		}
 		ncfg := cfg
@@ -264,7 +274,7 @@ func (s *RestoreService) loadScript(ctx context.Context, d driver.Driver, cfg dr
 		}
 		if err != nil {
 			emit(backup.StageCleaning, 0, 0, o.Database)
-			if derr := admin.DropDatabase(context.WithoutCancel(ctx), o.Database); derr != nil {
+			if derr := maker.DropDatabase(context.WithoutCancel(ctx), o.Database); derr != nil {
 				return errors.Join(err, errors.New("and removing "+o.Database+" again failed: "+derr.Error()))
 			}
 		}

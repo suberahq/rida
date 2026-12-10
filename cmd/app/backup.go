@@ -69,6 +69,11 @@ type BackupPrep struct {
 	Copy   bool   `json:"copy"`
 	Script bool   `json:"script"`
 	Ext    string `json:"ext"`
+	// Structure is true when a script can hold the structure alone, and
+	// leave out the rows of chosen tables.
+	Structure bool `json:"structure"`
+	// Note says how the engine's own backup sees the database.
+	Note string `json:"note"`
 }
 
 // BackupProgress is a running backup's state, sent as it changes.

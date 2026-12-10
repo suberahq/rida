@@ -46,6 +46,10 @@ func (mysqlDriver) Name() string { return Name }
 
 func (mysqlDriver) Info() driver.Info {
 	return driver.Info{
+		DumpStructure: true,
+		BackupNote: "Rida writes the statements itself, over a connection of its own, in one transaction that sees the " +
+			"database as it was the moment it started, so people keep working. Tables that are not InnoDB are read as they are " +
+			"then. Who made each view, trigger and routine is left out, so whoever restores it owns them.",
 		Label:       "MySQL",
 		Order:       20,
 		DefaultPort: 3306,

@@ -44,6 +44,14 @@ type Info struct {
 	// CopyExt ends the file of a copy backup, for engines with
 	// Capabilities.Copy: ".db".
 	CopyExt string `json:"copyExt"`
+	// DumpStructure is true when a script backup (Capabilities.Dump) can
+	// hold the structure alone, without rows, and leave out the rows of
+	// chosen tables. Keys and values are all a Redis script holds.
+	DumpStructure bool `json:"dumpStructure"`
+	// BackupNote says, in a sentence or two, how a backup the engine
+	// takes itself (Capabilities.Copy or Dump) sees the database while
+	// people keep working, and what it leaves out.
+	BackupNote string `json:"backupNote"`
 	// QueryNote tells the assistant, in a few sentences, how statements
 	// are written when they are not SQL, with an example.
 	QueryNote string `json:"queryNote"`
