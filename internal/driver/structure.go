@@ -108,6 +108,9 @@ type StructurePlan struct {
 	Warnings []string `json:"warnings"`
 	// Summary counts the changes in words: "1 column added, 1 changed".
 	Summary string `json:"summary"`
+	// Runs says how the statements run, when not in one transaction:
+	// "Changes run as one ALTER TABLE: all of them, or none."
+	Runs string `json:"runs"`
 }
 
 var (

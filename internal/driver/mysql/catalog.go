@@ -3,11 +3,9 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/suberahq/rida/internal/driver"
 )
@@ -596,15 +594,4 @@ func (c *mysqlConn) Structure(ctx context.Context, o driver.Object) (driver.Tabl
 		trows.Close()
 	}
 	return st, nil
-}
-
-// Changing structure is not built for MySQL yet; the capabilities say
-// so, and these refuse.
-
-func (c *mysqlConn) PlanStructure(context.Context, driver.Object, []driver.ColumnChange) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *mysqlConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
 }

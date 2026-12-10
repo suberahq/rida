@@ -61,14 +61,15 @@ func (mysqlDriver) Info() driver.Info {
 
 func (mysqlDriver) Capabilities() driver.Capabilities {
 	return driver.Capabilities{
-		Transactions: true,
-		Explain:      true,
-		EditRows:     true,
-		Schemas:      true,
-		ServerCancel: true,
-		Activity:     true,
-		Health:       true,
-		Import:       true,
+		Transactions:  true,
+		Explain:       true,
+		EditRows:      true,
+		Schemas:       true,
+		ServerCancel:  true,
+		Activity:      true,
+		Health:        true,
+		Import:        true,
+		EditStructure: true,
 		// MySQL commits before and after a schema change.
 		TransactionalDDL: false,
 	}

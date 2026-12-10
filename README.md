@@ -204,8 +204,16 @@ the rows in a transaction that is rolled back, many to a statement, so
 the server's own checks, foreign keys and unique indexes judge every row,
 and a row's problem is said in plain words. The undo script finds added
 rows by their primary key, the server's AUTO_INCREMENT numbers included.
-Editing structure in place, Backup and Restore are not built for MySQL
-yet, nor Explain on MariaDB.
+
+**Edit structure** works as on PostgreSQL, with one difference: MySQL
+commits a schema change as it runs, so every change goes into one ALTER
+TABLE, which InnoDB makes all at once or not at all. A column restated to
+change its type or NOT NULL keeps its collation, comment, AUTO_INCREMENT
+and ON UPDATE. Before you apply, Rida says what the change costs: metadata
+only (a rename, a default, a new column, a longer VARCHAR or an enum
+value added at the end), a rebuild in place that reads and writes wait out
+only briefly (NOT NULL), or a copy that blocks writes (a new type). Backup
+and Restore are not built for MySQL yet, nor Explain on MariaDB.
 
 #### A SQL Server database
 
@@ -1280,8 +1288,8 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of MySQL, ClickHouse and SQL Server:** editing structure, and
-  editing ClickHouse rows.
+- **More of ClickHouse and SQL Server:** editing structure, and editing
+  ClickHouse rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

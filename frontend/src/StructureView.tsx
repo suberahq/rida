@@ -399,9 +399,9 @@ export function StructureView(props: Props) {
             )}
             <div className="spacer" />
             <p className="muted struct-note">
-              {production
-                ? "This is a production connection. Apply asks once more, then runs the changes in one transaction: all of them, or none. If another session is using the table, Rida stops waiting after 3 seconds and changes nothing."
-                : "Changes run in one transaction: all of them, or none. If another session is using the table, Rida stops waiting after 3 seconds and changes nothing."}
+              {production && "This is a production connection. Apply asks once more. "}
+              {plan?.runs || "Changes run in one transaction: all of them, or none."} If another session is using the
+              table, Rida stops waiting after 3 seconds and changes nothing.
             </p>
           </aside>
         )}
@@ -412,7 +412,7 @@ export function StructureView(props: Props) {
           {confirm && plan && (
             <span className="warn">
               {plan.rewrites
-                ? `This rewrites ${table.name} and blocks it until done. Apply${production ? " on production" : ""}?`
+                ? `This rewrites ${table.name}: ${plan.lock.charAt(0).toLowerCase() + plan.lock.slice(1)}. Apply${production ? " on production" : ""}?`
                 : plan.scans
                   ? `This reads all of ${table.name} and blocks it until done. Apply${production ? " on production" : ""}?`
                   : plan.warnings.length > 0
