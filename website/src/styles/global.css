@@ -1182,3 +1182,87 @@ h1 {
     width: auto;
   }
 }
+
+/* What works on each database, and the roadmap. */
+.support,
+.roadmap {
+  padding: 56px 0 8px;
+}
+
+.support-lede {
+  max-width: 680px;
+  margin: 0 auto 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.support-table thead th:first-child,
+.support-table tbody th {
+  width: 230px;
+}
+
+.support-table td.mark {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.support-table thead th:not(:first-child) {
+  text-align: center;
+}
+
+.mark-yes {
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.mark-planned {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.mark-planned span {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--tint);
+}
+
+.mark-none {
+  color: var(--muted);
+}
+
+.support-note {
+  max-width: 820px;
+  margin: 16px auto 0;
+  text-align: center;
+}
+
+.roadmap-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.roadmap-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.roadmap-list b {
+  color: var(--ink);
+}
+
+.roadmap-list span {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.5;
+}

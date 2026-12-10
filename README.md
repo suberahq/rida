@@ -14,6 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E6BA8" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/PostgreSQL-supported-336791" alt="PostgreSQL">
   <img src="https://img.shields.io/badge/MySQL-supported-4479A1" alt="MySQL">
+  <img src="https://img.shields.io/badge/MariaDB-supported-003545" alt="MariaDB">
   <img src="https://img.shields.io/badge/ClickHouse-supported-FFCC01" alt="ClickHouse">
   <img src="https://img.shields.io/badge/SQL%20Server-supported-CC2927" alt="SQL Server">
   <img src="https://img.shields.io/badge/Weaviate-supported-00C9A7" alt="Weaviate">
@@ -42,11 +43,12 @@ files you can put in git.
 The name: *rida* is Estonian for "row". The logo is a wolf, Estonia's
 national animal.
 
-Rida is early. It works with **PostgreSQL**, **MySQL**, **ClickHouse**, **SQL Server**, **SQLite**, **MongoDB**, **Redis** and **Weaviate** today. Ask Rida answers
+Rida is early. It works with **PostgreSQL**, **MySQL** and **MariaDB**, **ClickHouse**, **SQL Server**, **SQLite**, **MongoDB**, **Redis** and **Weaviate** today. Ask Rida answers
 questions about your data with the model you choose, draws what it finds as
 charts, and writes the saved queries and boards you keep. Coding agents
 reach your databases through Rida over MCP, with reads masked and writes
-waiting for your approval; see [What's next](#whats-next).
+waiting for your approval. See [what works where](#what-works-where), and
+the [roadmap](#roadmap) for what is not built yet.
 
 <p align="center">
   <img src="docs/screenshots/table.png" alt="Rida browsing the orders table, with one row's details and the rows that point at it" width="900">
@@ -54,15 +56,47 @@ waiting for your approval; see [What's next](#whats-next).
 
 ## Contents
 
+- [What works where](#what-works-where)
 - [Features](#features)
 - [Safety by design](#safety-by-design)
 - [Getting started](#getting-started)
 - [Saved queries are plain files](#saved-queries-are-plain-files)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [How it is built](#how-it-is-built)
-- [What's next](#whats-next)
+- [Roadmap](#roadmap)
 - [Contributing](#contributing)
 - [License](#license)
+
+## What works where
+
+Rida speaks each database's own language and offers what that database can
+do. ✓ works today, **Planned** is on the [roadmap](#roadmap), and — means
+the database has no such thing, such as a query plan in Redis.
+
+| | PostgreSQL | MySQL and MariaDB | ClickHouse | SQL Server | SQLite | MongoDB | Redis | Weaviate |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Browse, filter and query | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Ask Rida, saved queries and boards | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Edit rows, checked first | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Import CSV and Excel | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Health checks | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Edit structure | ✓ | ✓ | ✓ | ✓ | ✓ | Planned | — | Planned |
+| Explain a query | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| Activity and blocking | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | — |
+| Backup and restore | ✓ | ✓ | ✓ | Planned | ✓ | ✓ | ✓ | Planned |
+| Server log | ✓ | Planned | Planned | Planned | — | Planned | — | — |
+| Objects and privileges | ✓ | Planned | Planned | Planned | — | — | — | — |
+| Search by meaning | — | — | — | — | — | — | — | ✓ |
+
+Edits and imports run in one transaction on PostgreSQL, MySQL, MariaDB, SQL
+Server and SQLite. ClickHouse, MongoDB, Redis and Weaviate write a batch at
+a time, so a failure keeps the batches before it; MongoDB, Redis and
+Weaviate keep an undo script, and ClickHouse, which cannot tell imported
+rows apart, does not. Each database's section under
+[Connect](#connect-and-see-which-step-fails) says what differs on it.
+
+The website shows the same table, from `website/src/support.ts`; change
+both together.
 
 ## Features
 
@@ -870,7 +904,8 @@ deleted or duplicated together. Checking hundreds of changes takes a few
 queries, not a few per row.
 
 Edits wait as pending changes, marked in the grid, until you review them and
-commit them in one transaction. A commit saves nothing if someone else
+commit them, in one transaction where the database has transactions (see
+[what works where](#what-works-where)). A commit saves nothing if someone else
 changed one of the rows since you read it, and it can save an undo script.
 On a production connection the review asks you to type the connection's name
 before it commits.
@@ -1380,11 +1415,12 @@ code:
   statements, and propose changes for you to approve. Prompts, API keys and
   agent tokens are never logged.
 - **Parameters are bound,** never spliced into SQL.
-- **Structure changes show their SQL and cost first,** run all-or-nothing, and
-  ask once more on production.
-- **Row edits are checked before they are sent,** commit all-or-nothing, never
-  overwrite a row someone else changed, and commit on production only once
-  you type the connection's name. Undo follows the same rules.
+- **Structure changes show their SQL and cost first,** run all-or-nothing
+  where the database can, and ask once more on production.
+- **Row edits are checked before they are sent,** never overwrite a row
+  someone else changed, commit all-or-nothing where the database has
+  transactions, and commit on production only once you type the
+  connection's name. Undo follows the same rules.
 
 Found a security problem? Please report it privately; see
 [SECURITY.md](SECURITY.md).
@@ -1525,12 +1561,25 @@ The core never imports a database library, and nothing outside a driver
 checks which engine it is talking to. Drivers declare what they can do, and
 the interface asks. That keeps new engines a matter of writing a driver.
 
-## What's next
+## Roadmap
 
-The design covers more than is built. Planned next:
+These are not built yet, and will be built when people need them. If one
+matters to you, say so in an [issue](https://github.com/suberahq/rida/issues).
 
-- **More engines:** as people ask for them; the driver interface keeps
-  each one to its own package.
+- **Backup and restore for SQL Server.** SQL Server's own backups are
+  written on the server, so Rida would write the tables and their rows
+  itself, as it does for MySQL and ClickHouse.
+- **Backup and restore for Weaviate.** Objects with their vectors, without
+  a storage module on the server.
+- **Server log beyond PostgreSQL.** MySQL and MariaDB, SQL Server,
+  ClickHouse and MongoDB, read and searched as PostgreSQL's is.
+- **Objects and privileges beyond PostgreSQL.** Every object and who may do
+  what, for MySQL and MariaDB, SQL Server and ClickHouse.
+- **Edit structure in MongoDB and Weaviate.** MongoDB's indexes and
+  validation rules, and Weaviate's classes and properties, previewed before
+  they change.
+- **More databases.** Each engine is its own package behind one interface,
+  so adding one does not touch the rest.
 
 ## Contributing
 

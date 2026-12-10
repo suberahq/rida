@@ -16,6 +16,10 @@ import importShot from "../../../docs/screenshots/import.png";
 import masking from "../../../docs/screenshots/column-masking.png";
 
 import { allReleases, checksums, downloads, releasePage, repo, version } from "../release";
+import { engines, roadmap, support } from "../support";
+
+const markText = { yes: "✓", planned: "Planned", none: "—" };
+const markLabel = { yes: "Works", planned: "Planned", none: "Does not apply" };
 ---
 
 <Layout
@@ -225,7 +229,8 @@ import { allReleases, checksums, downloads, releasePage, repo, version } from ".
           takes with it.
         </p>
         <p class="note">
-          Changes commit in one transaction, never overwrite a row someone else changed, and can save an undo script.
+          Changes never overwrite a row someone else changed and can save an undo script. Where the database has
+          transactions, they commit in one.
         </p>
       </Feature>
 
@@ -264,8 +269,8 @@ import { allReleases, checksums, downloads, releasePage, repo, version } from ".
       >
         <p>
           Drop a CSV or an <code>.xlsx</code> workbook. Rida finds the header, reads local dates and numbers, matches
-          columns, and checks every row against the table before writing anything. Rows go in one transaction, and the
-          skipped ones come back with a reason each.
+          columns, and checks every row against the table before writing anything. Where the database has transactions,
+          rows go in one, and the skipped ones come back with a reason each.
         </p>
       </Feature>
 
@@ -296,10 +301,69 @@ import { allReleases, checksums, downloads, releasePage, repo, version } from ".
         <li><b>Bound parameters.</b> <code>:name</code> in a query becomes an input, sent as a value, never pasted in.</li>
         <li><b>History of every statement.</b> When, where, how long and how many rows, searchable.</li>
         <li><b>Schema at a glance.</b> Tables and their relations, plus every other object and who may do what.</li>
-        <li><b>Structure changes, previewed.</b> See the SQL and its cost first; it runs all or nothing.</li>
+        <li><b>Structure changes, previewed.</b> See the SQL and its cost first, before anything changes.</li>
+        <li>
+          <b>Backup and restore without extra tools.</b> Rida writes and reads the backup itself on most databases, checks
+          it, and restores into a new database.
+        </li>
         <li><b>Light and dark.</b> Density, font size and accent are yours; it fits a narrow window too.</li>
       </ul>
     </div>
+
+    <section class="wrap support" id="databases" aria-labelledby="databases-title">
+      <h2 id="databases-title" class="section-title center">What works on each database</h2>
+      <p class="support-lede">
+        Rida speaks each database's own language and offers what that database can do. A dash means the database has no
+        such thing, such as a query plan in Redis.
+      </p>
+      <div class="table-scroll">
+        <table class="compare-table wide support-table">
+          <thead>
+            <tr>
+              <th scope="col"></th>
+              {engines.map((e) => <th scope="col">{e}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {
+              support.map((r) => (
+                <tr>
+                  <th scope="row">{r.feature}</th>
+                  {r.marks.map((m, i) => (
+                    <td class={`mark mark-${m}`} title={`${engines[i]}: ${markLabel[m]}`}>
+                      <span aria-label={markLabel[m]}>{markText[m]}</span>
+                    </td>
+                  ))}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="fine support-note">
+        Edits and imports run in one transaction on PostgreSQL, MySQL, MariaDB, SQL Server and SQLite. ClickHouse,
+        MongoDB, Redis and Weaviate write a batch at a time, so a failure keeps the batches before it; MongoDB, Redis and
+        Weaviate keep an undo script, and ClickHouse, which cannot tell imported rows apart, does not.
+      </p>
+    </section>
+
+    <section class="wrap roadmap" id="roadmap" aria-labelledby="roadmap-title">
+      <h2 id="roadmap-title" class="section-title center">Roadmap</h2>
+      <p class="support-lede">
+        Not built yet, and built when people need it. If one of these matters to you, say so in an{" "}
+        <a href={`${repo}/issues`}>issue on GitHub</a>.
+      </p>
+      <ul class="roadmap-list">
+        {
+          roadmap.map((r) => (
+            <li>
+              <b>{r.title}</b>
+              <span>{r.detail}</span>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
 
     <section class="people wrap" aria-labelledby="people-title">
       <h2 id="people-title" class="section-title center">Built for the people who live in their databases</h2>
@@ -343,7 +407,10 @@ import { allReleases, checksums, downloads, releasePage, repo, version } from ".
           <li><b>No telemetry.</b> Rida talks to your databases, and to AI providers you add, when you use them.</li>
           <li><b>AI reads, you write.</b> Ask Rida runs read-only statements; prompts and API keys are never logged.</li>
           <li><b>Production asks twice.</b> There, commits and ended sessions wait for you to type a name or number.</li>
-          <li><b>Every write is all or nothing,</b> and never overwrites a row someone else changed.</li>
+          <li>
+            <b>Writes never overwrite a row someone else changed,</b> and are all or nothing where the database has
+            transactions.
+          </li>
         </ul>
       </div>
     </section>
