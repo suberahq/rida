@@ -566,13 +566,14 @@ func (s *AskService) work(ctx context.Context, c *chat) {
 		c.state.Context = c.contextLine()
 		state := c.state
 		s.mu.Unlock()
-		s.emit(cloneState(state))
+		// Kept before it says it is done, so the chats listed then hold it.
 		s.keep(c)
 		s.mu.Lock()
 		if c.ending && !c.state.Busy {
 			delete(s.chats, c.state.ID)
 		}
 		s.mu.Unlock()
+		s.emit(cloneState(state))
 	}()
 	tools := askTools()
 	for step := 0; step < maxSteps; step++ {
