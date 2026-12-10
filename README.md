@@ -189,7 +189,12 @@ for a statement that only reads, runs it read-only to time each step. It
 names a whole table read to keep a few rows, with the index to review, and
 an estimate far from what was read, with ANALYZE TABLE to refresh it. A
 single-table UPDATE or DELETE is planned from what it would examine, so a
-policy's cost limit can judge it before it runs.
+policy's cost limit can judge it before it runs. On MariaDB, which writes
+its plan as JSON, the steps are read from EXPLAIN FORMAT=JSON, or from
+ANALYZE FORMAT=JSON for a statement that only reads, run read-only: sorts,
+temporary tables, join buffers, derived tables, unions and subqueries,
+with the rows each table read and kept, its time, and how often a
+subquery's cache answered. The same findings apply.
 
 **Editing rows** works as it does on PostgreSQL: each change is tried in a
 transaction that is rolled back, so a value that does not fit its column,
@@ -232,7 +237,6 @@ and ON UPDATE. Before you apply, Rida says what the change costs: metadata
 only (a rename, a default, a new column, a longer VARCHAR or an enum
 value added at the end), a rebuild in place that reads and writes wait out
 only briefly (NOT NULL), or a copy that blocks writes (a new type).
-Explain is not built for MariaDB yet.
 
 **Backup** needs no `mysqldump`: Rida writes the database as a script of
 MySQL statements itself, over a connection of its own, in one transaction
@@ -1412,7 +1416,9 @@ The password is `rida`.
 
 `make db-mysql-up` starts MySQL 8.4 in Docker with a small shop in it
 (`mysql://rida@localhost:3306/rida`, password `rida`), and `make test-mysql`
-runs the MySQL driver's tests against it. `make db-clickhouse-up` starts
+runs the MySQL driver's tests against it. `make db-mariadb-up` starts
+MariaDB 11.4 with the same shop on port 3307, and `make test-mariadb`
+runs the tests that differ for MariaDB. `make db-clickhouse-up` starts
 ClickHouse with a million events (`clickhouse://rida@localhost:8123/rida`,
 password `rida`), and `make test-clickhouse` runs its tests. `make
 db-mssql-up` starts SQL Server 2022 with the same shop

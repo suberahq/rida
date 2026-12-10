@@ -42,7 +42,7 @@ func (c *mysqlConn) Explain(ctx context.Context, sql string, args []any, analyze
 		return driver.Plan{}, driver.ErrInTransaction
 	}
 	if c.mariadb {
-		return driver.Plan{}, errors.New("Rida does not read MariaDB's plans yet")
+		return c.mariaExplain(ctx, sql, args, analyze, timeout)
 	}
 	if strings.HasPrefix(c.version, "5.") {
 		return driver.Plan{}, fmt.Errorf("Rida reads MySQL's plans from version 8.0.18; this server is %s", c.version)
@@ -79,6 +79,36 @@ func (c *mysqlConn) Explain(ctx context.Context, sql string, args []any, analyze
 	} else {
 		p, err = treePlan(raw, sql, false)
 	}
+	if err != nil {
+		return driver.Plan{}, err
+	}
+	p.NotRun = notRun
+	return p, nil
+}
+
+// mariaExplain shows MariaDB's plan, from its JSON; with analyze it runs
+// a statement that only reads, in a read-only transaction, with ANALYZE.
+func (c *mysqlConn) mariaExplain(ctx context.Context, sql string, args []any, analyze bool, timeout time.Duration) (driver.Plan, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	notRun := ""
+	if analyze && !readVerbs[verb(sql)] {
+		analyze = false
+		notRun = "It changes data, so it was planned without running; times and rows are estimates."
+	}
+	var raw string
+	var err error
+	if analyze {
+		err = c.readOnly(ctx, func(ctx context.Context) error {
+			return c.queryRow(ctx, "ANALYZE FORMAT=JSON "+sql, args, &raw)
+		})
+	} else {
+		err = c.queryRow(ctx, "EXPLAIN FORMAT=JSON "+sql, args, &raw)
+	}
+	if err != nil {
+		return driver.Plan{}, err
+	}
+	p, err := mariaPlan(raw, sql, analyze)
 	if err != nil {
 		return driver.Plan{}, err
 	}

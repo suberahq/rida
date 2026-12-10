@@ -38,10 +38,12 @@ INSERT INTO customers (email, name, country) VALUES
   ('bo@example.com', 'Bo', 'SE'),
   ('cy@example.com', NULL, 'FI');
 
--- Ten thousand orders, so tables are not trivially small.
-SET SESSION cte_max_recursion_depth = 10000;
+-- Ten thousand orders, so tables are not trivially small. The numbers
+-- come from four digits, so neither MySQL nor MariaDB needs a deeper
+-- recursion limit.
 INSERT INTO orders (customer_id, status, total, note, placed_at)
-WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 9),
+n (i) AS (SELECT 1 + a.i + 10 * b.i + 100 * c.i + 1000 * e.i FROM d a, d b, d c, d e)
 SELECT 1 + i % 3, ELT(1 + i % 4, 'pending', 'paid', 'shipped', 'refunded'), (i % 500) + 0.99,
        IF(i % 10 = 0, JSON_OBJECT('gift', TRUE), NULL), NOW() - INTERVAL i HOUR
 FROM n;
