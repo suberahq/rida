@@ -66,8 +66,11 @@ func setOf(words ...string) map[string]bool {
 // ClassifyIn reads text in a language an engine's Info names: SQL when it
 // is empty, and the languages Classify recognises by their look.
 func ClassifyIn(language, text string) []Statement {
-	if language == Redis {
+	switch language {
+	case Redis:
 		return classifyRedis(text)
+	case GraphQL:
+		return classifyGraphQL(text)
 	}
 	return Classify(text)
 }

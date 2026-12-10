@@ -38,6 +38,9 @@ type Info struct {
 	// is not SQL: "GraphQL". The editor, the policies and the assistant
 	// read statements by it.
 	QueryLanguage string `json:"queryLanguage"`
+	// EditLanguage names the language of the statements an edit in the
+	// grid runs, when it is not QueryLanguage: "REST".
+	EditLanguage string `json:"editLanguage"`
 	// QueryNote tells the assistant, in a few sentences, how statements
 	// are written when they are not SQL, with an example.
 	QueryNote string `json:"queryNote"`

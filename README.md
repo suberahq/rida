@@ -444,7 +444,7 @@ one tenant at a time, so each active tenant is its own table, such as
 `Note/acme`; cold and offloaded tenants are left out until they are
 active.
 
-Statements are GraphQL queries:
+Statements that read are GraphQL queries:
 
 ```graphql
 { Get { Article(nearText: {concepts: ["wolves"]}, limit: 5) {
@@ -453,10 +453,34 @@ Statements are GraphQL queries:
 
 Nested fields become dotted columns, and `_additional` fields become `_id`,
 `_distance` and so on. The first collection a query reads fills the grid,
-and Aggregate queries are tables too. GraphQL to Weaviate only reads, so
-no query needs trying first or approving; Ask Rida and agents write GraphQL
-for it. Adding and changing objects, Explain, collections with tenants,
-Health and Activity are not built for Weaviate yet.
+and Aggregate queries are tables too.
+
+Statements that write are REST lines: a method and a path of Weaviate's
+REST API, then a JSON body, which may run over the lines below it until
+the next method.
+
+```
+PATCH /v1/objects/Article/0b9a…-… {"class": "Article", "properties": {"title": "Wolves, again"}}
+DELETE /v1/objects/Note/5c1e…-…?tenant=acme
+GET /v1/schema/Article
+```
+
+GET lines read; the policies read the rest by method and path, so object
+writes are writes, `/v1/schema` changes the schema, and backups are
+maintenance. Read-only sessions, Ask Rida and agents' reads refuse any
+line that writes. Weaviate has no transactions, so writes cannot be tried
+first and rolled back, and a review says so before you approve.
+
+**Editing objects in the grid** changes their properties, adds objects
+and deletes them, in a tenant's table too. Each value is written as its
+property's type, a reference as the ids it points to. A change merges the
+properties it sets; clearing one, or changing a reference, replaces the
+object whole with its vectors. Weaviate has no conditional writes, so
+Rida reads each object again just before changing it and leaves it alone
+if it changed since the grid read it. The review shows each change as its
+REST line, and the undo script writes each object back whole, vectors
+included. A commit that fails part way keeps the changes before it, and
+says so. Explain, Health and Activity are not built for Weaviate yet.
 
 #### A ClickHouse server
 
@@ -1370,8 +1394,7 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of Weaviate:** adding and changing objects, and searching by
-  meaning from the grid.
+- **More of Weaviate:** searching by meaning from the grid.
 
 ## Contributing
 

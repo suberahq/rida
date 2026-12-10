@@ -635,7 +635,8 @@ func (c *wvConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 		return driver.TableStructure{}, err
 	}
 	ts := driver.TableStructure{
-		Columns:     []driver.StructColumn{{Name: "_id", Type: "uuid", NotNull: true, Keys: []string{"pk"}}},
+		// Weaviate gives an object added without an id a new one.
+		Columns:     []driver.StructColumn{{Name: "_id", Type: "uuid", NotNull: true, Keys: []string{"pk"}, Default: "a new UUID"}},
 		Indexes:     []driver.StructIndex{},
 		Constraints: []driver.StructConstraint{},
 		Triggers:    []driver.StructTrigger{},
@@ -686,12 +687,4 @@ func (c *wvConn) PlanStructure(context.Context, driver.Object, []driver.ColumnCh
 
 func (c *wvConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
 	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *wvConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *wvConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
 }

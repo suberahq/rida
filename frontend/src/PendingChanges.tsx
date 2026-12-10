@@ -344,7 +344,7 @@ export function PendingChanges(props: Props) {
           Discard all
         </button>
         <button className="btn" onClick={copySql} disabled={!fresh}>
-          Copy {engineInfo(session.driver)?.queryLanguage || "SQL"}
+          Copy {engineInfo(session.driver)?.editLanguage || engineInfo(session.driver)?.queryLanguage || "SQL"}
         </button>
         <button
           className={`btn ${production ? "prod" : "primary"}`}

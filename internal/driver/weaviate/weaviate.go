@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/policy"
 )
 
 func init() { driver.Register(wvDriver{}) }
@@ -57,20 +58,25 @@ func (wvDriver) Info() driver.Info {
 		ColumnTypes:   []string{"text", "text[]", "int", "number", "boolean", "date", "uuid", "geoCoordinates", "object", "blob"},
 		StructureNote: "Weaviate adds properties to a collection but does not change or drop them.",
 		PasswordEnv:   "WEAVIATE_API_KEY",
-		QueryLanguage: "GraphQL",
-		QueryNote: "Weaviate has no SQL: statements are GraphQL queries, which only read, such as " +
+		QueryLanguage: policy.GraphQL,
+		EditLanguage:  "REST",
+		QueryNote: "Weaviate has no SQL: statements that read are GraphQL queries, such as " +
 			"{ Get { Article(limit: 10, where: {path: [\"words\"], operator: GreaterThan, valueInt: 1000}) { title words _additional { id } } } } " +
 			"or { Aggregate { Article { meta { count } } } }. Wherever these instructions say SQL, SELECT or LIMIT, use GraphQL's Get, Aggregate and limit. " +
 			"Collections are the tables; filters need the value key of the property's type: valueText, valueInt, valueNumber, valueBoolean or valueDate. " +
 			"A collection with tenants is a table for each tenant, named collection/tenant, such as Note/acme; read it with the tenant argument: " +
-			"{ Get { Note(tenant: \"acme\", limit: 10) { text } } }.",
+			"{ Get { Note(tenant: \"acme\", limit: 10) { text } } }. " +
+			"Statements that change objects are REST lines: a method, a path and a JSON body, such as " +
+			"PATCH /v1/objects/Article/<id> {\"class\": \"Article\", \"properties\": {\"title\": \"New\"}}, " +
+			"POST /v1/objects {\"class\": \"Article\", \"properties\": {…}} or DELETE /v1/objects/Article/<id>; " +
+			"add ?tenant=acme for a tenant's objects. GET lines read, as GET /v1/objects/Article/<id>.",
 		NoDatabase:    true,
 		NoUser:        true,
 		PasswordLabel: "API key",
 	}
 }
 
-func (wvDriver) Capabilities() driver.Capabilities { return driver.Capabilities{} }
+func (wvDriver) Capabilities() driver.Capabilities { return driver.Capabilities{EditRows: true} }
 
 func (wvDriver) Dialect() driver.Dialect { return dialect{} }
 
@@ -151,7 +157,8 @@ func (e *endpoint) do(ctx context.Context, method, path string, body any, out an
 	if resp.StatusCode >= 300 {
 		return &HTTPError{Status: resp.StatusCode, Message: errorMessage(data)}
 	}
-	if out == nil {
+	// A DELETE answers without a body.
+	if out == nil || len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -211,9 +218,10 @@ type wvConn struct {
 	ep      *endpoint
 	version string
 
-	mu      sync.Mutex
-	closed  bool
-	classes map[string]class
+	mu       sync.Mutex
+	closed   bool
+	readOnly bool
+	classes  map[string]class
 }
 
 // hello reads the server's version, and its schema, which also checks
@@ -249,14 +257,22 @@ func (c *wvConn) Close(context.Context) error {
 	return nil
 }
 
-// SetReadOnly does nothing: Rida only reads from Weaviate.
-func (c *wvConn) SetReadOnly(context.Context, bool) error { return nil }
+// SetReadOnly refuses REST statements that write; GraphQL only reads.
+func (c *wvConn) SetReadOnly(_ context.Context, on bool) error {
+	c.mu.Lock()
+	c.readOnly = on
+	c.mu.Unlock()
+	return nil
+}
 
 // Query runs a GraphQL query and streams the rows of its first collection.
 func (c *wvConn) Query(ctx context.Context, query string, args ...any) (driver.RowStream, error) {
 	q := strings.TrimSpace(query)
+	if policy.RESTStart.MatchString(q) {
+		return c.runREST(ctx, q)
+	}
 	if !looksGraphQL(q) {
-		return nil, errors.New("Weaviate runs GraphQL queries, such as { Get { Article(limit: 10) { title } } }")
+		return nil, errors.New("Weaviate runs GraphQL queries, such as { Get { Article(limit: 10) { title } } }, and REST statements, such as GET /v1/objects/Article/<id>")
 	}
 	doc, err := c.prepare(ctx, q, args)
 	if err != nil {
@@ -355,9 +371,18 @@ func looksGraphQL(q string) bool {
 	return len(toks) > 0 && (toks[0].text == "{" || toks[0].kind == 'n' && toks[0].text == "query")
 }
 
-// QueryReadOnly runs a query, keeping at most maxRows rows. Every
-// GraphQL query to Weaviate only reads.
+// QueryReadOnly runs a query, keeping at most maxRows rows: a GraphQL
+// query, which only reads, or a REST statement that reads.
 func (c *wvConn) QueryReadOnly(ctx context.Context, query string, args []any, maxRows int, timeout time.Duration) (cols []driver.Column, rows [][]*string, truncated bool, err error) {
+	if q := strings.TrimSpace(query); policy.RESTStart.MatchString(q) {
+		r, err := parseREST(q)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if r.writes() {
+			return nil, nil, false, ErrWrites
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	st, err := c.Query(ctx, query, args...)

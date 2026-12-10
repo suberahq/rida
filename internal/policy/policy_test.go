@@ -271,3 +271,28 @@ func TestClassifyRedis(t *testing.T) {
 		t.Errorf("SQL SET: %+v", s)
 	}
 }
+
+func TestWeaviateREST(t *testing.T) {
+	text := "{ Get { Article { title } } }\n# a comment\nPATCH /v1/objects/Article/1 {\n  \"properties\": {\"title\": \"x\"}\n}\nGET /v1/schema\nDELETE /v1/batch/objects {\"match\": {\"class\": \"A\"}}\nDELETE /v1/schema/Article\nPOST /v1/backups/filesystem {}"
+	got := ClassifyIn(GraphQL, text)
+	want := []struct {
+		kind  Kind
+		verb  string
+		where bool
+	}{{KindRead, "", false}, {KindWrite, "UPDATE", true}, {KindRead, "", false}, {KindWrite, "DELETE", false}, {KindSchema, "", false}, {KindMaintenance, "", false}}
+	if len(got) != len(want) {
+		t.Fatalf("%d statements: %+v", len(got), got)
+	}
+	for i, w := range want {
+		if got[i].Kind != w.kind || got[i].Verb != w.verb || got[i].Where != w.where {
+			t.Errorf("%d %q: %+v", i, got[i].Text, got[i])
+		}
+	}
+	if got[1].Text != "PATCH /v1/objects/Article/1 {\n  \"properties\": {\"title\": \"x\"}\n}" {
+		t.Errorf("text %q", got[1].Text)
+	}
+	// SQL elsewhere is not read as REST.
+	if st := Classify("DELETE FROM t"); st[0].Verb != "DELETE" || st[0].Where {
+		t.Errorf("sql %+v", st)
+	}
+}
