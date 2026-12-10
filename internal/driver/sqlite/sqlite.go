@@ -51,6 +51,7 @@ func (sqliteDriver) Capabilities() driver.Capabilities {
 		EditStructure:    true,
 		File:             true,
 		Import:           true,
+		Health:           true,
 	}
 }
 

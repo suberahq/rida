@@ -141,8 +141,17 @@ commit. **Import** writes each row into the file in a transaction that is
 rolled back first, so SQLite itself names the rows it would refuse; rows
 whose primary key or a unique key is already there are skipped or
 updated, and the undo script deletes the rows added and puts the updated
-ones back. Health, Activity, Backup and Restore, which are PostgreSQL's,
-are not offered.
+ones back.
+
+**Health** shows the file's size, its free pages, its journal and its
+tables, with the largest tables by size, indexes included. It checks the
+file with `quick_check`, finds rows whose foreign key points at nothing,
+and suggests `VACUUM` when a quarter of the file is free pages, `ANALYZE`
+when the planner has no statistics, an index for each foreign key of a
+large table that has none, and a checkpoint when the write-ahead log has
+grown large. Each fix opens in the editor to read first. Activity has
+nothing to show for a file in this process, and Backup and Restore, which
+are PostgreSQL's, are not offered.
 
 #### A MySQL server
 
