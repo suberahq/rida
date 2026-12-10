@@ -137,8 +137,12 @@ in place where SQLite can; a new type, default or NOT NULL makes the table
 again, as SQLite's documentation lays out, in one transaction: the rows are
 copied, the indexes and triggers made again, the AUTOINCREMENT count kept,
 and every view that reads the table and every foreign key checked before the
-commit. Health, Activity, Backup and Restore, which
-are PostgreSQL's, are not offered.
+commit. **Import** writes each row into the file in a transaction that is
+rolled back first, so SQLite itself names the rows it would refuse; rows
+whose primary key or a unique key is already there are skipped or
+updated, and the undo script deletes the rows added and puts the updated
+ones back. Health, Activity, Backup and Restore, which are PostgreSQL's,
+are not offered.
 
 #### A MySQL server
 
