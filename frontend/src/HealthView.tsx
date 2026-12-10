@@ -165,7 +165,10 @@ export function HealthView({
       <main className="health-main">
         {error && <div className="message failed">{error}</div>}
         <div className="stat-cards">
-          <Tile label="Database size" value={report.databaseBytes >= 0 ? bytes(report.databaseBytes) : "—"}>
+          <Tile
+            label={report.sizeLabel || "Database size"}
+            value={report.databaseBytes >= 0 ? bytes(report.databaseBytes) : "—"}
+          >
             {sizeNote(report, now)}
           </Tile>
           <Tile
@@ -180,7 +183,7 @@ export function HealthView({
               ? `${Math.round((report.connections / report.maxConnections) * 100)}% in use`
               : ""}
           </Tile>
-          <Tile label="Cache hit rate" value={report.cacheHit >= 0 ? pct(report.cacheHit) : "—"}>
+          <Tile label={report.hitLabel || "Cache hit rate"} value={report.cacheHit >= 0 ? pct(report.cacheHit) : "—"}>
             {report.cacheHit < 0
               ? "Nothing read yet"
               : report.cacheHit >= 0.99
@@ -299,7 +302,7 @@ export function HealthView({
       </main>
       <aside className="health-side" aria-label="Storage">
         <div className="activity-title">
-          <span>Largest tables</span>
+          <span>{report.largestLabel || "Largest tables"}</span>
           <span className="muted">Total size, with indexes</span>
         </div>
         {report.largest.length === 0 ? (
@@ -374,9 +377,9 @@ function askText(r: HealthData, connection: string): string {
   const lines = [
     `Summarize the health of ${connection.split(" · ")[0]} and say what to fix first. Rida's checks found:`,
   ];
-  if (r.databaseBytes >= 0) lines.push(`- Database size: ${bytes(r.databaseBytes)}`);
+  if (r.databaseBytes >= 0) lines.push(`- ${r.sizeLabel || "Database size"}: ${bytes(r.databaseBytes)}`);
   if (r.maxConnections > 0) lines.push(`- Connections: ${r.connections} of ${r.maxConnections}`);
-  if (r.cacheHit >= 0) lines.push(`- Cache hit rate: ${pct(r.cacheHit)}`);
+  if (r.cacheHit >= 0) lines.push(`- ${r.hitLabel || "Cache hit rate"}: ${pct(r.cacheHit)}`);
   for (const c of r.checks) lines.push(`- ${c.name}: ${RESULT[c.status] ?? c.status}. ${c.detail}`);
   return lines.join("\n");
 }

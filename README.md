@@ -365,8 +365,18 @@ a call that may change anything. Redis cannot try a write first and roll
 it back, so writes run as reviewed, and read-only sessions and Ask Rida
 refuse any command that is not a read. `SELECT`, `MULTI` and `SUBSCRIBE`
 are refused: each connection stays on its database and runs one command
-at a time. Editing keys in the grid, Import, Health and Activity are not
-built for Redis yet.
+at a time.
+
+**Activity** lists the server's clients with their user, name, address,
+database and last command, by name only, never its values: blocked in
+BLPOP or XREAD, inside MULTI, subscribed or idle. **Cancel statement**
+ends a blocked command with CLIENT UNBLOCK, the only kind Redis can stop;
+**End session** closes the client. **Health** shows memory in use, the
+key hit rate and the key patterns taking the most memory, and checks
+memory against maxmemory and what happens at the limit, evicted keys,
+whether data is saved to disk and the last save worked, fragmentation,
+the last hour's slow log, replication, and clients against maxclients.
+Editing keys in the grid and Import are not built for Redis yet.
 
 #### A Weaviate server
 
@@ -1315,7 +1325,7 @@ The design covers more than is built. Planned next:
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
-  Explain on MongoDB, and Health and Activity.
+  Explain on MongoDB, and Health and Activity on MongoDB.
 - **More of Weaviate:** adding and changing objects, and searching by
   meaning from the grid.
 

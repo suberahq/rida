@@ -92,6 +92,12 @@ type Health struct {
 	Checks       []HealthCheck `json:"checks"`
 	// Largest are the largest tables, largest first.
 	Largest []LargeTable `json:"largest"`
+	// SizeLabel, HitLabel and LargestLabel name DatabaseBytes, CacheHit
+	// and Largest when the engine means something else by them, such as
+	// Redis's memory in use; empty for the usual words.
+	SizeLabel    string `json:"sizeLabel"`
+	HitLabel     string `json:"hitLabel"`
+	LargestLabel string `json:"largestLabel"`
 }
 
 // HealthConn is a Conn that can run health checks. Capabilities.Health
