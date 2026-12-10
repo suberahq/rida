@@ -5,6 +5,8 @@
             <string>APPL</string>
         <key>CFBundleName</key>
             <string>Rida</string>
+        <key>CFBundleDisplayName</key>
+            <string>Rida</string>
         <key>CFBundleExecutable</key>
             <string>rida</string>
         <key>CFBundleIdentifier</key>

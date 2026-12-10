@@ -6,6 +6,8 @@
 # run it from Git Bash or MSYS2.
 
 APP      := rida
+# The macOS bundle's name, which Finder and Spotlight show.
+BUNDLE   := Rida
 BIN      := bin
 VERSION  = $(shell sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n 1)
 WAILS_VERSION = $(shell go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
@@ -253,12 +255,12 @@ setup-cross: ## Build the Docker image used to cross-compile for other OSes (~80
 # packaging and collecting a release.
 
 .PHONY: sign-mac
-sign-mac: ## macOS: sign bin/rida.app with your Developer ID (before the .dmg is made)
-	$(WAILS) tool sign --input "$(BIN)/$(APP).app"
+sign-mac: ## macOS: sign bin/Rida.app with your Developer ID (before the .dmg is made)
+	$(WAILS) tool sign --input "$(BIN)/$(BUNDLE).app"
 
 .PHONY: notarize-mac
-notarize-mac: ## macOS: sign and notarize bin/rida.app (before the .dmg is made)
-	$(WAILS) tool sign --input "$(BIN)/$(APP).app" --notarize
+notarize-mac: ## macOS: sign and notarize bin/Rida.app (before the .dmg is made)
+	$(WAILS) tool sign --input "$(BIN)/$(BUNDLE).app" --notarize
 
 .PHONY: sign-linux
 sign-linux: ## Linux: sign the .deb and .rpm in bin/ (PGP_KEY=path optional)
