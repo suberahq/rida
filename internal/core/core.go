@@ -556,7 +556,10 @@ func (m *Manager) ApplyRows(ctx context.Context, sessionID string, o driver.Obje
 			pr.State, pr.Tag, pr.Error = StateFailed, "", err.Error()
 		}
 		end := QueryEnd{SessionID: sessionID, SQL: strings.Join(res.Plan.Statements, "\n"), Started: started, Progress: pr}
-		if err == nil {
+		var re *driver.RowError
+		if err == nil || errors.As(err, &re) && re.Saved > 0 {
+			// Changes a database without transactions kept are history
+			// too, to undo.
 			end.Object, end.Applied = o, res.Applied
 		}
 		m.opts.OnQueryEnd(end)

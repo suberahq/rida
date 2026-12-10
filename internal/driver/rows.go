@@ -85,11 +85,20 @@ var (
 	ErrRowProblems = errors.New("the changes have problems to fix first; nothing was saved")
 )
 
-// RowError is an error from one change of a commit; nothing was saved.
+// RowError is an error from one change of a commit. Nothing was saved,
+// unless Saved says otherwise.
 type RowError struct {
 	Change int
 	Err    error
+	// Saved counts the changes before it that stay made, on a database
+	// without transactions; RowsResult.Applied and Undo hold them.
+	Saved int
 }
 
-func (e *RowError) Error() string { return fmt.Sprintf("change %d: %v", e.Change+1, e.Err) }
+func (e *RowError) Error() string {
+	if e.Saved > 0 {
+		return fmt.Sprintf("change %d: %v. The database has no transactions, so the %d before it were saved", e.Change+1, e.Err, e.Saved)
+	}
+	return fmt.Sprintf("change %d: %v", e.Change+1, e.Err)
+}
 func (e *RowError) Unwrap() error { return e.Err }

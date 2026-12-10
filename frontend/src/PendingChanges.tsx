@@ -259,7 +259,11 @@ export function PendingChanges(props: Props) {
             <dl className="kv-list">
               <div>
                 <dt>Runs as one transaction</dt>
-                <dd className="ok">Yes</dd>
+                {session.capabilities.Transactions ? (
+                  <dd className="ok">Yes</dd>
+                ) : (
+                  <dd className="warn">No: one by one, keeping those before a failure</dd>
+                )}
               </div>
               <div>
                 <dt>Constraint checks</dt>

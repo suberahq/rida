@@ -516,7 +516,9 @@ export function RowEditor(props: Props) {
           <p className="muted re-note">
             {production
               ? "This is a production connection: Commit opens the review, where you type the connection's name to commit."
-              : "Commits run in one transaction: all of them, or none. If someone else changed the row since it was read, nothing is saved."}
+              : session.capabilities.Transactions
+                ? "Commits run in one transaction: all of them, or none. If someone else changed the row since it was read, nothing is saved."
+                : "The database has no transactions: changes run one by one, and one that fails keeps those before it. A row is changed only when its values find it alone."}
           </p>
         </aside>
       </div>

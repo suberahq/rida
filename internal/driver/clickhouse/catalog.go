@@ -464,11 +464,3 @@ func (c *chConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 	}
 	return st, nil
 }
-
-func (c *chConn) CheckRows(context.Context, driver.Object, []driver.RowChange) (driver.RowsPlan, error) {
-	return driver.RowsPlan{}, errors.ErrUnsupported
-}
-
-func (c *chConn) ApplyRows(context.Context, driver.Object, []driver.RowChange, time.Duration) (driver.RowsResult, error) {
-	return driver.RowsResult{}, errors.ErrUnsupported
-}

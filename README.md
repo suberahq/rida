@@ -467,7 +467,15 @@ them, and refuses a change that fails or that changes numbers, such as
 plan names the indexes and the views, materialized ones included, that a
 change breaks. ClickHouse has no transactions: each ALTER TABLE is
 checked whole, but one that fails leaves the ones before it made.
-Editing rows is not built for ClickHouse yet.
+
+**Editing rows** works in MergeTree tables. ClickHouse has no unique keys,
+so a change finds its row by the primary key and the values it was read
+with, and Rida makes it only when they find one row; two rows alike are
+said to be, and left alone. Updates run as ALTER TABLE UPDATE and deletes
+as lightweight DELETE, each waiting until done, the undo script's too.
+The sorting and partition keys cannot change in a row. Changes run one by
+one: a failure keeps the ones before it, which history can undo, and the
+review says so. Materialized views see inserts only.
 
 ### Browse tables without waiting
 
@@ -1306,7 +1314,6 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of ClickHouse:** editing rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

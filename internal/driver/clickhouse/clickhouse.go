@@ -86,6 +86,7 @@ func (chDriver) Capabilities() driver.Capabilities {
 		Health:        true,
 		Import:        true,
 		EditStructure: true,
+		EditRows:      true,
 	}
 }
 
