@@ -197,8 +197,15 @@ full scans, AUTO_INCREMENT columns near their type's limit, replication
 that has stopped or fallen behind, and connections in use, with the
 buffer pool's hit rate above them. Index use comes from
 performance_schema and counts since the server started; with it off,
-those two checks are skipped. Importing files, editing structure in place,
-Backup and Restore are not built for MySQL yet, nor Explain on MariaDB.
+those two checks are skipped.
+
+**Import** works as on PostgreSQL, into InnoDB tables: the check writes
+the rows in a transaction that is rolled back, many to a statement, so
+the server's own checks, foreign keys and unique indexes judge every row,
+and a row's problem is said in plain words. The undo script finds added
+rows by their primary key, the server's AUTO_INCREMENT numbers included.
+Editing structure in place, Backup and Restore are not built for MySQL
+yet, nor Explain on MariaDB.
 
 #### A SQL Server database
 
@@ -224,8 +231,12 @@ Writes are tried first in a transaction that is rolled back, schema changes
 included, since SQL Server can roll those back too. SQL Server has no
 read-only session, so Rida keeps one itself: Ask Rida, agents, lookups and
 read-only policies run only statements that read, inside a transaction that
-is always rolled back. Editing structure, Import and Windows or Microsoft
-Entra logins are not built for SQL Server yet.
+is always rolled back. **Import** works as on PostgreSQL: values that do
+not convert to their column's type are found first, many rows to a query,
+then the rows are tried in a transaction that is rolled back. An imported
+IDENTITY column is numbered by hand, so every row needs a number. Editing
+structure and Windows or Microsoft Entra logins are not built for SQL
+Server yet.
 
 **Activity** lists the users' sessions with the statement each runs, or
 ran last, what it waits for and who blocks it, how long its transaction is
@@ -658,7 +669,7 @@ numbers such as `1,204.10`, and matches the file's columns to the table's.
 Before anything is written it checks every row: types, required values,
 check constraints, foreign keys, keys repeated in the file and keys already
 in the table, which you can skip, update or stop on. The rows go in one
-transaction, and afterwards you can save an undo script and the skipped rows
+transaction, or a transaction per batch, and afterwards you can save an undo script and the skipped rows
 with the reason for each. Files are read on your computer.
 
 ### Check the database's health
@@ -1259,8 +1270,8 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of MySQL, ClickHouse and SQL Server:** importing files, editing
-  structure, and editing ClickHouse rows.
+- **More of MySQL, ClickHouse and SQL Server:** editing structure,
+  importing into ClickHouse, and editing ClickHouse rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by
