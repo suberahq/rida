@@ -242,9 +242,15 @@ read-only policies run only statements that read, inside a transaction that
 is always rolled back. **Import** works as on PostgreSQL: values that do
 not convert to their column's type are found first, many rows to a query,
 then the rows are tried in a transaction that is rolled back. An imported
-IDENTITY column is numbered by hand, so every row needs a number. Editing
-structure and Windows or Microsoft Entra logins are not built for SQL
-Server yet.
+IDENTITY column is numbered by hand, so every row needs a number.
+
+**Edit structure** works as on PostgreSQL, in one transaction: a column's
+default constraint is dropped before the column changes and put back
+after, and a changed column keeps its collation. Renames use sp_rename,
+which leaves views reading the old name; the plan says which. An index,
+check or foreign key on a column must go before its type or NULL can
+change, and the plan names them. Windows and Microsoft Entra logins are
+not built for SQL Server yet.
 
 **Activity** lists the users' sessions with the statement each runs, or
 ran last, what it waits for and who blocks it, how long its transaction is
@@ -1288,8 +1294,7 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of ClickHouse and SQL Server:** editing structure, and editing
-  ClickHouse rows.
+- **More of ClickHouse:** editing structure and rows.
 - **More of MongoDB and Redis:** editing documents and keys in the grid,
   Explain on MongoDB, and Health and Activity.
 - **More of Weaviate:** adding and changing objects, and searching by

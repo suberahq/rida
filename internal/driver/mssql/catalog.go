@@ -3,12 +3,10 @@ package mssql
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/suberahq/rida/internal/driver"
 )
@@ -791,15 +789,4 @@ func (c *msConn) Structure(ctx context.Context, o driver.Object) (driver.TableSt
 		trows.Close()
 	}
 	return st, nil
-}
-
-// Changing structure and rows is not built for SQL Server yet; the
-// capabilities say so, and these refuse.
-
-func (c *msConn) PlanStructure(context.Context, driver.Object, []driver.ColumnChange) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
-}
-
-func (c *msConn) ApplyStructure(context.Context, driver.Object, []driver.ColumnChange, time.Duration) (driver.StructurePlan, error) {
-	return driver.StructurePlan{}, errors.ErrUnsupported
 }

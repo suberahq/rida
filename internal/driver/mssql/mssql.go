@@ -72,6 +72,7 @@ func (msDriver) Capabilities() driver.Capabilities {
 		Activity:         true,
 		Health:           true,
 		Import:           true,
+		EditStructure:    true,
 	}
 }
 
