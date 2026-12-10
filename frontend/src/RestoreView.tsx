@@ -40,6 +40,7 @@ function holds(counts: Record<string, number>): string {
     ["MATERIALIZED VIEW", "materialized view", "materialized views"],
     ["FUNCTION", "function", "functions"],
     ["PROCEDURE", "procedure", "procedures"],
+    ["TRIGGER", "trigger", "triggers"],
     ["SEQUENCE", "sequence", "sequences"],
     ["TYPE", "type", "types"],
   ];
@@ -90,6 +91,7 @@ export function RestoreView({ id, active, session, environment, request, onChang
   const [error, setError] = useState("");
   const [added, setAdded] = useState("");
   const jobId = useRef("");
+  const scriptRef = useRef(false);
 
   async function load() {
     try {
@@ -194,7 +196,9 @@ export function RestoreView({ id, active, session, environment, request, onChang
           onToast(
             p.into === RestoreInto.IntoNew
               ? `Restore stopped; ${p.database} was removed`
-              : "Restore stopped; nothing changed",
+              : scriptRef.current
+                ? "Restore stopped; what ran before it stopped stays"
+                : "Restore stopped; nothing changed",
           );
         }
       }),
@@ -243,6 +247,10 @@ export function RestoreView({ id, active, session, environment, request, onChang
   const plain = a?.info.format === BackupFormat.FormatPlain;
   // A copy replaces the whole database; there is nothing to choose in it.
   const copy = !!check?.copy;
+  // A script Rida runs itself, statement by statement; structure changes
+  // in it cannot be rolled back.
+  const script = !!check?.script;
+  scriptRef.current = script;
   const tables = a?.tables ?? [];
   const running = job?.state === "running";
   const current = into === RestoreInto.IntoCurrent;
@@ -419,11 +427,13 @@ export function RestoreView({ id, active, session, environment, request, onChang
                 <span className="muted">
                   {copy
                     ? "Replaces everything in it with the copy, all at once: anyone using it sees it as it was or as restored, never between. What changed since the copy was taken is lost."
-                    : plain
-                      ? "Runs the script here in one transaction. It adds to what is there: tables that exist already make it stop, and then nothing changes."
-                      : replaced.length > 0
-                        ? `Replaces ${replaced.length} ${replaced.length === 1 ? "table" : "tables"} that already ${replaced.length === 1 ? "exists" : "exist"}, in one transaction: if anything fails, nothing changes.`
-                        : "In one transaction: if anything fails, nothing changes."}
+                    : script
+                      ? `Runs the script here, statement by statement${replaced.length > 0 ? `, making ${replaced.length} ${replaced.length === 1 ? "table" : "tables"} that already ${replaced.length === 1 ? "exists" : "exist"} again` : ""}. Structure changes cannot be rolled back, so if it fails or is stopped part way, what ran stays.`
+                      : plain
+                        ? "Runs the script here in one transaction. It adds to what is there: tables that exist already make it stop, and then nothing changes."
+                        : replaced.length > 0
+                          ? `Replaces ${replaced.length} ${replaced.length === 1 ? "table" : "tables"} that already ${replaced.length === 1 ? "exists" : "exist"}, in one transaction: if anything fails, nothing changes.`
+                          : "In one transaction: if anything fails, nothing changes."}
                   {" Needs you to type the database name"}
                   {production ? ", on production." : "."}
                 </span>
@@ -570,7 +580,13 @@ export function RestoreView({ id, active, session, environment, request, onChang
               </div>
             </>
           )}
-          {plain && a && (
+          {script && a && (
+            <div className="muted">
+              The script holds {holds(a.counts)}. It runs whole, statement by statement, and stops at the first that
+              fails.
+            </div>
+          )}
+          {plain && !script && a && (
             <div className="muted">
               A SQL script restores whole, with psql, in one transaction that stops at the first error.
             </div>
@@ -586,7 +602,13 @@ export function RestoreView({ id, active, session, environment, request, onChang
                   : job?.stage === BackupStage.StageCleaning
                     ? "Undoing"
                     : "Restoring"}
-                {job && job.total > 0 && !copy && (
+                {job && job.total > 0 && script && (
+                  <span className="m">
+                    {" "}
+                    · {fmtBytes(job.done)} of {fmtBytes(job.total)}
+                  </span>
+                )}
+                {job && job.total > 0 && !copy && !script && (
                   <span className="m">
                     {" "}
                     · {job.done} of {job.total}
@@ -604,22 +626,24 @@ export function RestoreView({ id, active, session, environment, request, onChang
             <>
               {error ? (
                 <span className="bad backup-error" role="alert">
-                  {current ? `Nothing changed. ${error}` : error}
+                  {current && !script ? `Nothing changed. ${error}` : error}
                 </span>
               ) : (
                 <span className="muted">
                   {copy
                     ? "Replaces the whole database at once"
-                    : current
-                      ? "Replaces what is there, in one transaction"
-                      : "Restoring into a new database changes nothing that exists"}
+                    : current && script
+                      ? "Runs the script on what is there; it cannot be rolled back"
+                      : current
+                        ? "Replaces what is there, in one transaction"
+                        : "Restoring into a new database changes nothing that exists"}
                 </span>
               )}
               <span className="spacer" />
               <button className="btn" onClick={() => open("")}>
                 Cancel
               </button>
-              {!copy && (
+              {!copy && !script && (
                 <button
                   className="btn"
                   disabled={!command}
@@ -726,7 +750,9 @@ export function RestoreView({ id, active, session, environment, request, onChang
 function backupLine(b: BackupInfo, dumpedFrom?: string): string {
   const m = b.meta;
   const parts = [`Taken ${fmtTaken(b.taken)}${m?.connection ? ` from ${m.connection}` : ""}`];
-  if (b.format === BackupFormat.FormatCopy) {
+  // A backup the engine took itself names the engine, as "MySQL 8.4.3";
+  // pg_dump's name only its version.
+  if (b.format === BackupFormat.FormatCopy || /^[A-Za-z]/.test(m?.tool ?? "")) {
     if (m?.tool) parts.push(m.tool);
   } else if (m?.server || dumpedFrom) {
     parts.push(`PostgreSQL ${m?.server || dumpedFrom}`);

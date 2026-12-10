@@ -8,24 +8,27 @@ import (
 	"time"
 )
 
-// CopyJob is a backup an engine takes itself, as a copy of the database.
-type CopyJob struct {
+// EngineJob is a backup the engine takes itself, over Rida's own
+// connection: a copy of the database (FormatCopy), or a script of its
+// statements (FormatPlain).
+type EngineJob struct {
 	Options Options
-	// Meta is recorded beside the copy; RunCopy fills in the times and
-	// what verifying found.
+	// Meta is recorded beside the backup; RunEngine fills in the times
+	// and what verifying found.
 	Meta Meta
-	// Copy writes the copy to path, reporting the bytes written.
-	Copy func(ctx context.Context, path string, progress func(bytes int64)) error
-	// Check reads a copy back.
+	// Write writes the backup to path, which does not exist, reporting
+	// how far it has got.
+	Write func(ctx context.Context, path string, progress func(Progress)) error
+	// Check reads a backup back.
 	Check func(ctx context.Context, path string) error
 }
 
-// RunCopy takes a copy backup, reporting progress as the engine does. A
-// copy stopped or failed leaves nothing behind.
-func RunCopy(ctx context.Context, j CopyJob, progress func(Progress)) (Result, error) {
+// RunEngine takes a backup the engine writes itself, reporting progress
+// as it goes. A backup stopped or failed leaves nothing behind.
+func RunEngine(ctx context.Context, j EngineJob, progress func(Progress)) (Result, error) {
 	o := j.Options
-	if o.Format != FormatCopy {
-		return Result{}, errors.New("this database is backed up as a copy")
+	if o.Format != FormatCopy && o.Format != FormatPlain {
+		return Result{}, errors.New("an engine writes a copy or a script")
 	}
 	if err := o.Check(); err != nil {
 		return Result{}, err
@@ -50,7 +53,7 @@ func RunCopy(ctx context.Context, j CopyJob, progress func(Progress)) (Result, e
 	clean()
 	started := time.Now()
 	progress(Progress{Stage: StageDumping})
-	if err := j.Copy(ctx, part, func(n int64) { progress(Progress{Stage: StageDumping, Bytes: n}) }); err != nil {
+	if err := j.Write(ctx, part, func(p Progress) { p.Stage = StageDumping; progress(p) }); err != nil {
 		clean()
 		if ctx.Err() != nil {
 			return Result{}, ErrCancelled

@@ -1,0 +1,272 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/suberahq/rida/internal/backup"
+	"github.com/suberahq/rida/internal/core"
+	"github.com/suberahq/rida/internal/driver"
+	"github.com/suberahq/rida/internal/store"
+)
+
+// TestCopyBackupAndRestore backs an SQLite file up and restores it
+// through the services, as the Backup and Restore screens do.
+func TestCopyBackupAndRestore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "shop.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"CREATE TABLE t (id INTEGER PRIMARY KEY)", "INSERT INTO t VALUES (1), (2), (3)"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+
+	mgr := core.NewManager(core.Options{})
+	sess, err := mgr.Connect(ctx, "sqlite", driver.ConnConfig{Database: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Disconnect(ctx, sess.ID)
+	history := &historyRecorder{sessions: map[string]store.Connection{}}
+	history.track(sess.ID, store.Connection{Name: "shop", Driver: "sqlite"})
+	backups := make(chan BackupProgress, 100)
+	restores := make(chan RestoreProgress, 100)
+	log := slog.New(slog.DiscardHandler)
+	bs := &BackupService{mgr: mgr, history: history, log: log, emit: func(p BackupProgress) { backups <- p }}
+	rs := &RestoreService{backups: bs, mgr: mgr, history: history, log: log, emit: func(p RestoreProgress) { restores <- p }}
+
+	prep, err := bs.Prepare(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !prep.Copy || prep.Ext != ".db" || prep.Database != "shop.db" || prep.DatabaseSize <= 0 || prep.Problem != "" {
+		t.Fatalf("prep = %+v", prep)
+	}
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatCustom, Dir: prep.Dir, FileName: "x.dump", Data: true}); err == nil {
+		t.Error("an SQLite file was backed up with pg_dump's format")
+	}
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatCopy, Dir: prep.Dir, FileName: "shop_1.db", Data: true, Verify: true}); err != nil {
+		t.Fatal(err)
+	}
+	end := waitBackup(t, backups)
+	if end.State != "done" || end.Info == nil || end.Info.Meta.Verified != backup.VerifyPassed {
+		t.Fatalf("backup ended %+v", end)
+	}
+
+	// Someone else changes the file after the backup.
+	if db, err = sql.Open("sqlite", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM t"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	rp, err := rs.Prepare(ctx, sess.ID)
+	if err != nil || !rp.Copy || len(rp.Backups) != 1 {
+		t.Fatalf("restore prep = %+v, %v", rp, err)
+	}
+	check, err := rs.Inspect(ctx, sess.ID, rp.Backups[0].Path)
+	if err != nil || !check.Copy || check.ToolProblem != "" {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	o := backup.RestoreOptions{Path: rp.Backups[0].Path, Into: backup.IntoNew, Database: "other"}
+	if _, err := rs.Start(sess.ID, o); err == nil {
+		t.Error("a copy was restored into a new database")
+	}
+	o.Into, o.Database = backup.IntoCurrent, "shop"
+	if _, err := rs.Start(sess.ID, o); err == nil {
+		t.Error("restored without the file's name typed")
+	}
+	o.Database = "shop.db"
+	if _, err := rs.Start(sess.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	for p := range restores {
+		if p.State == "running" {
+			continue
+		}
+		if p.State != "done" {
+			t.Fatalf("restore ended %+v", p)
+		}
+		break
+	}
+	_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, "SELECT count(*) FROM t", nil, 10, 5*time.Second)
+	if err != nil || len(rows) != 1 || rows[0][0] == nil || *rows[0][0] != "3" {
+		t.Errorf("rows after restore: %v, %v", rows, err)
+	}
+}
+
+// TestScriptBackupAndRestore backs a MySQL database up as a script and
+// restores it into a new database and into itself, through the services,
+// when RIDA_TEST_MYSQL=1.
+func TestScriptBackupAndRestore(t *testing.T) {
+	if os.Getenv("RIDA_TEST_MYSQL") != "1" {
+		t.Skip("set RIDA_TEST_MYSQL=1 to test against MySQL")
+	}
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	cfg := driver.ConnConfig{Host: "127.0.0.1", Port: 3306, User: "rida", Password: "rida", TLS: driver.TLSPrefer}
+	d, err := driver.Lookup("mysql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := d.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	ac := admin.(driver.DumpConn)
+	db := fmt.Sprintf("rida_bk_%d", time.Now().UnixNano())
+	restored := db + "_r"
+	if err := ac.CreateDatabase(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = ac.DropDatabase(context.Background(), db)
+		_ = ac.DropDatabase(context.Background(), restored)
+	})
+	cfg.Database = db
+	mgr := core.NewManager(core.Options{})
+	sess, err := mgr.Connect(ctx, "mysql", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Disconnect(ctx, sess.ID)
+	exec := func(q string) {
+		t.Helper()
+		st, err := admin.Query(ctx, q)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		for st.Next() {
+		}
+		st.Close()
+	}
+	exec("CREATE TABLE " + db + ".t (id INT PRIMARY KEY, name VARCHAR(20))")
+	exec("INSERT INTO " + db + ".t VALUES (1, 'a'), (2, 'b;c'), (3, NULL)")
+
+	history := &historyRecorder{sessions: map[string]store.Connection{}}
+	history.track(sess.ID, store.Connection{Name: "shop", Driver: "mysql"})
+	backups := make(chan BackupProgress, 1000)
+	restores := make(chan RestoreProgress, 1000)
+	log := slog.New(slog.DiscardHandler)
+	bs := &BackupService{mgr: mgr, history: history, log: log, emit: func(p BackupProgress) { backups <- p }}
+	rs := &RestoreService{backups: bs, mgr: mgr, history: history, log: log, emit: func(p RestoreProgress) { restores <- p }}
+
+	prep, err := bs.Prepare(ctx, sess.ID)
+	if err != nil || !prep.Script || prep.Copy || prep.Ext != ".sql" || prep.Database != db || prep.Problem != "" {
+		t.Fatalf("prep = %+v, %v", prep, err)
+	}
+	if _, err := bs.Start(sess.ID, backup.Options{Format: backup.FormatPlain, Dir: prep.Dir, FileName: db + ".sql", Data: true, Verify: true}); err != nil {
+		t.Fatal(err)
+	}
+	end := waitBackup(t, backups)
+	if end.State != "done" || end.Info == nil || end.Info.Meta.Verified != backup.VerifyPassed || end.Info.Meta.Tool == "" {
+		t.Fatalf("backup ended %+v", end)
+	}
+	path := end.Info.Path
+
+	check, err := rs.Inspect(ctx, sess.ID, path)
+	if err != nil || !check.Script || check.ToolProblem != "" || len(check.Archive.Tables) != 1 || check.Archive.Tables[0].Rows != 3 {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if _, ok := check.Existing[db+".t"]; !ok {
+		t.Errorf("existing = %v", check.Existing)
+	}
+	wait := func() RestoreProgress {
+		t.Helper()
+		timeout := time.After(30 * time.Second)
+		for {
+			select {
+			case p := <-restores:
+				if p.State != "running" {
+					return p
+				}
+			case <-timeout:
+				t.Fatal("the restore did not end")
+			}
+		}
+	}
+	count := func(q string) string {
+		t.Helper()
+		_, rows, _, err := mgr.QueryReadOnly(ctx, sess.ID, q, nil, 10, 5*time.Second)
+		if err != nil || len(rows) != 1 || rows[0][0] == nil {
+			t.Fatalf("%s: %v %v", q, rows, err)
+		}
+		return *rows[0][0]
+	}
+
+	if _, err := rs.Start(sess.ID, backup.RestoreOptions{Path: path, Into: backup.IntoNew, Database: restored}); err != nil {
+		t.Fatal(err)
+	}
+	if p := wait(); p.State != "done" {
+		t.Fatalf("restore into new ended %+v", p)
+	}
+	if n := count("SELECT COUNT(*) FROM " + restored + ".t"); n != "3" {
+		t.Errorf("rows in the new database: %s", n)
+	}
+
+	exec("DELETE FROM " + db + ".t")
+	o := backup.RestoreOptions{Path: path, Into: backup.IntoCurrent, Database: "nope"}
+	if _, err := rs.Start(sess.ID, o); err == nil {
+		t.Error("restored without the database's name typed")
+	}
+	o.Database = db
+	if _, err := rs.Start(sess.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	if p := wait(); p.State != "done" {
+		t.Fatalf("restore into current ended %+v", p)
+	}
+	if n := count("SELECT COUNT(*) FROM " + db + ".t"); n != "3" {
+		t.Errorf("rows after restoring here: %s", n)
+	}
+
+	// A script that fails into a new database leaves no database behind.
+	bad := filepath.Join(t.TempDir(), "bad.sql")
+	if err := os.WriteFile(bad, []byte("CREATE TABLE a (id INT);\nINSERT INTO missing VALUES (1);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := rs.Inspect(ctx, sess.ID, bad); err != nil || c.ToolProblem != "" {
+		t.Fatalf("hand-written script: %+v %v", c, err)
+	}
+	failed := db + "_f"
+	t.Cleanup(func() { _ = ac.DropDatabase(context.Background(), failed) })
+	if _, err := rs.Start(sess.ID, backup.RestoreOptions{Path: bad, Into: backup.IntoNew, Database: failed}); err != nil {
+		t.Fatal(err)
+	}
+	if p := wait(); p.State != "failed" || p.Error == "" {
+		t.Fatalf("a failing script ended %+v", p)
+	}
+	if dbs, _ := ac.Databases(ctx); slices.Contains(dbs, failed) {
+		t.Error("the database a failed restore made is still there")
+	}
+}
+
+func waitBackup(t *testing.T, ch chan BackupProgress) BackupProgress {
+	t.Helper()
+	timeout := time.After(20 * time.Second)
+	for {
+		select {
+		case p := <-ch:
+			if p.State != "running" {
+				return p
+			}
+		case <-timeout:
+			t.Fatal("the backup did not end")
+		}
+	}
+}

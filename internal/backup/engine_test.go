@@ -8,25 +8,25 @@ import (
 	"testing"
 )
 
-func copyJob(dir, name string, copyErr, checkErr error) CopyJob {
-	return CopyJob{
+func copyJob(dir, name string, copyErr, checkErr error) EngineJob {
+	return EngineJob{
 		Options: Options{Format: FormatCopy, Dir: dir, FileName: name, Verify: true},
 		Meta:    Meta{Connection: "notes", Database: "notes.db", Tool: "SQLite 3.50"},
-		Copy: func(_ context.Context, path string, progress func(int64)) error {
+		Write: func(_ context.Context, path string, progress func(Progress)) error {
 			if err := os.WriteFile(path, []byte("SQLite format 3\x00 pages"), 0o600); err != nil {
 				return err
 			}
-			progress(22)
+			progress(Progress{Bytes: 22})
 			return copyErr
 		},
 		Check: func(context.Context, string) error { return checkErr },
 	}
 }
 
-func TestRunCopy(t *testing.T) {
+func TestRunEngine(t *testing.T) {
 	dir := t.TempDir()
 	var stages []Stage
-	res, err := RunCopy(context.Background(), copyJob(dir, "notes_1.db", nil, nil), func(p Progress) { stages = append(stages, p.Stage) })
+	res, err := RunEngine(context.Background(), copyJob(dir, "notes_1.db", nil, nil), func(p Progress) { stages = append(stages, p.Stage) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,23 +52,23 @@ func TestRunCopy(t *testing.T) {
 		t.Errorf("List = %+v", list)
 	}
 
-	if _, err := RunCopy(context.Background(), copyJob(dir, "notes_1.db", nil, nil), func(Progress) {}); !errors.Is(err, ErrExists) {
+	if _, err := RunEngine(context.Background(), copyJob(dir, "notes_1.db", nil, nil), func(Progress) {}); !errors.Is(err, ErrExists) {
 		t.Errorf("a name taken: %v", err)
 	}
-	res, err = RunCopy(context.Background(), copyJob(dir, "notes_2.db", nil, errors.New("page 3 is damaged")), func(Progress) {})
+	res, err = RunEngine(context.Background(), copyJob(dir, "notes_2.db", nil, errors.New("page 3 is damaged")), func(Progress) {})
 	if err != nil || res.Info.Meta.Verified != VerifyFailed || res.Warning == "" {
 		t.Errorf("a failed check: %v, %+v", err, res)
 	}
 }
 
-func TestRunCopyFailed(t *testing.T) {
+func TestRunEngineFailed(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := RunCopy(context.Background(), copyJob(dir, "notes.db", errors.New("disk full"), nil), func(Progress) {}); err == nil {
+	if _, err := RunEngine(context.Background(), copyJob(dir, "notes.db", errors.New("disk full"), nil), func(Progress) {}); err == nil {
 		t.Fatal("no error")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := RunCopy(ctx, copyJob(dir, "notes2.db", context.Canceled, nil), func(Progress) {}); !errors.Is(err, ErrCancelled) {
+	if _, err := RunEngine(ctx, copyJob(dir, "notes2.db", context.Canceled, nil), func(Progress) {}); !errors.Is(err, ErrCancelled) {
 		t.Errorf("stopped: %v", err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {

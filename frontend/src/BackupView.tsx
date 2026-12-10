@@ -116,7 +116,8 @@ export function BackupView({ id, active, session, environment, objects, onToast,
         setDir(p.dirShown);
         // An engine that copies its database has one format, its own file.
         if (p.copy) setFormat(BackupFormat.FormatCopy);
-        const ext = p.copy ? p.copyExt : EXT[BackupFormat.FormatCustom];
+        if (p.script) setFormat(BackupFormat.FormatPlain);
+        const ext = p.copy || p.script ? p.ext : EXT[BackupFormat.FormatCustom];
         setFileName(`${stemOf(p.database, p.copy)}_${p.stamp}`.replace(/[^A-Za-z0-9_.-]+/g, "_") + ext);
       }
     } catch (e) {
@@ -191,7 +192,7 @@ export function BackupView({ id, active, session, environment, objects, onToast,
     const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_${two(now.getHours())}${two(now.getMinutes())}`;
     const base = `${stemOf(prep.database, prep.copy)}_${stamp}`;
     const taken = new Set(backups.map((b) => b.name).concat(f));
-    const ext = prep.copy ? prep.copyExt : EXT[format];
+    const ext = prep.copy || prep.script ? prep.ext : EXT[format];
     let name = base + ext;
     for (let n = 2; taken.has(name); n++) name = `${base}-${n}${ext}`;
     return name;
@@ -321,27 +322,29 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                     </label>
                   ))}
                 </fieldset>
-                <fieldset className="backup-group">
-                  <legend>Include</legend>
-                  <label className="check">
-                    <input type="checkbox" checked={data} disabled={what === "structure"} readOnly />
-                    <span>Table data {what === "structure" && <span className="muted">left out</span>}</span>
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" checked={post} onChange={(e) => setPost(e.target.checked)} />
-                    <span>Indexes, constraints and triggers</span>
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" checked={privileges} onChange={(e) => setPrivileges(e.target.checked)} />
-                    <span>Ownership and privileges</span>
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" checked={roles} onChange={(e) => setRoles(e.target.checked)} />
-                    <span>
-                      Roles <span className="muted">to a file beside it, without passwords</span>
-                    </span>
-                  </label>
-                </fieldset>
+                {!prep?.script && (
+                  <fieldset className="backup-group">
+                    <legend>Include</legend>
+                    <label className="check">
+                      <input type="checkbox" checked={data} disabled={what === "structure"} readOnly />
+                      <span>Table data {what === "structure" && <span className="muted">left out</span>}</span>
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" checked={post} onChange={(e) => setPost(e.target.checked)} />
+                      <span>Indexes, constraints and triggers</span>
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" checked={privileges} onChange={(e) => setPrivileges(e.target.checked)} />
+                      <span>Ownership and privileges</span>
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" checked={roles} onChange={(e) => setRoles(e.target.checked)} />
+                      <span>
+                        Roles <span className="muted">to a file beside it, without passwords</span>
+                      </span>
+                    </label>
+                  </fieldset>
+                )}
                 {what === "some" && (
                   <div className="backup-tables backup-wide">
                     <div className="backup-tables-head">
@@ -388,31 +391,33 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                     </div>
                   </div>
                 )}
-                <label className="field">
-                  <span className="field-label">Format</span>
-                  <select
-                    className="input"
-                    value={format}
-                    onChange={(e) => {
-                      const f = e.target.value as BackupFormat;
-                      setFormat(f);
-                      setFileName((n) => withExt(n, f));
-                    }}
-                  >
-                    {FORMATS.map((f) => (
-                      <option key={f.format} value={f.format}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="muted">
-                    {format === BackupFormat.FormatPlain
-                      ? "Readable, but restores whole, with psql"
-                      : format === BackupFormat.FormatDirectory
-                        ? "Dumps and restores in parallel"
-                        : "Compressed, restores selectively: the safest default"}
-                  </span>
-                </label>
+                {!prep?.script && (
+                  <label className="field">
+                    <span className="field-label">Format</span>
+                    <select
+                      className="input"
+                      value={format}
+                      onChange={(e) => {
+                        const f = e.target.value as BackupFormat;
+                        setFormat(f);
+                        setFileName((n) => withExt(n, f));
+                      }}
+                    >
+                      {FORMATS.map((f) => (
+                        <option key={f.format} value={f.format}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="muted">
+                      {format === BackupFormat.FormatPlain
+                        ? "Readable, but restores whole, with psql"
+                        : format === BackupFormat.FormatDirectory
+                          ? "Dumps and restores in parallel"
+                          : "Compressed, restores selectively: the safest default"}
+                    </span>
+                  </label>
+                )}
                 <label className="field">
                   <span className="field-label">Leave out the rows of</span>
                   <input
@@ -465,14 +470,16 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                 <span className="muted">
                   {format === BackupFormat.FormatCopy
                     ? "checks every page of the copy"
-                    : format === BackupFormat.FormatPlain
-                      ? "checks the script is whole"
-                      : "lists the archive"}
+                    : prep?.script
+                      ? "reads the script through to its end"
+                      : format === BackupFormat.FormatPlain
+                        ? "checks the script is whole"
+                        : "lists the archive"}
                 </span>
               </span>
             </label>
           </div>
-          {!prep?.copy && (
+          {!prep?.copy && !prep?.script && (
             <div className="backup-command">
               <span className="group-label">What will run</span>
               <pre className="m code-block">{command || " "}</pre>
@@ -512,7 +519,7 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                 </span>
               )}
               <span className="spacer" />
-              {!prep?.copy && (
+              {!prep?.copy && !prep?.script && (
                 <button
                   className="btn"
                   disabled={!command}
@@ -571,6 +578,12 @@ export function BackupView({ id, active, session, environment, objects, onToast,
         <div className="muted backup-tool">
           {prep?.copy ? (
             <>Copied by {prep.tool.version} itself, with no other tools. </>
+          ) : prep?.script ? (
+            <>
+              Rida writes the {prep.tool.version} statements itself, over a connection of its own, in one consistent
+              snapshot, with no other tools. Who made each view, trigger and routine is left out, so whoever restores it
+              owns them.{" "}
+            </>
           ) : prep?.tool.path ? (
             <>
               Uses pg_dump {prep.tool.version} found at <span className="m">{prep.tool.path}</span>.{" "}

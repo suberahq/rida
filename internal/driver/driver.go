@@ -94,6 +94,9 @@ type Capabilities struct {
 	// Copy is true when connections are CopyConns: a backup is a copy of
 	// the database, taken and restored without outside tools.
 	Copy bool
+	// Dump is true when connections are DumpConns: a backup is a script
+	// of the engine's statements that Rida writes and runs itself.
+	Dump bool
 }
 
 // Driver is one database engine.

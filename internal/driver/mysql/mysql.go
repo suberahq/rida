@@ -70,6 +70,8 @@ func (mysqlDriver) Capabilities() driver.Capabilities {
 		Health:        true,
 		Import:        true,
 		EditStructure: true,
+		Backup:        true,
+		Dump:          true,
 		// MySQL commits before and after a schema change.
 		TransactionalDDL: false,
 	}

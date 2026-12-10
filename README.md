@@ -231,8 +231,24 @@ change its type or NOT NULL keeps its collation, comment, AUTO_INCREMENT
 and ON UPDATE. Before you apply, Rida says what the change costs: metadata
 only (a rename, a default, a new column, a longer VARCHAR or an enum
 value added at the end), a rebuild in place that reads and writes wait out
-only briefly (NOT NULL), or a copy that blocks writes (a new type). Backup
-and Restore are not built for MySQL yet, nor Explain on MariaDB.
+only briefly (NOT NULL), or a copy that blocks writes (a new type).
+Explain is not built for MariaDB yet.
+
+**Backup** needs no `mysqldump`: Rida writes the database as a script of
+MySQL statements itself, over a connection of its own, in one transaction
+with a consistent snapshot, as `mysqldump --single-transaction` does, so
+people keep working while it runs. Back up the whole database, its views,
+triggers, procedures and functions included, or chosen tables, with or
+without rows, and leave out the rows of tables such as sessions. Times are
+written in UTC, binary data in hex, and who made each view, trigger and
+routine (its DEFINER) is left out, so whoever restores it owns it. The
+script is read through afterwards to check it is whole. **Restore** runs a
+script, Rida's or one from `mysqldump`, statement by statement: into a new
+database, which a restore that fails or is stopped removes again, or into
+the current one after you type its name. MySQL cannot roll back structure
+changes, so a restore into the current database that fails part way keeps
+what ran. A script that makes or switches databases itself is refused, so
+it cannot change another database than the one you chose.
 
 #### A SQL Server database
 
@@ -902,8 +918,9 @@ masked.
 
 **Back up…** in the connection menu, or Backup in the command bar, takes a
 backup. An SQLite file is copied by SQLite itself, as
-[above](#an-sqlite-file); the rest of this section is PostgreSQL's, which
-uses the `pg_dump` installed on your computer. Back up the whole
+[above](#an-sqlite-file), and Rida writes a MySQL database as a script
+itself, as [above](#a-mysql-server); the rest of this section is
+PostgreSQL's, which uses the `pg_dump` installed on your computer. Back up the whole
 database, chosen tables, or the structure alone. Leave out the rows of
 tables such as sessions, and save the roles beside it, without passwords.
 Before it starts you see the exact command, the database's size, the free
