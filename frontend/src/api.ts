@@ -145,6 +145,7 @@ import type {
   IndexInfo,
   Reference,
   SchemaInfo,
+  Near,
   Select,
   SortKey,
   Plan,
@@ -242,6 +243,7 @@ export type {
   Filter,
   Progress,
   Reference,
+  Near,
   SchemaInfo,
   Select,
   SessionInfo,
@@ -1061,6 +1063,8 @@ export interface BrowseView {
   filters: Filter[];
   sort: SortKey[];
   columns: string[];
+  /** Orders the rows by meaning, nearest first, where the engine can. */
+  near?: Near | null;
 }
 /** What committing row changes would do, with its lists present. */
 export interface RowsPlanData {

@@ -181,7 +181,7 @@ func TestEditObjectsProblems(t *testing.T) {
 	o := driver.Object{Schema: Collections, Name: "RidaEdit", Kind: driver.KindTable}
 	plan, err := c.CheckRows(ctx, o, []driver.RowChange{
 		{Kind: driver.RowUpdate, Key: map[string]string{"_id": editA}, Values: map[string]*string{"words": ptr("12.5"), "tags": ptr("c"),
-			"published": ptr("yesterday"), "writtenBy": ptr("nobody"), "_id": ptr(editB), "nothing": ptr("x")},
+			"published": ptr("yesterday"), "writtenBy": ptr("nobody"), "_id": ptr(editB), "nothing": ptr("x"), "_distance": ptr("0")},
 			Original: map[string]*string{"words": ptr("999")}},
 		{Kind: driver.RowDelete, Key: map[string]string{"_id": "00000000-0000-4000-8000-e00000000009"}},
 	})
@@ -199,6 +199,7 @@ func TestEditObjectsProblems(t *testing.T) {
 		`writtenBy: "nobody" is not an object's id`,
 		"_id: An object's id cannot change; add a copy with the new id and delete this one",
 		"nothing: The collection has no property nothing; add it in the structure first",
+		"_distance: _distance is worked out by Weaviate, not kept in the object, so it cannot be changed",
 		": The object was changed since it was read; read it again to edit it",
 		": No object has this id any more; it was deleted since it was read",
 	} {

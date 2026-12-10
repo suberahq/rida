@@ -330,6 +330,9 @@ func (m *Manager) Browse(sessionID string, sel driver.Select) (string, error) {
 	if !ok {
 		return "", ErrNoSession
 	}
+	if sel.Near != nil && !s.drv.Capabilities().SearchByMeaning {
+		return "", fmt.Errorf("browse: %s cannot search by meaning", s.drv.Info().Label)
+	}
 	sql, args, err := s.drv.Dialect().SelectRows(sel)
 	if err != nil {
 		return "", err

@@ -221,6 +221,11 @@ func (c *wvConn) prepareObjects(ctx context.Context, o driver.Object, changes []
 				}
 				continue
 			}
+			if strings.HasPrefix(f, "_") {
+				// _distance and the like: Weaviate works them out.
+				problem(f, f+" is worked out by Weaviate, not kept in the object, so it cannot be changed")
+				continue
+			}
 			pr, ok := cl.prop(f)
 			if !ok {
 				problem(f, "The collection has no property "+f+"; add it in the structure first")

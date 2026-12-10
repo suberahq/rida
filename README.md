@@ -444,6 +444,16 @@ one tenant at a time, so each active tenant is its own table, such as
 `Note/acme`; cold and offloaded tenants are left out until they are
 active.
 
+**By meaning** in the grid's toolbar orders a collection's objects by how
+near they are in meaning to a text, with Weaviate's `nearText`; **Find
+similar**, in an object's details, orders them by how near they are to
+that object, with `nearObject`. The nearest come first, with a `_distance`
+column, and filters still pick which objects show. A search by text needs
+the collection to have a vectorizer, and Rida says so when it has none; a
+collection with named vectors is searched by its first, by name, or by
+text its first with a vectorizer. Sorting a column stops ordering by
+meaning.
+
 Statements that read are GraphQL queries:
 
 ```graphql
@@ -480,7 +490,8 @@ Rida reads each object again just before changing it and leaves it alone
 if it changed since the grid read it. The review shows each change as its
 REST line, and the undo script writes each object back whole, vectors
 included. A commit that fails part way keeps the changes before it, and
-says so. Explain, Health and Activity are not built for Weaviate yet.
+says so. Health is not built for Weaviate yet; Weaviate has no list of
+running queries for Activity, nor query plans for Explain.
 
 #### A ClickHouse server
 
@@ -1394,7 +1405,8 @@ The design covers more than is built. Planned next:
 
 - **More engines:** as people ask for them; the driver interface keeps
   each one to its own package.
-- **More of Weaviate:** searching by meaning from the grid.
+- **More of Weaviate:** Health, from its nodes and shards. Weaviate has
+  no list of running queries for Activity, nor plans for Explain.
 
 ## Contributing
 

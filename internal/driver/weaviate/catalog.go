@@ -27,7 +27,9 @@ type class struct {
 		Distance string `json:"distance"`
 	} `json:"vectorIndexConfig"`
 	VectorConfig map[string]struct {
-		VectorIndexType   string `json:"vectorIndexType"`
+		// Vectorizer names its module, keyed by name: {"none": {}}.
+		Vectorizer        map[string]json.RawMessage `json:"vectorizer"`
+		VectorIndexType   string                     `json:"vectorIndexType"`
 		VectorIndexConfig struct {
 			Distance string `json:"distance"`
 		} `json:"vectorIndexConfig"`
@@ -582,6 +584,38 @@ func (cl class) vectors() []vector {
 		out = append(out, vector{name: "vector " + n, kind: or(v.VectorIndexType, "hnsw"), distance: v.VectorIndexConfig.Distance})
 	}
 	return out
+}
+
+// errNoVectorizer is searching by text a collection whose vectors come
+// from elsewhere: only a vectorizer turns text into a vector.
+var errNoVectorizer = errors.New("has no vectorizer to turn text into a vector, so it cannot be searched by text; find objects like one of its objects instead")
+
+// nearTarget is the named vector a search by meaning compares: by text,
+// the first with a vectorizer; like an object, the first. A collection
+// with one unnamed vector has none to name.
+func (cl class) nearTarget(text bool) (string, error) {
+	if len(cl.VectorConfig) == 0 {
+		if text && (cl.Vectorizer == "" || cl.Vectorizer == "none") {
+			return "", fmt.Errorf("%s %w", cl.Name, errNoVectorizer)
+		}
+		return "", nil
+	}
+	names := make([]string, 0, len(cl.VectorConfig))
+	for n := range cl.VectorConfig {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if !text {
+			return n, nil
+		}
+		for m := range cl.VectorConfig[n].Vectorizer {
+			if m != "none" {
+				return n, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s %w", cl.Name, errNoVectorizer)
 }
 
 func or(s, def string) string {

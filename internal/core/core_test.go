@@ -365,6 +365,11 @@ func TestBrowse(t *testing.T) {
 	if _, err := m.Browse(sid, bad); !errors.Is(err, driver.ErrBadFilter) {
 		t.Errorf("Browse(bad filter) = %v, want ErrBadFilter", err)
 	}
+	near := sel
+	near.Near = &driver.Near{Text: "anything"}
+	if _, err := m.Browse(sid, near); err == nil || !strings.Contains(err.Error(), "cannot search by meaning") {
+		t.Errorf("Browse(near) = %v, want an error", err)
+	}
 	for _, limit := range []int{0, -1, MaxBrowseRows + 1} {
 		if _, err := m.Browse(sid, driver.Select{Schema: "public", Name: "orders", Limit: limit}); err == nil {
 			t.Errorf("Browse(limit %d) succeeded, want an error", limit)

@@ -235,6 +235,21 @@ func (c *wvConn) prepare(ctx context.Context, doc string, args []any) (string, e
 			return "", err
 		}
 	}
+	if strings.Contains(doc, selectMarker) {
+		// A search by meaning Rida wrote names the vector it compares.
+		for _, near := range []string{"nearText: {", "nearObject: {"} {
+			if !strings.Contains(doc, near) {
+				continue
+			}
+			target, err := cl.nearTarget(near == "nearText: {")
+			if err != nil {
+				return "", err
+			}
+			if target != "" {
+				doc = strings.Replace(doc, near, near+"targetVectors: ["+quote(target)+"], ", 1)
+			}
+		}
+	}
 	toks := lex(doc)
 	var b strings.Builder
 	last := 0

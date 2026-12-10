@@ -40,6 +40,8 @@ interface Props {
   pendingKind?: string;
   /** The open session, for the row's history; absent shows none. */
   sessionId?: string;
+  /** Orders the table's rows by how near they are to this one in meaning. */
+  onSimilar?: () => void;
 }
 
 type Pane = "details" | "related" | "history";
@@ -61,6 +63,7 @@ export function RowDetails({
   onEdit,
   pendingKind,
   sessionId,
+  onSimilar,
 }: Props) {
   const [pane, setPane] = useState<Pane>("details");
   const [events, setEvents] = useState<RowEventData[] | null>(null);
@@ -118,6 +121,15 @@ export function RowDetails({
         </h2>
         <span className="pill m">{table ? table.name : "query result"}</span>
         <div className="spacer" />
+        {onSimilar && (
+          <button
+            className="btn small"
+            onClick={onSimilar}
+            title="Order the rows by how near they are to this one in meaning"
+          >
+            Find similar
+          </button>
+        )}
         {onEdit && (
           <button className="btn small" onClick={onEdit} title="Edit this row (E)">
             Edit <span className="kbd">E</span>

@@ -89,6 +89,8 @@ type Capabilities struct {
 	// Backup is true when Rida can back the database up and restore it
 	// with the engine's own tools.
 	Backup bool
+	// SearchByMeaning is true when SelectRows orders rows by Select.Near.
+	SearchByMeaning bool
 }
 
 // Driver is one database engine.
@@ -137,6 +139,17 @@ type Select struct {
 	Sort    []SortKey `json:"sort"`
 	OrderBy []string  `json:"orderBy"`
 	Limit   int       `json:"limit"`
+	// Near, when set, orders the rows by meaning, nearest first, for
+	// engines with Capabilities.SearchByMeaning; Sort and OrderBy are then
+	// left out. It filters nothing: Filters still pick the rows.
+	Near *Near `json:"near,omitempty"`
+}
+
+// Near is what rows are ordered by meaning to: a text, or a row, by its
+// primary key.
+type Near struct {
+	Text string `json:"text"`
+	Key  string `json:"key"`
 }
 
 // SortKey is one column to sort by.

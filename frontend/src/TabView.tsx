@@ -22,6 +22,7 @@ import {
   type ColumnRef,
   type DbObject,
   type Filter,
+  type Near,
   type Progress,
   type RoutineRef,
   type Row,
@@ -295,7 +296,9 @@ export const TabView = forwardRef<TabHandle, Props>(
     // the latest.
     const [sort, setSort] = useState<SortKey[]>([]);
     const [layout, setLayout] = useState<ColumnLayout | null>(null);
-    const viewRef = useRef({ sort, layout, filters });
+    // What the rows are ordered by in meaning, where the engine can.
+    const [near, setNear] = useState<Near | null>(null);
+    const viewRef = useRef({ sort, layout, filters, near });
     viewRef.current.filters = filters;
     const layoutTimer = useRef(0);
     // A load put off while another tab's query runs.
@@ -521,6 +524,7 @@ export const TabView = forwardRef<TabHandle, Props>(
       const { sort: keys, layout: chosen } = viewRef.current;
       const view = {
         filters: withFilters,
+        near: viewRef.current.near,
         sort: keys.filter(
           (k) =>
             columns.length === 0 || columns.some((c) => c.name === k.column),
@@ -536,10 +540,19 @@ export const TabView = forwardRef<TabHandle, Props>(
       });
     }
 
-    /** Sorts the rows again in the database. */
+    /** Sorts the rows again in the database; sorting stops ordering by meaning. */
     function changeSort(next: SortKey[]) {
       viewRef.current.sort = next;
       setSort(next);
+      viewRef.current.near = null;
+      setNear(null);
+      open(viewRef.current.filters);
+    }
+
+    /** Orders the rows by meaning, nearest first, or stops. */
+    function searchNear(next: Near | null) {
+      viewRef.current.near = next;
+      setNear(next);
       open(viewRef.current.filters);
     }
 
@@ -1858,6 +1871,7 @@ export const TabView = forwardRef<TabHandle, Props>(
                   view={{
                     filters,
                     sort,
+                    near,
                     columns: browseColumns(tableColumns ?? [], layout),
                   }}
                   layout={layout}
@@ -1871,6 +1885,11 @@ export const TabView = forwardRef<TabHandle, Props>(
                   onFilters={(next) => open(next)}
                   onSort={changeSort}
                   onLayout={changeLayout}
+                  onNear={
+                    session.capabilities.SearchByMeaning
+                      ? searchNear
+                      : undefined
+                  }
                   meta={
                     <>
                       {meta}
@@ -2087,6 +2106,20 @@ export const TabView = forwardRef<TabHandle, Props>(
                 onEdit={editable ? () => editRow(shownPick.index) : undefined}
                 pendingKind={markOf(shownPick.values)}
                 sessionId={session.id}
+                onSimilar={(() => {
+                  if (
+                    !table ||
+                    !session.capabilities.SearchByMeaning ||
+                    keyCols.length !== 1
+                  )
+                    return undefined;
+                  const at = columns.findIndex(
+                    (c) => c.name === keyCols[0].name,
+                  );
+                  const key = at < 0 ? null : shownPick.values[at];
+                  if (key == null) return undefined;
+                  return () => searchNear({ text: "", key });
+                })()}
               />
             )}
             {viewing &&

@@ -1,5 +1,14 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, FilterOp, type BrowseView, type DbObject, type Filter, type SortKey, type StructIndex } from "./api";
+import {
+  api,
+  FilterOp,
+  type BrowseView,
+  type DbObject,
+  type Filter,
+  type Near,
+  type SortKey,
+  type StructIndex,
+} from "./api";
 import { filterText, newFilter, opsFor, takesValue } from "./filters";
 import { SqlText } from "./SavedView";
 
@@ -16,7 +25,7 @@ export interface ColumnLayout {
   hidden: string[];
 }
 
-type Panel = "filter" | "sort" | "columns";
+type Panel = "filter" | "sort" | "columns" | "near";
 
 interface Props {
   sessionId: string;
@@ -31,6 +40,8 @@ interface Props {
   onFilters: (filters: Filter[]) => void;
   onSort: (sort: SortKey[]) => void;
   onLayout: (layout: ColumnLayout | null) => void;
+  /** Orders the rows by meaning, or stops; absent when the engine cannot. */
+  onNear?: (near: Near | null) => void;
   /** Called when the sort panel opens, so the indexes can be read. */
   onWantIndexes?: () => void;
   /** Shown at the right, such as the row count. */
@@ -66,6 +77,7 @@ export function FilterBar(props: Props) {
   const shown = layoutColumns(columns, layout);
   const hidden = columns.length - shown.length;
   const filters = view.filters;
+  const near = view.near ?? null;
 
   return (
     <div
@@ -98,6 +110,23 @@ export function FilterBar(props: Props) {
           </span>
         </Fragment>
       ))}
+      {near && props.onNear && (
+        <span className="chip m">
+          <button className="chip-text" onClick={() => toggle("near")} title="Change what the rows are ordered by">
+            {nearText(near)}
+          </button>
+          <button
+            className="chip-remove"
+            aria-label="Stop ordering by meaning"
+            onClick={() => {
+              setPanel(null);
+              props.onNear?.(null);
+            }}
+          >
+            ×
+          </button>
+        </span>
+      )}
       <button
         className={`btn small${panel === "filter" ? " on" : ""}${filters.length === 0 ? " add" : ""}`}
         disabled={columns.length === 0}
@@ -106,9 +135,20 @@ export function FilterBar(props: Props) {
       >
         {filters.length > 0 ? "Filters" : "+ Add filter"}
       </button>
+      {props.onNear && (
+        <button
+          className={`btn small${panel === "near" ? " on" : ""}`}
+          aria-expanded={panel === "near"}
+          onClick={() => toggle("near")}
+          title="Order the rows by how near they are in meaning to a text"
+        >
+          By meaning
+        </button>
+      )}
       <button
         className={`btn small${panel === "sort" ? " on" : ""}`}
-        disabled={columns.length === 0}
+        disabled={columns.length === 0 || !!near}
+        title={near ? "Rows ordered by meaning come nearest first" : undefined}
         aria-expanded={panel === "sort"}
         onClick={() => toggle("sort")}
       >
@@ -136,8 +176,61 @@ export function FilterBar(props: Props) {
         />
       )}
       {panel === "sort" && <SortPanel {...props} />}
+      {panel === "near" && props.onNear && (
+        <NearPanel
+          near={near}
+          onApply={(next) => {
+            setPanel(null);
+            props.onNear?.(next);
+          }}
+          onClose={() => setPanel(null)}
+        />
+      )}
       {panel === "columns" && <ColumnsPanel {...props} />}
     </div>
+  );
+}
+
+/** What the rows are ordered by, as its chip shows it. */
+function nearText(n: Near): string {
+  return n.key ? `like ${n.key}` : `≈ ${JSON.stringify(n.text)}`;
+}
+
+/** Asks for a text to order the rows by, by meaning. */
+function NearPanel(props: { near: Near | null; onApply: (near: Near | null) => void; onClose: () => void }) {
+  const [text, setText] = useState(props.near?.text ?? "");
+  return (
+    <form
+      className="view-panel filter-panel"
+      role="dialog"
+      aria-label="Order by meaning"
+      onSubmit={(e) => {
+        e.preventDefault();
+        props.onApply(text.trim() ? { text: text.trim(), key: "" } : null);
+      }}
+    >
+      <input
+        className="input"
+        autoFocus
+        value={text}
+        placeholder="What the rows are about, such as wolves in winter"
+        aria-label="Text to search for by meaning"
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="row-gap">
+        <span className="muted">
+          The nearest come first, with their distance; filters still pick the rows. Find similar, in a row's details,
+          orders them by that row.
+        </span>
+        <div className="spacer" />
+        <button type="button" className="btn small" onClick={props.onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="btn small primary">
+          Search
+        </button>
+      </div>
+    </form>
   );
 }
 

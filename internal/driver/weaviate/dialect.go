@@ -49,6 +49,21 @@ func (dialect) SelectRows(sel driver.Select) (string, []any, error) {
 	if where != "" {
 		parts = append(parts, where)
 	}
+	marker := selectMarker + "(" + strings.Join(sel.Columns, " ") + ")"
+	if n := sel.Near; n != nil {
+		// Weaviate cannot sort what a vector search finds: it comes
+		// nearest first, with its distance.
+		switch {
+		case n.Key != "":
+			parts = append(parts, "nearObject: {id: "+quote(n.Key)+"}")
+		case strings.TrimSpace(n.Text) != "":
+			parts = append(parts, "nearText: {concepts: ["+quote(n.Text)+"]}")
+		default:
+			return "", nil, fmt.Errorf("%w: nothing to search for", driver.ErrBadFilter)
+		}
+		q := "{ Get { " + coll + "(" + strings.Join(parts, ", ") + ") { " + marker + " _additional { distance } } } }"
+		return q, args, nil
+	}
 	var keys []string
 	sorted := map[string]bool{}
 	add := func(col string, desc bool) {
@@ -74,7 +89,7 @@ func (dialect) SelectRows(sel driver.Select) (string, []any, error) {
 	if len(keys) > 0 {
 		parts = append(parts, "sort: ["+strings.Join(keys, ", ")+"]")
 	}
-	q := "{ Get { " + coll + "(" + strings.Join(parts, ", ") + ") { " + selectMarker + "(" + strings.Join(sel.Columns, " ") + ") } } }"
+	q := "{ Get { " + coll + "(" + strings.Join(parts, ", ") + ") { " + marker + " } } }"
 	return q, args, nil
 }
 
