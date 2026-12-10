@@ -93,7 +93,9 @@ export function RestoreView({ id, active, session, environment, request, onChang
 
   async function load() {
     try {
-      setPrep(await api.restore.prepare(session.id));
+      const p = await api.restore.prepare(session.id);
+      setPrep(p);
+      if (p.copy) setInto(RestoreInto.IntoCurrent);
       setPrepError("");
     } catch (e) {
       setPrepError(String(e instanceof Error ? e.message : e));
@@ -239,6 +241,8 @@ export function RestoreView({ id, active, session, environment, request, onChang
 
   const a = check?.archive;
   const plain = a?.info.format === BackupFormat.FormatPlain;
+  // A copy replaces the whole database; there is nothing to choose in it.
+  const copy = !!check?.copy;
   const tables = a?.tables ?? [];
   const running = job?.state === "running";
   const current = into === RestoreInto.IntoCurrent;
@@ -375,29 +379,33 @@ export function RestoreView({ id, active, session, environment, request, onChang
 
           <fieldset className="restore-into" disabled={running}>
             <legend>Restore into</legend>
-            <label className={`restore-choice${!current ? " on" : ""}`}>
-              <input
-                type="radio"
-                name="restore-into"
-                checked={!current}
-                onChange={() => setInto(RestoreInto.IntoNew)}
-              />
-              <span>
-                <strong>A new database</strong> <span className="chip">Recommended</span>
-                <br />
-                <span className="muted">Nothing existing is touched. Compare, then switch over when you are sure.</span>
-                <br />
+            {!copy && (
+              <label className={`restore-choice${!current ? " on" : ""}`}>
                 <input
-                  className={`input m restore-name${!current && nameProblem ? " bad" : ""}`}
-                  value={newName}
-                  aria-label="New database name"
-                  aria-invalid={!current && !!nameProblem}
-                  onFocus={() => setInto(RestoreInto.IntoNew)}
-                  onChange={(e) => setNewName(e.target.value)}
+                  type="radio"
+                  name="restore-into"
+                  checked={!current}
+                  onChange={() => setInto(RestoreInto.IntoNew)}
                 />
-                {!current && nameProblem && <span className="bad restore-hint">{nameProblem}</span>}
-              </span>
-            </label>
+                <span>
+                  <strong>A new database</strong> <span className="chip">Recommended</span>
+                  <br />
+                  <span className="muted">
+                    Nothing existing is touched. Compare, then switch over when you are sure.
+                  </span>
+                  <br />
+                  <input
+                    className={`input m restore-name${!current && nameProblem ? " bad" : ""}`}
+                    value={newName}
+                    aria-label="New database name"
+                    aria-invalid={!current && !!nameProblem}
+                    onFocus={() => setInto(RestoreInto.IntoNew)}
+                    onChange={(e) => setNewName(e.target.value)}
+                  />
+                  {!current && nameProblem && <span className="bad restore-hint">{nameProblem}</span>}
+                </span>
+              </label>
+            )}
             <label className={`restore-choice${current ? " on" : ""}`}>
               <input
                 type="radio"
@@ -409,11 +417,13 @@ export function RestoreView({ id, active, session, environment, request, onChang
                 <strong>The current database, {database}</strong>
                 <br />
                 <span className="muted">
-                  {plain
-                    ? "Runs the script here in one transaction. It adds to what is there: tables that exist already make it stop, and then nothing changes."
-                    : replaced.length > 0
-                      ? `Replaces ${replaced.length} ${replaced.length === 1 ? "table" : "tables"} that already ${replaced.length === 1 ? "exists" : "exist"}, in one transaction: if anything fails, nothing changes.`
-                      : "In one transaction: if anything fails, nothing changes."}
+                  {copy
+                    ? "Replaces everything in it with the copy, all at once: anyone using it sees it as it was or as restored, never between. What changed since the copy was taken is lost."
+                    : plain
+                      ? "Runs the script here in one transaction. It adds to what is there: tables that exist already make it stop, and then nothing changes."
+                      : replaced.length > 0
+                        ? `Replaces ${replaced.length} ${replaced.length === 1 ? "table" : "tables"} that already ${replaced.length === 1 ? "exists" : "exist"}, in one transaction: if anything fails, nothing changes.`
+                        : "In one transaction: if anything fails, nothing changes."}
                   {" Needs you to type the database name"}
                   {production ? ", on production." : "."}
                 </span>
@@ -434,7 +444,7 @@ export function RestoreView({ id, active, session, environment, request, onChang
             </label>
           </fieldset>
 
-          {!plain && a && (
+          {!plain && !copy && a && (
             <>
               <div className="restore-what-head">
                 <span className="group-label">What to restore</span>
@@ -576,7 +586,7 @@ export function RestoreView({ id, active, session, environment, request, onChang
                   : job?.stage === BackupStage.StageCleaning
                     ? "Undoing"
                     : "Restoring"}
-                {job && job.total > 0 && (
+                {job && job.total > 0 && !copy && (
                   <span className="m">
                     {" "}
                     · {job.done} of {job.total}
@@ -598,26 +608,30 @@ export function RestoreView({ id, active, session, environment, request, onChang
                 </span>
               ) : (
                 <span className="muted">
-                  {current
-                    ? "Replaces what is there, in one transaction"
-                    : "Restoring into a new database changes nothing that exists"}
+                  {copy
+                    ? "Replaces the whole database at once"
+                    : current
+                      ? "Replaces what is there, in one transaction"
+                      : "Restoring into a new database changes nothing that exists"}
                 </span>
               )}
               <span className="spacer" />
               <button className="btn" onClick={() => open("")}>
                 Cancel
               </button>
-              <button
-                className="btn"
-                disabled={!command}
-                onClick={() =>
-                  Clipboard.SetText(command)
-                    .then(() => onToast("Command copied; it asks for the password"))
-                    .catch(() => onToast("Could not copy"))
-                }
-              >
-                Copy command
-              </button>
+              {!copy && (
+                <button
+                  className="btn"
+                  disabled={!command}
+                  onClick={() =>
+                    Clipboard.SetText(command)
+                      .then(() => onToast("Command copied; it asks for the password"))
+                      .catch(() => onToast("Could not copy"))
+                  }
+                >
+                  Copy command
+                </button>
+              )}
               <button
                 className={`btn ${current && production ? "prod" : "primary"}`}
                 disabled={blocked}
@@ -639,7 +653,9 @@ export function RestoreView({ id, active, session, environment, request, onChang
 
       <aside className="row-details backup-side" aria-label="Checks before restoring">
         <h3 className="backup-side-title">Checks</h3>
-        {check ? (
+        {check && copy ? (
+          <CopyChecks check={check} />
+        ) : check ? (
           <Checks check={check} current={current} privileges={privileges} plain={plain} blockers={blockers.length} />
         ) : (
           <div className="muted">{checking ? "Reading the backup…" : "—"}</div>
@@ -694,9 +710,11 @@ export function RestoreView({ id, active, session, environment, request, onChang
         <div className="side-card">
           <strong>After it finishes</strong>
           <span className="muted">
-            {current
-              ? "The tables list reloads. Each restore is recorded in History."
-              : "Rida offers to add the new database as a connection, to compare it with this one. Each restore is recorded in History."}
+            {copy
+              ? "The tables list reloads. Each restore is recorded in History. Back up first to be able to go back."
+              : current
+                ? "The tables list reloads. Each restore is recorded in History."
+                : "Rida offers to add the new database as a connection, to compare it with this one. Each restore is recorded in History."}
           </span>
         </div>
       </aside>
@@ -708,8 +726,11 @@ export function RestoreView({ id, active, session, environment, request, onChang
 function backupLine(b: BackupInfo, dumpedFrom?: string): string {
   const m = b.meta;
   const parts = [`Taken ${fmtTaken(b.taken)}${m?.connection ? ` from ${m.connection}` : ""}`];
-  const version = m?.server || dumpedFrom;
-  if (version) parts.push(`PostgreSQL ${version}`);
+  if (b.format === BackupFormat.FormatCopy) {
+    if (m?.tool) parts.push(m.tool);
+  } else if (m?.server || dumpedFrom) {
+    parts.push(`PostgreSQL ${m?.server || dumpedFrom}`);
+  }
   parts.push(fmtBytes(b.size));
   if (m) {
     parts.push(describe(b).replace(/^Manual · /, ""));
@@ -784,6 +805,29 @@ function Checks({
           <dd className="m" title="A restore usually takes longer, as it builds the indexes again">
             {fmtMs(meta.durationMs)}
           </dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+/** The checks on a copy: the engine read it through. */
+function CopyChecks({ check }: { check: RestoreCheck }) {
+  const meta = check.archive.info.meta;
+  return (
+    <dl className="backup-facts">
+      <dt>The copy is whole</dt>
+      <dd className={check.toolProblem ? "bad" : "ok"}>{check.toolProblem ? "No" : "Passed"}</dd>
+      <dt>Version</dt>
+      <dd className="m">
+        {check.archive.dumpedFrom || "?"} → {check.server || "?"}
+      </dd>
+      <dt>Size</dt>
+      <dd className="m">{check.needed > 0 ? fmtBytes(check.needed) : "—"}</dd>
+      {meta?.connection && (
+        <>
+          <dt>Taken from</dt>
+          <dd className="m">{meta.connection}</dd>
         </>
       )}
     </dl>

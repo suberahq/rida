@@ -114,17 +114,22 @@ func Describe(path string) (Info, error) {
 		return Info{}, err
 	}
 	info := Info{Path: path, Name: filepath.Base(path), Taken: st.ModTime().UTC()}
-	if st.IsDir() {
+	m, _ := ReadMeta(path)
+	switch {
+	case st.IsDir():
 		if _, err := os.Stat(filepath.Join(path, "toc.dat")); err != nil {
 			return Info{}, errors.New("this folder is not a backup: it has no toc.dat")
 		}
 		info.Format = FormatDirectory
 		info.Size = dirSize(path)
-	} else {
+	case m != nil && m.Options.Format == FormatCopy:
+		info.Format = FormatCopy
+		info.Size = st.Size()
+	default:
 		info.Format = sniff(path)
 		info.Size = st.Size()
 	}
-	if m, err := ReadMeta(path); err == nil && m != nil {
+	if m != nil {
 		info.Meta = m
 		info.Taken = m.Taken
 	}
@@ -184,7 +189,11 @@ func List(dir string) ([]Info, error) {
 				continue
 			}
 		} else if !slices.Contains(backupExts, strings.ToLower(filepath.Ext(name))) {
-			continue
+			// A copy an engine took ends as the engine's files do; its
+			// record beside it says it is a backup.
+			if _, err := os.Stat(MetaPath(path)); err != nil || strings.HasSuffix(name, metaSuffix) {
+				continue
+			}
 		}
 		info, err := Describe(path)
 		if err != nil {

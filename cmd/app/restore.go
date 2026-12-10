@@ -60,6 +60,10 @@ type RestorePrep struct {
 	Dir      string        `json:"dir"`
 	DirShown string        `json:"dirShown"`
 	Backups  []backup.Info `json:"backups"`
+	// Copy is true when the engine restores a copy of the whole database
+	// itself, replacing the current one; CopyExt ends such copies.
+	Copy    bool   `json:"copy"`
+	CopyExt string `json:"copyExt"`
 }
 
 // RestoreBlocker is an object in the current database, not in the
@@ -73,6 +77,9 @@ type RestoreBlocker struct {
 // RestoreCheck is what Rida found out before a restore.
 type RestoreCheck struct {
 	Archive backup.Archive `json:"archive"`
+	// Copy is true for a copy the engine restores itself; ToolProblem
+	// then says why the copy cannot be restored.
+	Copy bool `json:"copy"`
 	// Tool is the pg_restore, or psql for a SQL script, a restore uses;
 	// ToolProblem says why it will not do.
 	Tool        backup.Tool `json:"tool"`
@@ -121,6 +128,9 @@ type RestoreProgress struct {
 // Prepare reads the session's database and lists the backups of it in
 // the usual folder.
 func (s *RestoreService) Prepare(ctx context.Context, sessionID string) (RestorePrep, error) {
+	if d, cfg, ok := s.backups.copier(sessionID); ok {
+		return s.prepareCopy(ctx, sessionID, d, cfg)
+	}
 	prep := RestorePrep{Backups: []backup.Info{}}
 	t, _, err := s.backups.target(sessionID)
 	if err != nil {
@@ -155,6 +165,9 @@ func (s *RestoreService) Inspect(ctx context.Context, sessionID, path string) (R
 	p, err := backup.ExpandHome(strings.TrimSpace(path))
 	if err != nil {
 		return c, err
+	}
+	if d, cfg, ok := s.backups.copier(sessionID); ok {
+		return s.inspectCopy(ctx, sessionID, p, d, cfg, c)
 	}
 	t, _, err := s.backups.target(sessionID)
 	if err != nil {
@@ -391,6 +404,9 @@ func (s *RestoreService) prepared(sessionID string, o backup.RestoreOptions) (ba
 
 // Command is what a restore runs, to show and copy. It has no password.
 func (s *RestoreService) Command(sessionID string, o backup.RestoreOptions) (string, error) {
+	if _, _, ok := s.backups.copier(sessionID); ok {
+		return "", nil
+	}
 	t, _, err := s.backups.target(sessionID)
 	if err != nil {
 		return "", err
@@ -414,6 +430,9 @@ func (s *RestoreService) Command(sessionID string, o backup.RestoreOptions) (str
 // Start runs a restore in the background and returns its id. Progress
 // comes as EventRestoreProgress.
 func (s *RestoreService) Start(sessionID string, o backup.RestoreOptions) (string, error) {
+	if d, cfg, ok := s.backups.copier(sessionID); ok {
+		return s.startCopy(sessionID, d, cfg, o)
+	}
 	t, password, err := s.backups.target(sessionID)
 	if err != nil {
 		return "", err

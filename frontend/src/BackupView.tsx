@@ -42,7 +42,13 @@ const EXT: Record<string, string> = {
   [BackupFormat.FormatCustom]: ".dump",
   [BackupFormat.FormatPlain]: ".sql",
   [BackupFormat.FormatDirectory]: "",
+  [BackupFormat.FormatCopy]: "",
 };
+
+/** A file name's stem for backups of a database: shop.db is shop. */
+function stemOf(database: string, copy: boolean): string {
+  return (copy ? database.replace(/\.[^.]+$/, "") : database).replace(/[^A-Za-z0-9_.-]+/g, "_");
+}
 
 /** Replaces a backup file name's ending with the one for format. */
 function withExt(name: string, format: BackupFormat): string {
@@ -53,7 +59,8 @@ function withExt(name: string, format: BackupFormat): string {
 /**
  * BackupView is the design's Backup screen: the backups already taken of
  * this database on the left, a new one in the middle, and what it will
- * cost on the right. It runs the pg_dump found on this computer; the
+ * cost on the right. For PostgreSQL it runs the pg_dump found on this
+ * computer; an engine that copies its database itself needs no tool. The
  * password goes to it through its environment, never its command line.
  */
 export function BackupView({ id, active, session, environment, objects, onToast, onRestore }: Props) {
@@ -107,7 +114,10 @@ export function BackupView({ id, active, session, environment, objects, onToast,
       if (!loaded.current) {
         loaded.current = true;
         setDir(p.dirShown);
-        setFileName(`${p.database}_${p.stamp}${EXT[BackupFormat.FormatCustom]}`.replace(/[^A-Za-z0-9_.-]+/g, "_"));
+        // An engine that copies its database has one format, its own file.
+        if (p.copy) setFormat(BackupFormat.FormatCopy);
+        const ext = p.copy ? p.copyExt : EXT[BackupFormat.FormatCustom];
+        setFileName(`${stemOf(p.database, p.copy)}_${p.stamp}`.replace(/[^A-Za-z0-9_.-]+/g, "_") + ext);
       }
     } catch (e) {
       setPrepError(String(e instanceof Error ? e.message : e));
@@ -179,10 +189,11 @@ export function BackupView({ id, active, session, environment, objects, onToast,
     const now = new Date();
     const two = (n: number) => String(n).padStart(2, "0");
     const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_${two(now.getHours())}${two(now.getMinutes())}`;
-    const base = `${prep.database}_${stamp}`.replace(/[^A-Za-z0-9_.-]+/g, "_");
+    const base = `${stemOf(prep.database, prep.copy)}_${stamp}`;
     const taken = new Set(backups.map((b) => b.name).concat(f));
-    let name = base + EXT[format];
-    for (let n = 2; taken.has(name); n++) name = `${base}-${n}${EXT[format]}`;
+    const ext = prep.copy ? prep.copyExt : EXT[format];
+    let name = base + ext;
+    for (let n = 2; taken.has(name); n++) name = `${base}-${n}${ext}`;
     return name;
   }
 
@@ -288,124 +299,133 @@ export function BackupView({ id, active, session, environment, objects, onToast,
           {prep?.problem && <div className="alert">{prep.problem}</div>}
           {prep?.toolProblem && <div className="alert">{prep.toolProblem}</div>}
           <div className="backup-grid">
-            <fieldset className="backup-group">
-              <legend>What to back up</legend>
-              {(
-                [
-                  ["all", "The whole database"],
-                  ["some", "Chosen tables"],
-                  ["structure", "Structure only, no rows"],
-                ] as [What, string][]
-              ).map(([w, label]) => (
-                <label key={w} className="check">
-                  <input type="radio" name="backup-what" checked={what === w} onChange={() => setWhat(w)} />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </fieldset>
-            <fieldset className="backup-group">
-              <legend>Include</legend>
-              <label className="check">
-                <input type="checkbox" checked={data} disabled={what === "structure"} readOnly />
-                <span>Table data {what === "structure" && <span className="muted">left out</span>}</span>
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={post} onChange={(e) => setPost(e.target.checked)} />
-                <span>Indexes, constraints and triggers</span>
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={privileges} onChange={(e) => setPrivileges(e.target.checked)} />
-                <span>Ownership and privileges</span>
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={roles} onChange={(e) => setRoles(e.target.checked)} />
-                <span>
-                  Roles <span className="muted">to a file beside it, without passwords</span>
-                </span>
-              </label>
-            </fieldset>
-            {what === "some" && (
-              <div className="backup-tables backup-wide">
-                <div className="backup-tables-head">
-                  <span className="field-label">Tables</span>
-                  <span className="muted">
-                    {tables.length} of {tableObjects.length} chosen
-                  </span>
-                  <span className="spacer" />
-                  <input
-                    className="input"
-                    placeholder="Filter"
-                    aria-label="Filter tables"
-                    value={tableFilter}
-                    onChange={(e) => setTableFilter(e.target.value)}
-                  />
-                  <button
-                    className="btn small"
-                    onClick={() =>
-                      setTables((t) =>
-                        t.length === tableObjects.length ? [] : tableObjects.map((o) => `${o.schema}.${o.name}`),
-                      )
-                    }
-                  >
-                    {tables.length === tableObjects.length ? "Clear" : "Select all"}
-                  </button>
-                </div>
-                <div className="backup-table-list">
-                  {shownTables.map((o) => {
-                    const key = `${o.schema}.${o.name}`;
-                    return (
-                      <label key={key} className="check m">
-                        <input
-                          type="checkbox"
-                          checked={tables.includes(key)}
-                          onChange={(e) =>
-                            setTables((t) => (e.target.checked ? [...t, key] : t.filter((x) => x !== key)))
-                          }
-                        />
-                        <span>{o.schema === "public" ? o.name : key}</span>
-                      </label>
-                    );
-                  })}
-                  {shownTables.length === 0 && <span className="muted">No table matches.</span>}
-                </div>
-              </div>
+            {prep?.copy && (
+              <p className="backup-wide muted">
+                The whole database, copied by {prep.tool.version} itself into one file, while it stays in use.
+              </p>
             )}
-            <label className="field">
-              <span className="field-label">Format</span>
-              <select
-                className="input"
-                value={format}
-                onChange={(e) => {
-                  const f = e.target.value as BackupFormat;
-                  setFormat(f);
-                  setFileName((n) => withExt(n, f));
-                }}
-              >
-                {FORMATS.map((f) => (
-                  <option key={f.format} value={f.format}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-              <span className="muted">
-                {format === BackupFormat.FormatPlain
-                  ? "Readable, but restores whole, with psql"
-                  : format === BackupFormat.FormatDirectory
-                    ? "Dumps and restores in parallel"
-                    : "Compressed, restores selectively: the safest default"}
-              </span>
-            </label>
-            <label className="field">
-              <span className="field-label">Leave out the rows of</span>
-              <input
-                className="input m"
-                placeholder="sessions, audit_tmp_*"
-                value={exclude}
-                disabled={!data}
-                onChange={(e) => setExclude(e.target.value)}
-              />
-              <span className="muted">Their structure is still saved</span>
-            </label>
+            {!prep?.copy && (
+              <>
+                <fieldset className="backup-group">
+                  <legend>What to back up</legend>
+                  {(
+                    [
+                      ["all", "The whole database"],
+                      ["some", "Chosen tables"],
+                      ["structure", "Structure only, no rows"],
+                    ] as [What, string][]
+                  ).map(([w, label]) => (
+                    <label key={w} className="check">
+                      <input type="radio" name="backup-what" checked={what === w} onChange={() => setWhat(w)} />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset className="backup-group">
+                  <legend>Include</legend>
+                  <label className="check">
+                    <input type="checkbox" checked={data} disabled={what === "structure"} readOnly />
+                    <span>Table data {what === "structure" && <span className="muted">left out</span>}</span>
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={post} onChange={(e) => setPost(e.target.checked)} />
+                    <span>Indexes, constraints and triggers</span>
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={privileges} onChange={(e) => setPrivileges(e.target.checked)} />
+                    <span>Ownership and privileges</span>
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={roles} onChange={(e) => setRoles(e.target.checked)} />
+                    <span>
+                      Roles <span className="muted">to a file beside it, without passwords</span>
+                    </span>
+                  </label>
+                </fieldset>
+                {what === "some" && (
+                  <div className="backup-tables backup-wide">
+                    <div className="backup-tables-head">
+                      <span className="field-label">Tables</span>
+                      <span className="muted">
+                        {tables.length} of {tableObjects.length} chosen
+                      </span>
+                      <span className="spacer" />
+                      <input
+                        className="input"
+                        placeholder="Filter"
+                        aria-label="Filter tables"
+                        value={tableFilter}
+                        onChange={(e) => setTableFilter(e.target.value)}
+                      />
+                      <button
+                        className="btn small"
+                        onClick={() =>
+                          setTables((t) =>
+                            t.length === tableObjects.length ? [] : tableObjects.map((o) => `${o.schema}.${o.name}`),
+                          )
+                        }
+                      >
+                        {tables.length === tableObjects.length ? "Clear" : "Select all"}
+                      </button>
+                    </div>
+                    <div className="backup-table-list">
+                      {shownTables.map((o) => {
+                        const key = `${o.schema}.${o.name}`;
+                        return (
+                          <label key={key} className="check m">
+                            <input
+                              type="checkbox"
+                              checked={tables.includes(key)}
+                              onChange={(e) =>
+                                setTables((t) => (e.target.checked ? [...t, key] : t.filter((x) => x !== key)))
+                              }
+                            />
+                            <span>{o.schema === "public" ? o.name : key}</span>
+                          </label>
+                        );
+                      })}
+                      {shownTables.length === 0 && <span className="muted">No table matches.</span>}
+                    </div>
+                  </div>
+                )}
+                <label className="field">
+                  <span className="field-label">Format</span>
+                  <select
+                    className="input"
+                    value={format}
+                    onChange={(e) => {
+                      const f = e.target.value as BackupFormat;
+                      setFormat(f);
+                      setFileName((n) => withExt(n, f));
+                    }}
+                  >
+                    {FORMATS.map((f) => (
+                      <option key={f.format} value={f.format}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted">
+                    {format === BackupFormat.FormatPlain
+                      ? "Readable, but restores whole, with psql"
+                      : format === BackupFormat.FormatDirectory
+                        ? "Dumps and restores in parallel"
+                        : "Compressed, restores selectively: the safest default"}
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">Leave out the rows of</span>
+                  <input
+                    className="input m"
+                    placeholder="sessions, audit_tmp_*"
+                    value={exclude}
+                    disabled={!data}
+                    onChange={(e) => setExclude(e.target.value)}
+                  />
+                  <span className="muted">Their structure is still saved</span>
+                </label>
+              </>
+            )}
             <label className="field">
               <span className="field-label">Save to</span>
               <span className="backup-row">
@@ -443,15 +463,21 @@ export function BackupView({ id, active, session, environment, objects, onToast,
               <span>
                 Verify by reading it back afterwards{" "}
                 <span className="muted">
-                  {format === BackupFormat.FormatPlain ? "checks the script is whole" : "lists the archive"}
+                  {format === BackupFormat.FormatCopy
+                    ? "checks every page of the copy"
+                    : format === BackupFormat.FormatPlain
+                      ? "checks the script is whole"
+                      : "lists the archive"}
                 </span>
               </span>
             </label>
           </div>
-          <div className="backup-command">
-            <span className="group-label">What will run</span>
-            <pre className="m code-block">{command || " "}</pre>
-          </div>
+          {!prep?.copy && (
+            <div className="backup-command">
+              <span className="group-label">What will run</span>
+              <pre className="m code-block">{command || " "}</pre>
+            </div>
+          )}
         </div>
         <footer className="backup-foot">
           {running ? (
@@ -486,17 +512,19 @@ export function BackupView({ id, active, session, environment, objects, onToast,
                 </span>
               )}
               <span className="spacer" />
-              <button
-                className="btn"
-                disabled={!command}
-                onClick={() =>
-                  Clipboard.SetText(command)
-                    .then(() => onToast("Command copied; it asks for the password"))
-                    .catch(() => onToast("Could not copy"))
-                }
-              >
-                Copy command
-              </button>
+              {!prep?.copy && (
+                <button
+                  className="btn"
+                  disabled={!command}
+                  onClick={() =>
+                    Clipboard.SetText(command)
+                      .then(() => onToast("Command copied; it asks for the password"))
+                      .catch(() => onToast("Could not copy"))
+                  }
+                >
+                  Copy command
+                </button>
+              )}
               <button className="btn primary" disabled={blocked} onClick={start}>
                 Start backup
               </button>
@@ -541,7 +569,9 @@ export function BackupView({ id, active, session, environment, objects, onToast,
         )}
         <div className="spacer" />
         <div className="muted backup-tool">
-          {prep?.tool.path ? (
+          {prep?.copy ? (
+            <>Copied by {prep.tool.version} itself, with no other tools. </>
+          ) : prep?.tool.path ? (
             <>
               Uses pg_dump {prep.tool.version} found at <span className="m">{prep.tool.path}</span>.{" "}
             </>

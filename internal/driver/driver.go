@@ -91,6 +91,9 @@ type Capabilities struct {
 	Backup bool
 	// SearchByMeaning is true when SelectRows orders rows by Select.Near.
 	SearchByMeaning bool
+	// Copy is true when connections are CopyConns: a backup is a copy of
+	// the database, taken and restored without outside tools.
+	Copy bool
 }
 
 // Driver is one database engine.

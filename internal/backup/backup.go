@@ -25,6 +25,9 @@ const (
 	FormatPlain Format = "plain"
 	// FormatDirectory is a folder of files that dumps and restores in parallel.
 	FormatDirectory Format = "directory"
+	// FormatCopy is a copy of the whole database in the engine's own
+	// file format, which the engine takes and restores itself.
+	FormatCopy Format = "copy"
 )
 
 // Ext is the file name ending for a format; a folder has none.
@@ -83,7 +86,7 @@ var errNoFile = errors.New("give the backup a file name")
 // Check reports what is wrong with o, if anything.
 func (o Options) Check() error {
 	switch o.Format {
-	case FormatCustom, FormatPlain, FormatDirectory:
+	case FormatCustom, FormatPlain, FormatDirectory, FormatCopy:
 	default:
 		return fmt.Errorf("unknown format %q", o.Format)
 	}

@@ -190,8 +190,8 @@ export const SECTIONS: { section: Section; label: string; title: string; rail?: 
     title: "Who may write to each connection, and the limits on every write",
   },
   { section: "settings", label: "Settings", title: "Settings (⌘ ,)" },
-  { section: "backup", label: "Backup", title: "Back up this database with pg_dump", rail: false },
-  { section: "restore", label: "Restore", title: "Restore a backup with pg_restore", rail: false },
+  { section: "backup", label: "Backup", title: "Back up this database", rail: false },
+  { section: "restore", label: "Restore", title: "Restore a backup", rail: false },
 ];
 
 /** The dark rail down the left edge: the mark, then one button per section. */

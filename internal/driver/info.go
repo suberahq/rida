@@ -41,6 +41,9 @@ type Info struct {
 	// EditLanguage names the language of the statements an edit in the
 	// grid runs, when it is not QueryLanguage: "REST".
 	EditLanguage string `json:"editLanguage"`
+	// CopyExt ends the file of a copy backup, for engines with
+	// Capabilities.Copy: ".db".
+	CopyExt string `json:"copyExt"`
 	// QueryNote tells the assistant, in a few sentences, how statements
 	// are written when they are not SQL, with an example.
 	QueryNote string `json:"queryNote"`

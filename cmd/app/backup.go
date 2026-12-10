@@ -60,6 +60,11 @@ type BackupPrep struct {
 	DirShown string `json:"dirShown"`
 	// Stamp is now, for file names: "2026-12-08_1851".
 	Stamp string `json:"stamp"`
+	// Copy is true when the engine copies the database itself: the
+	// backup is the whole database in one file ending in CopyExt, with
+	// no format, tables or other choices, and Tool names the engine.
+	Copy    bool   `json:"copy"`
+	CopyExt string `json:"copyExt"`
 }
 
 // BackupProgress is a running backup's state, sent as it changes.
@@ -113,6 +118,9 @@ func (s *BackupService) target(sessionID string) (backup.Target, string, error) 
 
 // Prepare finds pg_dump and reads the database's name, version and size.
 func (s *BackupService) Prepare(ctx context.Context, sessionID string) (BackupPrep, error) {
+	if d, cfg, ok := s.copier(sessionID); ok {
+		return s.prepareCopy(ctx, sessionID, d, cfg)
+	}
 	prep := BackupPrep{Stamp: time.Now().Format("2006-01-02_1504")}
 	t, _, err := s.target(sessionID)
 	if err != nil {
@@ -223,6 +231,9 @@ func (s *BackupService) Free(dir string) int64 {
 // Command is the command a backup runs, to show and copy. It has no
 // password.
 func (s *BackupService) Command(sessionID string, o backup.Options) (string, error) {
+	if _, _, ok := s.copier(sessionID); ok {
+		return "", nil
+	}
 	t, _, err := s.target(sessionID)
 	if err != nil {
 		return "", err
@@ -236,12 +247,24 @@ func (s *BackupService) Start(sessionID string, o backup.Options) (string, error
 	if err := o.Check(); err != nil {
 		return "", err
 	}
-	t, password, err := s.target(sessionID)
-	if err != nil {
-		return "", err
-	}
-	if err := s.forwardTarget(sessionID, &t); err != nil {
-		return "", err
+	d, cfg, copying := s.copier(sessionID)
+	var t backup.Target
+	var password string
+	if copying {
+		if o.Format != backup.FormatCopy {
+			return "", errors.New("this database is backed up as a copy")
+		}
+	} else {
+		if o.Format == backup.FormatCopy {
+			return "", errors.New("this database cannot be backed up as a copy")
+		}
+		var err error
+		if t, password, err = s.target(sessionID); err != nil {
+			return "", err
+		}
+		if err := s.forwardTarget(sessionID, &t); err != nil {
+			return "", err
+		}
 	}
 	path, err := o.Path()
 	if err != nil {
@@ -267,7 +290,11 @@ func (s *BackupService) Start(sessionID string, o backup.Options) (string, error
 	s.running[id] = &runningBackup{session: sessionID, cancel: cancel}
 	s.mu.Unlock()
 
-	go s.run(ctx, id, sessionID, t, password, o)
+	if copying {
+		go s.runCopy(ctx, id, sessionID, d, cfg, o)
+	} else {
+		go s.run(ctx, id, sessionID, t, password, o)
+	}
 	return id, nil
 }
 

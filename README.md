@@ -150,8 +150,14 @@ and suggests `VACUUM` when a quarter of the file is free pages, `ANALYZE`
 when the planner has no statistics, an index for each foreign key of a
 large table that has none, and a checkpoint when the write-ahead log has
 grown large. Each fix opens in the editor to read first. Activity has
-nothing to show for a file in this process, and Backup and Restore, which
-are PostgreSQL's, are not offered.
+nothing to show for a file in this process, so it is not offered.
+
+**Backup** copies the file with SQLite's own online backup, which needs
+no other tools and lets everyone keep reading and writing while it runs,
+then reads the copy through with `quick_check`. **Restore** reads a copy
+through first, then replaces everything in the file with it in one step,
+after you type the file's name: anyone using the file sees it as it was or
+as restored, never between.
 
 #### A MySQL server
 
@@ -895,7 +901,9 @@ masked.
 ### Back up a database
 
 **Back up…** in the connection menu, or Backup in the command bar, takes a
-backup with the `pg_dump` installed on your computer. Back up the whole
+backup. An SQLite file is copied by SQLite itself, as
+[above](#an-sqlite-file); the rest of this section is PostgreSQL's, which
+uses the `pg_dump` installed on your computer. Back up the whole
 database, chosen tables, or the structure alone. Leave out the rows of
 tables such as sessions, and save the roles beside it, without passwords.
 Before it starts you see the exact command, the database's size, the free
