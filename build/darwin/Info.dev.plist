@@ -10,7 +10,7 @@
         <key>CFBundleExecutable</key>
             <string>rida</string>
         <key>CFBundleIdentifier</key>
-            <string>io.github.suberahq.rida.dev</string>
+            <string>com.suberahq.rida.dev</string>
         <key>CFBundleVersion</key>
             <string>0.1.0</string>
         <key>CFBundleGetInfoString</key>

@@ -8,7 +8,7 @@
   IgnorableNamespaces="uap3">
   
   <Identity 
-    Name="io.github.suberahq.rida"
+    Name="com.suberahq.rida"
     Publisher="CN=suberahq"
     Version="0.1.0.0"
     ProcessorArchitecture="arm64" />
@@ -29,7 +29,7 @@
   </Resources>
   
   <Applications>
-    <Application Id="io.github.suberahq.rida" Executable="rida" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="com.suberahq.rida" Executable="rida" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Rida"
         Description="AI-native database client"

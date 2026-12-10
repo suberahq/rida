@@ -7,7 +7,7 @@ version: '3'
 info:
   companyName: "Subera OÜ" # The name of the company
   productName: "Rida" # The name of the application
-  productIdentifier: "io.github.suberahq.rida" # The unique product identifier
+  productIdentifier: "com.suberahq.rida" # The unique product identifier
   description: "AI-native database client" # The application description
   copyright: "Copyright 2026 Subera OÜ" # Copyright text
   comments: "" # Comments

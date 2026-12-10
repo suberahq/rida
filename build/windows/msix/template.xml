@@ -25,7 +25,7 @@
         </Capabilities>
         <Applications>
             <Application
-                Id="io.github.suberahq.rida"
+                Id="com.suberahq.rida"
                 Description="AI-native database client"
                 DisplayName="Rida"
                 ExecutableName="rida"
