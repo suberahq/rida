@@ -59,6 +59,12 @@ check_version() {
 
 collect() {
 	v=$1 os=$2 arch=$3 bin=$4 out=$5
+	# rpm and Arch name the architecture as the kernel does.
+	case "$arch" in
+	amd64) karch=x86_64 ;;
+	arm64) karch=aarch64 ;;
+	*) karch=$arch ;;
+	esac
 	mkdir -p "$out"
 	found=0
 	put() { # source, destination name
@@ -72,8 +78,11 @@ collect() {
 		case "$name" in
 		*.dmg) put "$f" "rida-$v-macos-$arch.dmg" ;;
 		*.AppImage) put "$f" "rida-$v-linux-$arch.AppImage" ;;
-		# nfpm already names these by distro convention, version included.
-		*.deb | *.rpm | *.pkg.tar.zst) put "$f" "$name" ;;
+		# wails3 tool package writes rida.deb and so on; name them by each
+		# distro's convention, as the website links to them.
+		*.deb) put "$f" "rida_${v}_$arch.deb" ;;
+		*.rpm) put "$f" "rida-$v-1.$karch.rpm" ;;
+		*.pkg.tar.zst) put "$f" "rida-$v-1-$karch.pkg.tar.zst" ;;
 		*-installer.exe) put "$f" "rida-$v-windows-$arch-setup.exe" ;;
 		*.msix) put "$f" "rida-$v-windows-$arch.msix" ;;
 		esac
