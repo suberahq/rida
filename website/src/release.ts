@@ -1,7 +1,7 @@
 // Where the download links point. The version is read from the app's
 // build/config.yml when the site is built, so the links follow each release.
-// File names match what `make release` collects (scripts/release.sh) and
-// what nfpm names the Linux packages.
+// File names match what scripts/release.sh collects and checks
+// (release_files), which names every package, the Linux ones included.
 import config from "../../build/config.yml?raw";
 
 const found = config.match(/^\s+version:\s*"([^"]+)"/m);
