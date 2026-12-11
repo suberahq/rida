@@ -1427,7 +1427,22 @@ Found a security problem? Please report it privately; see
 
 ## Getting started
 
-Build Rida from source. You need Go (see `go.mod`), Node.js, Docker, GNU Make
+Download Rida for macOS, Windows or Linux from the
+[releases](https://github.com/suberahq/rida/releases).
+
+The macOS app is not signed with an Apple Developer ID yet, so the first
+time you open it, macOS says it cannot check Rida for malware and will not
+open it. Open it once, then go to **System Settings → Privacy & Security**
+and click **Open Anyway** next to Rida. Or, after copying Rida to
+Applications, run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Rida.app
+```
+
+### Build from source
+
+You need Go (see `go.mod`), Node.js, Docker, GNU Make
 and the Wails v3 CLI. On Linux, also install the GTK 4 and WebKitGTK 6
 development packages (`libgtk-4-dev libwebkitgtk-6.0-dev` on Debian and
 Ubuntu).

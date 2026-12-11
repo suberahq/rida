@@ -306,14 +306,15 @@ release: ## Check, test, package and collect into bin/release/<version>/ (SIGN=1
 	@sh scripts/release.sh collect "$(VERSION)" $(HOST_OS) $(RELEASE_ARCH) $(BIN) "$(RELEASE_DIR)"
 
 .PHONY: release-all
-# The Linux packages and the Windows installer are built on GitHub's x86-64
-# runners (.github/workflows/release.yml): under emulation on Apple silicon
-# the AppImage tooling does not run. HEAD must be pushed.
-release-all: ## macOS: build the .dmg here, and the Linux and Windows packages on GitHub, into bin/release/<version>/
-	@test "$(HOST_OS)" = darwin || { echo "release-all runs on a Mac, which alone can build the .dmg"; exit 1; }
+# Every package is built on GitHub (.github/workflows/release.yml): the
+# Linux packages and the Windows installer on an x86-64 runner, as under
+# emulation on Apple silicon the AppImage tooling does not run, and the .dmg
+# on a Mac runner. HEAD must be pushed. The checks run here meanwhile.
+release-all: ## Build every package on GitHub for the pushed HEAD, into bin/release/<version>/
 	@sh scripts/release.sh check-version "$(VERSION)"
 	@sh scripts/release.sh ci-start
-	$(MAKE) release
+	$(MAKE) check
+	rm -rf "$(RELEASE_DIR)"
 	@sh scripts/release.sh ci-fetch "$(RELEASE_DIR)"
 	@sh scripts/release.sh check-release "$(VERSION)" "$(RELEASE_DIR)"
 

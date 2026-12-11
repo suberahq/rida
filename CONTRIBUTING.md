@@ -77,29 +77,31 @@ The version lives in `build/config.yml` (`info.version`). To cut a release:
    `build/windows/msix/` (which take `<version>.0`). `make check-version`
    lists any file that still disagrees.
 2. Commit the version and push it.
-3. On a Mac, with the GitHub CLI (`gh`) signed in, build every package:
+3. With the GitHub CLI (`gh`) signed in, build every package:
 
    ```sh
-   make release-all          # or: make release-all NOTARIZE=1
+   make release-all
    ```
 
    It checks the version and starts the **Release packages** workflow on
    GitHub for the pushed HEAD, which builds the AppImage, `.deb`, `.rpm`,
-   Arch package and Windows installer on an x86-64 runner. Meanwhile it runs
-   `make check` and builds the universal `.dmg` here, then waits for the
-   workflow and adds its packages. A commit GitHub built already is not
-   built again. Everything lands in `bin/release/<version>/` with a
-   `SHA256SUMS` file, under the names the website links to. The Linux
-   packages are not built on the Mac: under emulation on Apple silicon, the
-   AppImage tooling does not run.
+   Arch package and Windows installer on an x86-64 runner, and the universal
+   `.dmg` on a Mac runner. Meanwhile it runs `make check` here, then waits
+   for the workflow and fetches its packages. A commit GitHub built already
+   is not built again. Everything lands in `bin/release/<version>/` with a
+   `SHA256SUMS` file, under the names the website links to. Any machine
+   will do. The `.app` in the `.dmg` is signed ad hoc, not with a Developer
+   ID, so macOS asks people to allow it the first time they open it (see
+   Getting started in the README).
 4. Publish it with `make publish`. It creates the GitHub release
    `v<version>` at the pushed HEAD with those files (or replaces the files
    of a release that exists), and the website's download buttons point at
    them.
 
-To build one OS's packages on that OS instead, run `make release SIGN=1`
-(on macOS, `make release NOTARIZE=1`); set up signing credentials once with
-`wails3 setup`.
+To build one OS's packages on that OS instead, run `make release`, or
+`make release SIGN=1` (on macOS, `make release NOTARIZE=1`) to sign them;
+set up signing credentials once with `wails3 setup`. The workflow does not
+sign anything yet.
 
 Signing happens before the packages are collected, so sign through
 `make release` rather than afterwards. It signs the `.app` inside the macOS

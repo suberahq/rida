@@ -11,7 +11,8 @@
 #       at /src: builds the Linux packages and the Windows installer from a
 #       copy of the repo, so the host's node_modules and bin/ are left alone,
 #       and collects them into /src/<out-dir>. The workflow
-#       .github/workflows/release.yml runs it on an x86-64 runner.
+#       .github/workflows/release.yml runs it on an x86-64 runner, and
+#       builds the .dmg on a Mac runner.
 #   scripts/release.sh ci-start
 #       Starts that workflow for the pushed HEAD, unless a run of it built
 #       HEAD already.
@@ -152,9 +153,9 @@ publish() {
 	gh release view "$tag" --json url --jq .url
 }
 
-# The workflow that builds the Linux and Windows packages, and its artifact.
+# The workflow that builds every package, and its artifacts: one per job.
 workflow=release.yml
-artifact=rida-packages
+artifacts='rida-packages-*'
 
 # pushed fails unless HEAD is committed and pushed, as GitHub builds and
 # tags only commits it has.
@@ -178,7 +179,7 @@ ci_start() {
 	pushed
 	head=$(git rev-parse HEAD)
 	if run=$(runs "$head" success | head -n 1) && [ -n "$run" ]; then
-		echo "GitHub built the Linux and Windows packages of $head already (run $run)"
+		echo "GitHub built the packages of $head already (run $run)"
 		return
 	fi
 	before=$(runs "$head" | head -n 1)
@@ -190,7 +191,7 @@ ci_start() {
 		[ "$tries" -le 30 ] || die "the run did not start; see gh run list --workflow $workflow"
 		sleep 2
 	done
-	echo "GitHub is building the Linux and Windows packages of $head (run $run)"
+	echo "GitHub is building the packages of $head (run $run)"
 }
 
 ci_fetch() {
@@ -200,16 +201,16 @@ ci_fetch() {
 	if [ -z "$run" ]; then
 		run=$(runs "$head" | head -n 1)
 		[ -n "$run" ] || die "GitHub has not built $head; run scripts/release.sh ci-start"
-		echo "waiting for GitHub to build the Linux and Windows packages (run $run)"
+		echo "waiting for GitHub to build the packages (run $run)"
 		gh run watch "$run" --exit-status --compact --interval 20 >/dev/null ||
 			die "building the packages failed; see gh run view $run --log-failed"
 	fi
 	tmp=$(mktemp -d)
-	gh run download "$run" --name "$artifact" --dir "$tmp" || { rm -rf "$tmp"; die "could not download the packages of run $run"; }
+	gh run download "$run" --pattern "$artifacts" --dir "$tmp" || { rm -rf "$tmp"; die "could not download the packages of run $run"; }
 	mkdir -p "$out"
-	for f in "$tmp"/*; do
+	# Each artifact lands in a folder of its own, with its own SHA256SUMS.
+	for f in $(find "$tmp" -type f ! -name SHA256SUMS); do
 		name=$(basename "$f")
-		[ "$name" = SHA256SUMS ] && continue
 		cp "$f" "$out/$name"
 		echo "  $out/$name"
 	done

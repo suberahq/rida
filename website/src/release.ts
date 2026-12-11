@@ -25,6 +25,8 @@ export interface Download {
   detail: string;
   primary: { label: string; href: string };
   more: { label: string; href: string }[];
+  /** A line under the buttons, for what to expect on first launch. */
+  note?: string;
 }
 
 export const downloads: Download[] = [
@@ -34,6 +36,7 @@ export const downloads: Download[] = [
     detail: "Universal: Apple silicon and Intel",
     primary: { label: "Download .dmg", href: file(`rida-${version}-macos-universal.dmg`) },
     more: [],
+    note: "Not signed by Apple yet: the first time, allow it in System Settings → Privacy & Security → Open Anyway.",
   },
   {
     platform: "windows",
