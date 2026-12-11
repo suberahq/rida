@@ -1,13 +1,22 @@
-# Builds every package of a release for the commit `make release-all` passes:
-# the Linux packages and the Windows installer on an x86-64 runner (under
-# emulation on Apple silicon, the AppImage tooling does not run), and the
-# universal .dmg on a Mac runner. `make release-all` starts it for the pushed
-# HEAD and fetches what it builds. The .app is signed ad hoc, not with a
-# Developer ID, so macOS asks people to allow it the first time they open it.
+# Builds every package of a release: the Linux packages and the Windows
+# installer on an x86-64 runner (under emulation on Apple silicon, the
+# AppImage tooling does not run), and the universal .dmg on a Mac runner.
+#
+# Pushing a tag v<version> (make release-tag) builds the tagged commit and
+# publishes the GitHub release v<version> with every package and SHA256SUMS.
+# The tag must match info.version in build/config.yml.
+#
+# Started by hand for a commit (make release-all passes it), it only builds,
+# and make release-all fetches what it built.
+#
+# The .app is signed ad hoc, not with a Developer ID, so macOS asks people to
+# allow it the first time they open it.
 name: Release packages
-run-name: Release packages ${{ inputs.sha }}
+run-name: ${{ github.event_name == 'push' && format('Release {0}', github.ref_name) || format('Release packages {0}', inputs.sha) }}
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       sha:
@@ -18,24 +27,55 @@ on:
 permissions:
   contents: read
 
+# One run per tag or commit; a second push of the same tag waits.
+concurrency:
+  group: release-${{ github.ref_name }}-${{ inputs.sha }}
+  cancel-in-progress: false
+
 jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - id: version
+        name: Check the version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n 1)
+          sh scripts/release.sh check-version "$version"
+          if [ "$EVENT" = push ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match info.version $version in build/config.yml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   packages:
     name: Linux and Windows packages
+    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - name: Build the release image
         run: |
           wails=$(awk '$1 == "github.com/wailsapp/wails/v3" { print $2 }' go.mod)
           docker build --build-arg WAILS_VERSION="$wails" -t rida-release -f build/docker/Dockerfile.release build/docker
       - name: Build the packages
-        run: |
-          version=$(sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n 1)
-          docker run --rm -v "$PWD:/src" rida-release sh /src/scripts/release.sh in-container "$version" packages
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: docker run --rm -v "$PWD:/src" rida-release sh /src/scripts/release.sh in-container "$VERSION" packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rida-packages-linux-windows
@@ -45,12 +85,13 @@ jobs:
 
   macos:
     name: macOS .dmg
+    needs: check
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -68,12 +109,38 @@ jobs:
       - name: Build the universal .dmg
         run: make package-universal
       - name: Collect the .dmg
-        run: |
-          version=$(sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n 1)
-          sh scripts/release.sh collect "$version" darwin universal bin packages
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: sh scripts/release.sh collect "$VERSION" darwin universal bin packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rida-packages-macos
           path: packages/
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: Publish the release
+    if: github.event_name == 'push'
+    needs: [check, packages, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Only this job may write: it creates the release and uploads its files.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rida-packages-*
+          path: artifacts/
+      - name: Gather the packages
+        run: sh scripts/release.sh gather artifacts release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: sh scripts/release.sh publish-ci "$VERSION" release

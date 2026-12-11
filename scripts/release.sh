@@ -24,6 +24,16 @@
 #   scripts/release.sh publish <version> <out-dir>
 #       Creates the GitHub release v<version> at the pushed HEAD, with the
 #       files in <out-dir>, or replaces the files of one that exists.
+#   scripts/release.sh tag <version>
+#       Tags the pushed HEAD v<version> and pushes the tag. The workflow
+#       then builds every package and publishes the release.
+#   scripts/release.sh gather <from-dir> <out-dir>
+#       Copies the packages of downloaded workflow artifacts, one folder
+#       each, into <out-dir> and writes SHA256SUMS again.
+#   scripts/release.sh publish-ci <version> <out-dir>
+#       In the workflow, for a pushed tag v<version>: creates the GitHub
+#       release at that tag with the files in <out-dir>, or replaces the
+#       files of one that exists. Needs GH_TOKEN and GH_REPO.
 set -eu
 
 die() { echo "release: $*" >&2; exit 1; }
@@ -141,6 +151,15 @@ publish() {
 	git fetch --quiet origin
 	git merge-base --is-ancestor "$head" "origin/$(git rev-parse --abbrev-ref HEAD)" 2>/dev/null ||
 		die "push HEAD first: GitHub tags the release at a commit it has"
+	upload_release "$v" "$out" --target "$head"
+}
+
+# upload_release creates the release v<version> with the files in <out-dir>,
+# or replaces the files of one that exists; the rest goes to gh release
+# create.
+upload_release() { # version, out-dir, gh release create flags...
+	v=$1 out=$2 tag="v$1"
+	shift 2
 	files=$(for f in $(release_files "$v"); do printf '%s/%s ' "$out" "$f"; done)
 	if gh release view "$tag" >/dev/null 2>&1; then
 		echo "release $tag exists; replacing its files"
@@ -148,9 +167,47 @@ publish() {
 		gh release upload "$tag" $files --clobber
 	else
 		# shellcheck disable=SC2086
-		gh release create "$tag" $files --target "$head" --title "Rida $v" --generate-notes
+		gh release create "$tag" $files "$@" --title "Rida $v" --generate-notes
 	fi
 	gh release view "$tag" --json url --jq .url
+}
+
+publish_ci() {
+	v=$1 out=$2
+	check_release "$v" "$out"
+	command -v gh >/dev/null 2>&1 || die "publishing needs the GitHub CLI (gh)"
+	[ -n "${GH_TOKEN:-}" ] || die "publish-ci runs in the workflow, with GH_TOKEN set"
+	# The tag was pushed and starts the workflow, so it exists on GitHub.
+	upload_release "$v" "$out" --verify-tag
+}
+
+tag_release() {
+	v=$1 tag="v$1"
+	check_version "$v"
+	pushed
+	if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+		die "tag $tag exists here; set a new version in build/config.yml"
+	fi
+	if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+		die "tag $tag exists on GitHub; set a new version in build/config.yml"
+	fi
+	git tag -a "$tag" -m "Rida $v"
+	git push origin "refs/tags/$tag"
+	echo "pushed $tag; GitHub builds and publishes the release:"
+	echo "  gh run list --workflow $workflow --event push --limit 1"
+}
+
+# gather copies the files of the artifacts in from, one folder each with its
+# own SHA256SUMS, into out, and writes one SHA256SUMS for them all.
+gather() {
+	from=$1 out=$2
+	mkdir -p "$out"
+	for f in $(find "$from" -type f ! -name SHA256SUMS); do
+		name=$(basename "$f")
+		cp "$f" "$out/$name"
+		echo "  $out/$name"
+	done
+	sums "$out"
 }
 
 # The workflow that builds every package, and its artifacts: one per job.
@@ -207,15 +264,8 @@ ci_fetch() {
 	fi
 	tmp=$(mktemp -d)
 	gh run download "$run" --pattern "$artifacts" --dir "$tmp" || { rm -rf "$tmp"; die "could not download the packages of run $run"; }
-	mkdir -p "$out"
-	# Each artifact lands in a folder of its own, with its own SHA256SUMS.
-	for f in $(find "$tmp" -type f ! -name SHA256SUMS); do
-		name=$(basename "$f")
-		cp "$f" "$out/$name"
-		echo "  $out/$name"
-	done
+	gather "$tmp" "$out"
 	rm -rf "$tmp"
-	sums "$out"
 }
 
 cmd=${1:-}
@@ -227,6 +277,9 @@ ci-start) [ $# -eq 0 ] || die "usage: $0 ci-start"; ci_start ;;
 ci-fetch) [ $# -eq 1 ] || die "usage: $0 ci-fetch <out-dir>"; ci_fetch "$@" ;;
 check-release) [ $# -eq 2 ] || die "usage: $0 check-release <version> <out-dir>"; check_release "$@" ;;
 publish) [ $# -eq 2 ] || die "usage: $0 publish <version> <out-dir>"; publish "$@" ;;
+publish-ci) [ $# -eq 2 ] || die "usage: $0 publish-ci <version> <out-dir>"; publish_ci "$@" ;;
+tag) [ $# -eq 1 ] || die "usage: $0 tag <version>"; tag_release "$@" ;;
+gather) [ $# -eq 2 ] || die "usage: $0 gather <from-dir> <out-dir>"; gather "$@" ;;
 collect) [ $# -eq 5 ] || die "usage: $0 collect <version> <os> <arch> <bin-dir> <out-dir>"; collect "$@" ;;
-*) die "usage: $0 check-version|collect|in-container|ci-start|ci-fetch|check-release|publish ..." ;;
+*) die "usage: $0 check-version|collect|in-container|ci-start|ci-fetch|check-release|publish|publish-ci|tag|gather ..." ;;
 esac

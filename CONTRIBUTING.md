@@ -76,27 +76,34 @@ The version lives in `build/config.yml` (`info.version`). To cut a release:
    `build/windows/info.json`, `build/linux/nfpm/nfpm.yaml` and both files in
    `build/windows/msix/` (which take `<version>.0`). `make check-version`
    lists any file that still disagrees.
-2. Commit the version and push it.
-3. With the GitHub CLI (`gh`) signed in, build every package:
+2. Commit the version and push it, and wait for CI to pass.
+3. Tag it:
 
    ```sh
-   make release-all
+   make release-tag
    ```
 
-   It checks the version and starts the **Release packages** workflow on
-   GitHub for the pushed HEAD, which builds the AppImage, `.deb`, `.rpm`,
-   Arch package and Windows installer on an x86-64 runner, and the universal
-   `.dmg` on a Mac runner. Meanwhile it runs `make check` here, then waits
-   for the workflow and fetches its packages. A commit GitHub built already
-   is not built again. Everything lands in `bin/release/<version>/` with a
-   `SHA256SUMS` file, under the names the website links to. Any machine
-   will do. The `.app` in the `.dmg` is signed ad hoc, not with a Developer
-   ID, so macOS asks people to allow it the first time they open it (see
-   Getting started in the README).
-4. Publish it with `make publish`. It creates the GitHub release
-   `v<version>` at the pushed HEAD with those files (or replaces the files
-   of a release that exists), and the website's download buttons point at
-   them.
+   It checks the version, then tags the pushed HEAD `v<version>` and pushes
+   the tag. The tag starts the **Release packages** workflow on GitHub,
+   which checks the tag matches `build/config.yml`, builds the AppImage,
+   `.deb`, `.rpm`, Arch package and Windows installer on an x86-64 runner
+   and the universal `.dmg` on a Mac runner, and publishes the GitHub
+   release `v<version>` with them and a `SHA256SUMS` file, under the names
+   the website links to. Follow it with
+   `gh run watch $(gh run list --workflow release.yml --event push --limit 1 --json databaseId --jq '.[0].databaseId')`.
+   The `.app` in the `.dmg` is signed ad hoc, not with a Developer ID, so
+   macOS asks people to allow it the first time they open it (see Getting
+   started in the README).
+
+   If the workflow fails, fix it and run it again from the Actions tab
+   ("Re-run failed jobs"), or delete the tag (`git push origin :refs/tags/v<version>`
+   and `git tag -d v<version>`), push the fix and tag again.
+
+To try the packages before tagging, `make release-all` starts the same
+workflow for the pushed HEAD without publishing, runs `make check` here
+meanwhile, and fetches the packages into `bin/release/<version>/`. A commit
+GitHub built already is not built again. `make publish` then publishes those
+files as the release `v<version>` from your machine.
 
 To build one OS's packages on that OS instead, run `make release`, or
 `make release SIGN=1` (on macOS, `make release NOTARIZE=1`) to sign them;

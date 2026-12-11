@@ -318,6 +318,12 @@ release-all: ## Build every package on GitHub for the pushed HEAD, into bin/rele
 	@sh scripts/release.sh ci-fetch "$(RELEASE_DIR)"
 	@sh scripts/release.sh check-release "$(VERSION)" "$(RELEASE_DIR)"
 
+.PHONY: release-tag
+# The workflow builds the tagged commit, checks the tag matches the version,
+# and publishes the release with every package and SHA256SUMS.
+release-tag: ## Tag the pushed HEAD v<version> and push it: GitHub builds and publishes the release
+	@sh scripts/release.sh tag "$(VERSION)"
+
 .PHONY: publish
 publish: ## Publish bin/release/<version>/ as the GitHub release v<version>, at the pushed HEAD
 	@sh scripts/release.sh publish "$(VERSION)" "$(RELEASE_DIR)"
