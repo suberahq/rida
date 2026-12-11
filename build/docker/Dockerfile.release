@@ -1,7 +1,8 @@
 # The image the Linux packages and the Windows installer of a release are
 # built in, by .github/workflows/release.yml on an x86-64 runner: Debian
 # with Node, Go, the GTK 4 and WebKitGTK headers Linux builds link against,
-# and NSIS for the installer.
+# and NSIS for the installer. dpkg-dev gives dpkg-architecture, which
+# linuxdeploy's GTK plugin runs to find the GTK libraries for the AppImage.
 FROM golang:1.26-trixie AS go
 
 FROM node:26-trixie-slim
@@ -11,7 +12,7 @@ ENV PATH=/root/go/bin:/usr/local/go/bin:$PATH \
     APPIMAGE_EXTRACT_AND_RUN=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config gcc libc6-dev libgtk-4-dev libwebkitgtk-6.0-dev \
-        nsis file desktop-file-utils rsync ca-certificates git \
+        nsis file desktop-file-utils rsync ca-certificates git dpkg-dev \
     && rm -rf /var/lib/apt/lists/*
 ARG WAILS_VERSION
 RUN test -n "$WAILS_VERSION" && go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION} \
