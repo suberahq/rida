@@ -22,6 +22,12 @@ const { title, description } = Astro.props;
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#0E6BA8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Privacy-friendly analytics by Plausible -->
+    <script is:inline async src="https://analytics.suberahq.com/js/pa-Y5s8KmK3UdGgRMNlXwwYy.js"></script>
+    <script is:inline>
+      window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+      plausible.init()
+    </script>
   </head>
   <body>
     <slot />
